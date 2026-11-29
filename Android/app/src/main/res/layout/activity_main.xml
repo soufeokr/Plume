@@ -4,13 +4,13 @@
     android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_panel">
+    android:background="?attr/plumeBgPanel">
 
 <androidx.drawerlayout.widget.DrawerLayout
     android:id="@+id/drawer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/bg_deep">
+    android:background="?attr/plumeBgDeep">
 
     <!-- ===== Contenu principal ===== -->
     <LinearLayout
@@ -23,7 +23,7 @@
             android:id="@+id/toolbar"
             android:layout_width="match_parent"
             android:layout_height="56dp"
-            android:background="@color/bg_panel"
+            android:background="?attr/plumeBgPanel"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingHorizontal="4dp">
@@ -50,8 +50,8 @@
                 android:paddingHorizontal="12dp"
                 android:selectAllOnFocus="true"
                 android:singleLine="true"
-                android:textColor="@color/text_main"
-                android:textColorHint="@color/text_dim"
+                android:textColor="?attr/plumeTextMain"
+                android:textColorHint="?attr/plumeTextDim"
                 android:textSize="15sp" />
 
             <!-- Bouclier : nombre de pubs bloquées -->
@@ -66,7 +66,7 @@
                 android:minWidth="44dp"
                 android:paddingHorizontal="6dp"
                 android:text="0"
-                android:textColor="@color/text_dim"
+                android:textColor="?attr/plumeTextDim"
                 android:textSize="13sp" />
 
             <!-- Nombre d'onglets -->
@@ -85,7 +85,7 @@
                     android:background="@drawable/tab_count_bg"
                     android:gravity="center"
                     android:text="1"
-                    android:textColor="@color/text_main"
+                    android:textColor="?attr/plumeTextMain"
                     android:textSize="12sp"
                     android:textStyle="bold" />
             </FrameLayout>
@@ -105,8 +105,8 @@
             android:layout_width="match_parent"
             android:layout_height="3dp"
             android:max="100"
-            android:progressTint="@color/accent"
-            android:progressBackgroundTint="@color/bg_panel"
+            android:progressTint="?attr/plumeAccent"
+            android:progressBackgroundTint="?attr/plumeBgPanel"
             android:visibility="invisible" />
 
         <!-- Les pages web : une vue par onglet -->
@@ -123,7 +123,7 @@
         android:layout_width="290dp"
         android:layout_height="match_parent"
         android:layout_gravity="start"
-        android:background="@color/bg_deep"
+        android:background="?attr/plumeBgDeep"
         android:clickable="true"
         android:focusable="true"
         android:orientation="vertical"
@@ -134,7 +134,7 @@
             android:layout_height="wrap_content"
             android:paddingVertical="12dp"
             android:text="@string/favorites"
-            android:textColor="@color/accent"
+            android:textColor="?attr/plumeAccent"
             android:textSize="22sp"
             android:textStyle="bold" />
 
@@ -148,14 +148,14 @@
             android:gravity="center_vertical"
             android:paddingHorizontal="8dp"
             android:text="@string/add_favorite"
-            android:textColor="@color/text_main"
+            android:textColor="?attr/plumeTextMain"
             android:textSize="15sp" />
 
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
             android:layout_marginVertical="8dp"
-            android:background="@color/border" />
+            android:background="?attr/plumeBorder" />
 
         <ListView
             android:id="@+id/favList"
@@ -172,14 +172,14 @@
             android:layout_weight="1"
             android:padding="8dp"
             android:text="@string/no_favorites"
-            android:textColor="@color/text_dim"
+            android:textColor="?attr/plumeTextDim"
             android:visibility="gone" />
 
         <View
             android:layout_width="match_parent"
             android:layout_height="1dp"
             android:layout_marginVertical="8dp"
-            android:background="@color/border" />
+            android:background="?attr/plumeBorder" />
 
         <Switch
             android:id="@+id/switchAdblock"
@@ -187,7 +187,7 @@
             android:layout_height="48dp"
             android:paddingHorizontal="8dp"
             android:text="@string/adblock"
-            android:textColor="@color/text_main"
+            android:textColor="?attr/plumeTextMain"
             android:textSize="15sp" />
 
         <Switch
@@ -196,7 +196,7 @@
             android:layout_height="48dp"
             android:paddingHorizontal="8dp"
             android:text="@string/force_dark"
-            android:textColor="@color/text_main"
+            android:textColor="?attr/plumeTextMain"
             android:textSize="15sp" />
     </LinearLayout>
 </androidx.drawerlayout.widget.DrawerLayout>

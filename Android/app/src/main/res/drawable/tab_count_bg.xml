@@ -1,4 +1,4 @@
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <stroke android:width="2dp" android:color="@color/text_main" />
+    <stroke android:width="2dp" android:color="?attr/plumeTextMain" />
     <corners android:radius="5dp" />
 </shape>

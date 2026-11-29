@@ -29,6 +29,11 @@ class Storage(private val context: Context) {
         get() = prefs.getBoolean("forceDark", false)
         set(v) = prefs.edit().putBoolean("forceDark", v).apply()
 
+    /** Thème de l'interface (voir Themes.kt). */
+    var theme: String
+        get() = prefs.getString("theme", "rubis")!!
+        set(v) = prefs.edit().putString("theme", v).apply()
+
     var searchUrl: String
         get() = prefs.getString("searchUrl", "https://search.brave.com/search?q=")!!
         set(v) = prefs.edit().putString("searchUrl", v).apply()

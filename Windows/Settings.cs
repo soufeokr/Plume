@@ -33,7 +33,17 @@ public class Settings
     /// <summary>Met en veille les onglets cachés depuis ce nombre de minutes (0 = jamais).</summary>
     public int SuspendTabsAfterMinutes { get; set; } = 5;
 
-    public string AccentColor { get; set; } = "#FA1E4E";
+    /// <summary>Thème de l'interface : rubis, amethyste, neon, lagon, ambre, sakura, glacier ou nacre.</summary>
+    public string Theme { get; set; } = "rubis";
+
+    /// <summary>Couleur d'accent forcée (ex. "#00E5FF"). Vide = celle du thème.</summary>
+    public string AccentColor { get; set; } = "";
+
+    /// <summary>Passe automatiquement les sites en HTTPS, avec un avertissement si c'est impossible.</summary>
+    public bool HttpsOnly { get; set; } = true;
+
+    /// <summary>Efface l'historique, les cookies et le cache à la fermeture de Plume.</summary>
+    public bool ClearDataOnExit { get; set; } = false;
 
     /// <summary>Liste de blocage au format hosts, mise à jour automatiquement chaque semaine.</summary>
     public string BlocklistUrl { get; set; } =
@@ -59,7 +69,14 @@ public class Settings
         {
             Directory.CreateDirectory(Folder);
             if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings();
+            {
+                var loaded = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings();
+                // Anciennes versions : la couleur rouge par défaut était écrite ici. Elle ne doit pas
+                // masquer la couleur des thèmes.
+                if (string.Equals(loaded.AccentColor, "#FA1E4E", StringComparison.OrdinalIgnoreCase))
+                    loaded.AccentColor = "";
+                return loaded;
+            }
         }
         catch { /* fichier abîmé : réglages par défaut */ }
 

@@ -31,6 +31,37 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        SourceInitialized += (_, _) =>
+            HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(WndProc);
+    }
+
+    /// <summary>
+    /// Fenêtre agrandie : Windows la place sur tout l'écran car elle n'a pas de barre de titre
+    /// classique, et la barre des tâches la recouvre. On la limite à la zone de travail.
+    /// </summary>
+    IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        const int WM_GETMINMAXINFO = 0x0024;
+        if (msg != WM_GETMINMAXINFO || _fullscreen) return IntPtr.Zero;
+
+        var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref info)) return IntPtr.Zero;
+
+        var mmi = Marshal.PtrToStructure<MINMAXINFO>(lParam);
+        RECT work = info.rcWork, mon = info.rcMonitor;
+        mmi.ptMaxPosition.X = work.Left - mon.Left;
+        mmi.ptMaxPosition.Y = work.Top - mon.Top;
+        mmi.ptMaxSize.X = work.Right - work.Left;
+        mmi.ptMaxSize.Y = work.Bottom - work.Top;
+        // Taille minimale (MinWidth / MinHeight) en pixels physiques
+        var toDevice = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice ?? Matrix.Identity;
+        var min = toDevice.Transform(new Point(MinWidth, MinHeight));
+        mmi.ptMinTrackSize.X = (int)Math.Ceiling(min.X);
+        mmi.ptMinTrackSize.Y = (int)Math.Ceiling(min.Y);
+        Marshal.StructureToPtr(mmi, lParam, true);
+        handled = true;
+        return IntPtr.Zero;
     }
 
     // ───────────────────────── Démarrage / fermeture ─────────────────────────
@@ -38,8 +69,11 @@ public partial class MainWindow : Window
     async void Window_Loaded(object sender, RoutedEventArgs e)
     {
         AdBlocker.Init();
+        ApplyThemeVisuals();
+        ThemeManager.Changed += OnThemeChanged;
         RenderFavorites();
         UpdateDarkButton();
+        UpdateClearDataButton();
         ForceDarkItem.IsChecked = App.Settings.ForceDarkAllSites;
 
         try
@@ -78,21 +112,25 @@ public partial class MainWindow : Window
 
     void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        Storage.SaveSession(_tabs.Select(t => t.Url).Where(u => u.StartsWith("http")).ToList());
+        // Les onglets privés ne sont jamais enregistrés
+        if (!_dataClearedOnExit)
+            Storage.SaveSession(_tabs.Where(t => !t.IsPrivate).Select(t => t.Url).Where(u => u.StartsWith("http")).ToList());
+        if (ClearDataBeforeClosing()) e.Cancel = true;
     }
 
-    static string HomeUrl() =>
-        string.IsNullOrWhiteSpace(App.Settings.HomeUrl) ? BrowserTab.StartUrl : App.Settings.HomeUrl;
+    static string HomeUrl(bool isPrivate = false) =>
+        string.IsNullOrWhiteSpace(App.Settings.HomeUrl) ? BrowserTab.StartUrlFor(isPrivate) : App.Settings.HomeUrl;
 
     // ───────────────────────── Onglets ─────────────────────────
 
-    async Task<BrowserTab> NewTab(string? url, bool activate = true)
+    async Task<BrowserTab> NewTab(string? url, bool activate = true, bool isPrivate = false)
     {
-        var tab = new BrowserTab();
+        var tab = new BrowserTab(isPrivate);
         tab.Changed += t => { if (t == _active) UpdateToolbar(); };
         tab.CloseRequested += CloseTab;
         tab.SelectRequested += Select;
-        tab.NewWindowHandler = OpenRequestedWindow;
+        // Les fenêtres ouvertes depuis un onglet privé restent privées
+        tab.NewWindowHandler = e => OpenRequestedWindow(e, isPrivate);
 
         _tabs.Add(tab);
         TabStrip.Children.Add(tab.Header);
@@ -114,7 +152,8 @@ public partial class MainWindow : Window
         ApplyProfile(core);
         tab.WebView.ZoomFactorChanged += (_, _) => { if (tab == _active) UpdateToolbar(); };
         // Les extensions doivent être prêtes avant le premier chargement de page
-        await Extensions.LoadAsync(core.Profile);
+        // (pas d'extensions en navigation privée : elles pourraient garder une trace)
+        if (!isPrivate) await Extensions.LoadAsync(core.Profile);
         core.ContainsFullScreenElementChanged += (_, _) => SetFullscreen(core.ContainsFullScreenElement);
 
         if (url != null)
@@ -144,7 +183,7 @@ public partial class MainWindow : Window
         if (index < 0) return;
 
         var url = tab.Url;
-        if (url != "")
+        if (url != "" && !tab.IsPrivate)
         {
             _closedUrls.Add(url);
             if (_closedUrls.Count > MaxClosedUrls) _closedUrls.RemoveAt(0);
@@ -163,9 +202,11 @@ public partial class MainWindow : Window
     /// Une page ou une extension ouvre un lien dans une nouvelle fenêtre (target=_blank, connexion…) :
     /// on lui donne un onglet à nous, en gardant le lien avec la page d'origine.
     /// </summary>
-    async Task OpenRequestedWindow(CoreWebView2NewWindowRequestedEventArgs e)
+    Task OpenRequestedWindow(CoreWebView2NewWindowRequestedEventArgs e) => OpenRequestedWindow(e, false);
+
+    async Task OpenRequestedWindow(CoreWebView2NewWindowRequestedEventArgs e, bool isPrivate)
     {
-        var popup = await NewTab(null);
+        var popup = await NewTab(null, isPrivate: isPrivate);
         if (popup.IsReady) e.NewWindow = popup.WebView.CoreWebView2;
         else e.Handled = true;
     }
@@ -222,7 +263,8 @@ public partial class MainWindow : Window
         ZoomButton.Visibility = zoom == 100 ? Visibility.Collapsed : Visibility.Visible;
         ZoomText.Text = $"{zoom} %";
 
-        Title = tab.Url == "" ? "Plume" : $"{tab.Title} – Plume";
+        UpdateSiteIndicator(tab);
+        Title = (tab.Url == "" ? "Plume" : $"{tab.Title} – Plume") + (tab.IsPrivate ? " (privé)" : "");
     }
 
     void Back_Click(object sender, RoutedEventArgs e) => _active?.WebView.CoreWebView2?.GoBack();
@@ -252,7 +294,14 @@ public partial class MainWindow : Window
         }
     }
 
-    void AddressBar_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) => AddressBar.SelectAll();
+    void AddressBar_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        AddressBar.SelectAll();
+        AddressFrame.SetResourceReference(Border.BorderBrushProperty, "Accent");
+    }
+
+    void AddressBar_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) =>
+        AddressFrame.SetResourceReference(Border.BorderBrushProperty, "Border");
 
     void AddressBar_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
@@ -263,6 +312,9 @@ public partial class MainWindow : Window
     /// <summary>Transforme le texte tapé en adresse, ou en recherche.</summary>
     static string ToUrl(string text)
     {
+        // Pas de code tapé ou collé dans la barre d'adresse (technique d'arnaque courante) : on le cherche
+        if (Regex.IsMatch(text, @"^\s*(javascript|vbscript|data)\s*:", RegexOptions.IgnoreCase))
+            return App.Settings.SearchUrl + Uri.EscapeDataString(text);
         if (Regex.IsMatch(text, @"^[a-zA-Z][a-zA-Z0-9+.-]*://")) return text;
         if (text.StartsWith("localhost") || Regex.IsMatch(text, @"^\d{1,3}(\.\d{1,3}){3}(:\d+)?(/.*)?$"))
             return "http://" + text;
@@ -543,8 +595,8 @@ public partial class MainWindow : Window
             Text = name.Length > 0 ? char.ToUpper(name[0]).ToString() : "?",
             FontFamily = new FontFamily("Segoe UI"), FontWeight = FontWeights.SemiBold, FontSize = 13,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-            Foreground = Brushes.White,
         };
+        letter.SetResourceReference(TextBlock.ForegroundProperty, "OnAccent");
         var circle = new Border { Width = 26, Height = 26, CornerRadius = new CornerRadius(13), Child = letter };
         circle.SetResourceReference(Border.BackgroundProperty, "Accent");
         return circle;
@@ -566,15 +618,14 @@ public partial class MainWindow : Window
     {
         App.Settings.DarkSites = !App.Settings.DarkSites;
         App.Settings.Save();
-        // Le profil est partagé : un seul onglet suffit pour l'appliquer à tous
-        var core = _tabs.Select(t => t.WebView.CoreWebView2).FirstOrDefault(c => c != null);
-        if (core != null) ApplyProfile(core);
+        // Profils normal et privé
+        foreach (var core in _tabs.Select(t => t.WebView.CoreWebView2).Where(c => c != null)) ApplyProfile(core);
         UpdateDarkButton();
     }
 
     void UpdateDarkButton()
     {
-        DarkButton.Opacity = App.Settings.DarkSites ? 1 : 0.4;
+        DarkButton.Tag = App.Settings.DarkSites ? "on" : null;
         DarkButton.ToolTip = App.Settings.DarkSites
             ? "Mode sombre des sites : activé\n(clic droit : assombrir tous les sites)"
             : "Mode sombre des sites : désactivé";
@@ -610,7 +661,8 @@ public partial class MainWindow : Window
     void Window_StateChanged(object? sender, EventArgs e)
     {
         // Une fenêtre sans bordure "déborde" de l'écran quand elle est agrandie : on compense
-        RootBorder.Padding = WindowState == WindowState.Maximized && !_fullscreen ? new Thickness(8) : new Thickness(0);
+        // Pas de bordure quand la fenêtre occupe tout l'écran
+        RootBorder.BorderThickness = WindowState == WindowState.Maximized || _fullscreen ? new Thickness(0) : new Thickness(1);
         MaxButton.Content = WindowState == WindowState.Maximized ? "" : "";
     }
 
@@ -644,6 +696,18 @@ public partial class MainWindow : Window
             Width = screen.Width;
             Height = screen.Height;
             Topmost = true;
+            // Position exacte en pixels physiques, au premier plan : Windows ne masque la barre
+            // des tâches que si la fenêtre couvre exactement tout l'écran
+            var hwnd = new WindowInteropHelper(this).Handle;
+            var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+            if (monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info))
+            {
+                var r = info.rcMonitor;
+                SetWindowPos(hwnd, HWND_TOPMOST, r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top,
+                             SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+            }
+            Activate();
         }
         else
         {
@@ -676,6 +740,18 @@ public partial class MainWindow : Window
     struct RECT { public int Left, Top, Right, Bottom; }
 
     [StructLayout(LayoutKind.Sequential)]
+    struct POINT { public int X, Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MINMAXINFO { public POINT ptReserved, ptMaxSize, ptMaxPosition, ptMinTrackSize, ptMaxTrackSize; }
+
+    static readonly IntPtr HWND_TOPMOST = new(-1);
+    const uint SWP_FRAMECHANGED = 0x0020, SWP_SHOWWINDOW = 0x0040;
+
+    [DllImport("user32.dll")]
+    static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+    [StructLayout(LayoutKind.Sequential)]
     struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
 
     [DllImport("user32.dll")]
@@ -697,6 +773,8 @@ public partial class MainWindow : Window
 
         bool handled = true;
         if (ctrl && shift && key == Key.M) await ToggleMusicPanel();
+        else if (ctrl && shift && key == Key.N) await NewPrivateTab();
+        else if (ctrl && shift && key == Key.Delete) ClearDataButton_Click(ClearDataButton, new RoutedEventArgs());
         else if (ctrl && shift && key == Key.T) await ReopenClosedTab();
         else if (ctrl && key == Key.T) await NewTab(HomeUrl());
         else if (ctrl && key == Key.F) await OpenFindBar();

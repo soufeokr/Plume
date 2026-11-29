@@ -9,13 +9,17 @@ Plume utilise le moteur web déjà installé sur l'appareil (Edge WebView2 sur W
 | | Windows | Android |
 |---|---|---|
 | Onglets | Barre d'onglets en haut | Bouton avec le nombre d'onglets |
+| Thèmes | 8 thèmes (Rubis, Améthyste, Néon, Lagon, Ambre, Sakura, Glacier, Nacre), logo assorti | Les mêmes, menu ⋮ → Thème |
+| Onglets privés | Ctrl+Maj+N : rien n'est gardé à la fermeture | – |
+| HTTPS automatique | Sites ouverts en HTTPS, avertissement si impossible | – |
 | Onglets inactifs | Mis en veille après 5 min | Mis en pause |
 | Session | Onglets rouverts au démarrage, chargés seulement quand on les ouvre | Pareil |
 | Bloqueur de pubs | Bouclier avec compteur, désactivable par site | Pareil |
 | Protection anti-pistage | Mode « Strict » d'Edge en plus | – |
 | Favoris | Barre latérale à gauche (style Opera GX) | Panneau qui glisse depuis la gauche |
 | Mode sombre | Thème sombre des sites, avec option pour tout assombrir | Option « Assombrir tous les sites » |
-| Pop-ups | Ouvertes dans un nouvel onglet | Bloquées sauf si tu as cliqué |
+| Pop-ups | Bloquées sauf si tu as cliqué | Pareil |
+| Sites dangereux | Protection SmartScreen de Microsoft | Navigation sécurisée de Google |
 | Plein écran vidéo | ✓ | ✓ |
 | Téléchargements | ✓ | ✓ (dossier Téléchargements) |
 | Lecteur de musique | Panneau YouTube Music / Deezer / Spotify, mode Éco | – |
@@ -45,7 +49,9 @@ Le fichier `Plume.exe` se trouve dans `bin/Release/net8.0-windows/win-x64/publis
 |---|---|
 | Ctrl+T | Nouvel onglet |
 | Ctrl+W ou clic molette sur un onglet | Fermer l'onglet |
+| Ctrl+Maj+N | Nouvel onglet privé |
 | Ctrl+Maj+T | Rouvrir le dernier onglet fermé |
+| Ctrl+Maj+Suppr | Effacer les données de navigation |
 | Ctrl+F | Rechercher dans la page |
 | Ctrl+ + / Ctrl+ − / Ctrl+0 | Zoomer / dézoomer / revenir à 100 % |
 | Ctrl+Tab / Ctrl+Maj+Tab | Onglet suivant / précédent |
@@ -57,6 +63,17 @@ Le fichier `Plume.exe` se trouve dans `bin/Release/net8.0-windows/win-x64/publis
 | Clic droit sur un favori | Déplacer ou supprimer |
 | Clic droit sur la lune | Assombrir tous les sites |
 | Ctrl+Maj+M | Ouvrir ou masquer le panneau Musique |
+
+### Thèmes
+La **palette** en bas de la barre latérale ouvre le choix du thème, comme sur Opera GX. Le changement est immédiat : interface, menus, page de nouvel onglet, logo de la barre latérale et icône de la barre des tâches. Le thème **Nacre** est clair, les autres sont sombres.
+
+### Sécurité et vie privée
+- **Cadenas** à gauche de l'adresse : connexion chiffrée ou non. Un clic affiche les infos du site, le nombre de pubs et pop-ups bloquées, et permet de **supprimer les cookies du site**.
+- **HTTPS automatique** : une adresse en `http://` est ouverte en `https://`. Si le site ne le permet pas, Plume affiche un avertissement avec le choix de continuer en HTTP (pour ce site, jusqu'à la fermeture de Plume). Les adresses locales (`localhost`, réseau de la maison) ne sont pas concernées.
+- **Onglets privés** (icône sous la musique, ou Ctrl+Maj+N) : historique, cookies et cache effacés à la fermeture, pas d'extensions, jamais enregistrés dans la session.
+- **Corbeille** de la barre latérale : effacer l'historique, les cookies et le cache (dernière heure, 24 heures ou tout), ou tout effacer à chaque fermeture.
+- **SmartScreen** : les sites d'hameçonnage et les téléchargements malveillants connus sont bloqués.
+- Les pop-ups ouvertes sans clic sont bloquées, et le code tapé ou collé dans la barre d'adresse (`javascript:`…) n'est jamais exécuté.
 
 ### Panneau Musique
 L'icône **♪** de la barre latérale (ou **Ctrl+Maj+M**) ouvre un panneau avec YouTube Music, Deezer ou Spotify, comme le lecteur d'Opera.
@@ -76,7 +93,10 @@ L'icône **♪** de la barre latérale (ou **Ctrl+Maj+M**) ouvre un panneau avec
 L'engrenage en bas de la barre latérale ouvre `%AppData%\Plume\settings.json` :
 - `SearchUrl` : moteur de recherche (ex. `https://duckduckgo.com/?q=`)
 - `HomeUrl` : page d'accueil (vide = page intégrée avec horloge)
-- `AccentColor` : couleur d'accent (ex. `#00E5FF` pour du cyan)
+- `Theme` : thème (`rubis`, `amethyste`, `neon`, `lagon`, `ambre`, `sakura`, `glacier`, `nacre`)
+- `AccentColor` : couleur d'accent forcée (ex. `#00E5FF`), vide = celle du thème
+- `HttpsOnly` : HTTPS automatique (`true` ou `false`)
+- `ClearDataOnExit` : tout effacer à la fermeture
 - `SuspendTabsAfterMinutes` : délai de mise en veille des onglets (0 = jamais)
 - `ExtraBlockedDomains` : domaines à bloquer en plus
 - `RestoreSession` : rouvrir les onglets au démarrage
@@ -104,7 +124,7 @@ Redémarre Plume après une modification.
 - **☰** : favoris, bloqueur et mode sombre
 - **Bouclier** : nombre de pubs bloquées. Appuie dessus pour désactiver le bloqueur sur le site.
 - **Carré avec un chiffre** : liste des onglets. Un appui long ouvre un nouvel onglet.
-- **⋮** : nouvel onglet, page suivante, partager, moteur de recherche
+- **⋮** : nouvel onglet, page suivante, partager, moteur de recherche, thème
 - **Appui long sur un favori** : déplacer ou supprimer
 - Plume peut être choisi comme navigateur par défaut dans les réglages Android.
 
@@ -158,16 +178,22 @@ logo/
 Windows/
   MainWindow.xaml(.cs)   interface, onglets, favoris, raccourcis
   MainWindow.Music.cs    panneau Musique
+  MainWindow.Theme.cs    choix du thème
+  MainWindow.Security.cs cadenas, onglets privés, effacement des données
+  Theme.cs               les 8 thèmes et leur application
+  Logo.cs                logo vectoriel aux couleurs du thème
   BrowserTab.cs          un onglet : vue web, bloqueur, icône, mise en veille
   AdBlocker.cs           listes de blocage
   Settings.cs            réglages (settings.json)
   Favorites.cs           favoris et session
-  App.xaml               couleurs et styles (palette Opera GX)
+  App.xaml               styles (boutons, menus, info-bulles)
   start/start.html       page de nouvel onglet
+  start/https-warning.html  avertissement « site sans HTTPS »
 Android/app/src/main/
   java/.../MainActivity.kt   interface, onglets, favoris
   java/.../AdBlocker.kt      listes de blocage
   java/.../Storage.kt        réglages, favoris, session
-  res/                       mise en page, couleurs, icônes
+  java/.../Themes.kt         les 8 thèmes
+  res/                       mise en page, thèmes (values/themes.xml), icônes
   assets/                    page de nouvel onglet et liste de base
 ```

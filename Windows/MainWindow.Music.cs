@@ -42,6 +42,7 @@ public partial class MainWindow
         MusicCol.MinWidth = MusicMinWidth;
         MusicCol.Width = new GridLength(Math.Max(MusicMinWidth, App.Settings.MusicPanelWidth));
         UpdateMusicHeader();
+        UpdateMusicIndicator();
 
         // Le lecteur n'est créé qu'à la première ouverture : aucune donnée consommée avant
         if (_music == null) await StartMusic();
@@ -55,6 +56,7 @@ public partial class MainWindow
         MusicSplitter.Visibility = Visibility.Collapsed;
         MusicCol.MinWidth = 0;
         MusicCol.Width = new GridLength(0);
+        UpdateMusicIndicator();
     }
 
     void MusicSplitter_DragCompleted(object sender, DragCompletedEventArgs e)
@@ -69,7 +71,8 @@ public partial class MainWindow
     {
         if (_env == null) return;
 
-        _music = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.FromArgb(14, 12, 21) };
+        var bg = Theme.Parse(ThemeManager.Current.BgDeep);
+        _music = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.FromArgb(bg.R, bg.G, bg.B) };
         MusicHost.Children.Add(_music);
 
         try { await _music.EnsureCoreWebView2Async(_env); }
@@ -200,7 +203,8 @@ public partial class MainWindow
     void UpdateMusicIndicator()
     {
         bool playing = _music?.CoreWebView2?.IsDocumentPlayingAudio == true;
-        MusicButton.SetResourceReference(ForegroundProperty, playing ? "Accent" : "TextMain");
+        // Barre d'accent sur l'icône : panneau ouvert ou musique en cours
+        MusicButton.Tag = _musicOpen || playing ? "on" : null;
         MusicButton.ToolTip = playing ? "Musique en cours (Ctrl+Maj+M)" : "Musique (Ctrl+Maj+M)";
     }
 }

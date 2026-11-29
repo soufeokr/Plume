@@ -121,7 +121,13 @@ class MainActivity : ComponentActivity() {
     // ───────────────────────── Démarrage ─────────────────────────
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge(
+        // Le thème doit être choisi avant la création des vues
+        val plumeTheme = findTheme(Storage(this).theme)
+        setTheme(plumeTheme.style)
+        if (plumeTheme.isLight) enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+        ) else enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
@@ -196,8 +202,33 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun startUrl() =
-        "$START_PAGE?s=${Uri.encode(storage.searchUrl)}&a=${Uri.encode("#FA1E4E")}"
+    private fun startUrl(): String {
+        val t = findTheme(storage.theme)
+        return "$START_PAGE?s=${Uri.encode(storage.searchUrl)}&a=${Uri.encode(t.accent)}" +
+            "&bg=${Uri.encode(t.bgDeep)}&in=${Uri.encode(t.bgInput)}&bd=${Uri.encode(t.border)}" +
+            "&tx=${Uri.encode(t.textMain)}&dm=${Uri.encode(t.textDim)}&l=${if (t.isLight) 1 else 0}"
+    }
+
+    /** Couleur du thème actuel (attributs plume* de themes.xml). */
+    private fun themeColor(attr: Int): Int {
+        val value = android.util.TypedValue()
+        theme.resolveAttribute(attr, value, true)
+        return value.data
+    }
+
+    private fun chooseTheme() {
+        val current = THEMES.indexOf(findTheme(storage.theme))
+        AlertDialog.Builder(this)
+            .setTitle("Thème")
+            .setSingleChoiceItems(THEMES.map { it.name }.toTypedArray(), current) { dialog, which ->
+                dialog.dismiss()
+                if (which == current) return@setSingleChoiceItems
+                storage.theme = THEMES[which].key
+                // Recrée l'écran avec les nouvelles couleurs (les onglets sont rouverts depuis la session)
+                recreate()
+            }
+            .show()
+    }
 
     // ───────────────────────── Onglets ─────────────────────────
 
@@ -243,7 +274,7 @@ class MainActivity : ComponentActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView() = WebView(this).apply {
-        setBackgroundColor(getColor(R.color.bg_deep))
+        setBackgroundColor(themeColor(R.attr.plumeBgDeep))
         settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -490,6 +521,7 @@ class MainActivity : ComponentActivity() {
         menu.menu.add(0, 3, 2, "Actualiser")
         menu.menu.add(0, 4, 3, "Partager").isEnabled = tab?.url?.isNotEmpty() == true
         menu.menu.add(0, 5, 4, "Moteur de recherche…")
+        menu.menu.add(0, 6, 5, "Thème…")
         menu.setOnMenuItemClickListener {
             when (it.itemId) {
                 1 -> addTab(startUrl())
@@ -503,6 +535,7 @@ class MainActivity : ComponentActivity() {
                     }, "Partager"))
                 }
                 5 -> chooseSearchEngine()
+                6 -> chooseTheme()
             }
             true
         }
@@ -695,7 +728,7 @@ class MainActivity : ComponentActivity() {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             textSize = 15f
-            setTextColor(getColor(if (highlight) R.color.accent else R.color.text_main))
+            setTextColor(themeColor(if (highlight) R.attr.plumeAccent else R.attr.plumeTextMain))
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
     }
 

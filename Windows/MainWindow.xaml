@@ -5,7 +5,7 @@
         WindowStartupLocation="CenterScreen"
         WindowStyle="None" ResizeMode="CanResize"
         Background="{DynamicResource BgDeep}"
-        FontFamily="Segoe UI"
+        FontFamily="{StaticResource UiFont}"
         Loaded="Window_Loaded" Closing="Window_Closing"
         StateChanged="Window_StateChanged" PreviewKeyDown="Window_PreviewKeyDown">
 
@@ -15,7 +15,7 @@
                       CornerRadius="0" UseAeroCaptionButtons="False"/>
     </WindowChrome.WindowChrome>
 
-    <Border x:Name="RootBorder">
+    <Border x:Name="RootBorder" BorderBrush="{DynamicResource Border}" BorderThickness="1">
         <Grid>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="56"/>
@@ -26,28 +26,42 @@
 
             <!-- ===== Barre latérale : favoris ===== -->
             <Border x:Name="Sidebar" Grid.Column="0" Background="{DynamicResource BgDeep}"
-                    BorderBrush="#1E1A28" BorderThickness="0,0,1,0">
+                    BorderBrush="{DynamicResource Border}" BorderThickness="0,0,1,0">
                 <DockPanel LastChildFill="True">
 
                     <!-- Logo -->
-                    <Border DockPanel.Dock="Top" Height="38">
-                        <Image Source="logo-mark.png" Width="24" Height="24"
-                               RenderOptions.BitmapScalingMode="HighQuality"
-                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                    </Border>
+                    <Border x:Name="LogoHost" DockPanel.Dock="Top" Height="38" ToolTip="Plume"/>
 
                     <!-- Lecteur de musique -->
                     <StackPanel DockPanel.Dock="Top">
-                        <Button x:Name="MusicButton" Style="{StaticResource FlatButton}" Width="40" Height="40"
-                                Content="&#xE8D6;" FontSize="16" Margin="0,6,0,2"
-                                ToolTip="Musique (Ctrl+Maj+M)" Click="MusicButton_Click"/>
-                        <Border Height="1" Margin="12,6" Background="#2A2537"/>
+                        <Button x:Name="MusicButton" Style="{StaticResource SideButton}" Content="&#xE8D6;"
+                                Margin="0,6,0,0" ToolTip="Musique (Ctrl+Maj+M)" Click="MusicButton_Click"/>
+                        <Button Style="{StaticResource SideButton}" Content="&#xE727;"
+                                ToolTip="Onglet privé (Ctrl+Maj+N)" Click="PrivateTabButton_Click"/>
+                        <Border Height="1" Margin="14,6" Background="{DynamicResource Border}"/>
                     </StackPanel>
 
                     <!-- Réglages en bas -->
                     <StackPanel DockPanel.Dock="Bottom" Margin="0,0,0,10">
-                        <Button x:Name="DarkButton" Style="{StaticResource FlatButton}" Width="40" Height="40"
-                                Content="&#xE708;" FontSize="16" Margin="0,2"
+                        <Border Height="1" Margin="14,6" Background="{DynamicResource Border}"/>
+                        <Button x:Name="ThemeButton" Style="{StaticResource SideButton}" Content="&#xE790;"
+                                ToolTip="Thèmes" Click="ThemeButton_Click"/>
+                        <Popup x:Name="ThemePopup" PlacementTarget="{Binding ElementName=ThemeButton}"
+                               Placement="Right" HorizontalOffset="4" VerticalOffset="-260"
+                               StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
+                            <Border Style="{StaticResource PopupCard}" Width="392">
+                                <StackPanel>
+                                    <TextBlock Text="Thème" FontSize="16" FontWeight="SemiBold" Margin="2,0,0,2"/>
+                                    <TextBlock Text="Change les couleurs de Plume, de son logo et de la page d'accueil."
+                                               Foreground="{DynamicResource TextDim}" FontSize="12"
+                                               TextWrapping="Wrap" Margin="2,0,0,10"/>
+                                    <WrapPanel x:Name="ThemeList"/>
+                                </StackPanel>
+                            </Border>
+                        </Popup>
+                        <Button x:Name="ClearDataButton" Style="{StaticResource SideButton}" Content="&#xE74D;"
+                                ToolTip="Effacer les données de navigation (Ctrl+Maj+Suppr)" Click="ClearDataButton_Click"/>
+                        <Button x:Name="DarkButton" Style="{StaticResource SideButton}" Content="&#xE708;"
                                 Click="DarkButton_Click"
                                 WindowChrome.IsHitTestVisibleInChrome="True">
                             <Button.ContextMenu>
@@ -57,8 +71,7 @@
                                 </ContextMenu>
                             </Button.ContextMenu>
                         </Button>
-                        <Button Style="{StaticResource FlatButton}" Width="40" Height="40"
-                                Content="&#xE713;" FontSize="16" Margin="0,2"
+                        <Button Style="{StaticResource SideButton}" Content="&#xE713;"
                                 ToolTip="Réglages avancés (settings.json)"
                                 Click="SettingsButton_Click"/>
                     </StackPanel>
@@ -126,7 +139,7 @@
 
             <GridSplitter x:Name="MusicSplitter" Grid.Column="2" Width="4" Visibility="Collapsed"
                           HorizontalAlignment="Stretch" ResizeBehavior="PreviousAndNext"
-                          Background="#1E1A28" DragCompleted="MusicSplitter_DragCompleted"/>
+                          Background="{DynamicResource Border}" DragCompleted="MusicSplitter_DragCompleted"/>
 
             <!-- ===== Zone principale ===== -->
             <Grid Grid.Column="3">
@@ -185,11 +198,37 @@
                                     ToolTip="Accueil" Click="Home_Click"/>
                         </StackPanel>
 
-                        <TextBox x:Name="AddressBar" Grid.Column="1" Style="{StaticResource AddressBox}"
-                                 Height="32" Margin="8,0"
-                                 KeyDown="AddressBar_KeyDown"
-                                 GotKeyboardFocus="AddressBar_GotKeyboardFocus"
-                                 PreviewMouseLeftButtonDown="AddressBar_PreviewMouseLeftButtonDown"/>
+                        <!-- Barre d'adresse : cadenas (infos du site) + adresse -->
+                        <Border x:Name="AddressFrame" Grid.Column="1" Height="34" Margin="8,0"
+                                CornerRadius="17" BorderThickness="1"
+                                Background="{DynamicResource BgInput}" BorderBrush="{DynamicResource Border}">
+                            <DockPanel>
+                                <Button x:Name="SiteButton" DockPanel.Dock="Left" Style="{StaticResource FlatButton}"
+                                        Width="Auto" Height="26" Margin="4,0,2,0" Click="SiteButton_Click"
+                                        ToolTip="Informations sur le site">
+                                    <StackPanel Orientation="Horizontal" Margin="8,0">
+                                        <TextBlock x:Name="SiteIcon" Text="&#xE774;" FontSize="13"
+                                                   VerticalAlignment="Center" Foreground="{DynamicResource TextDim}"/>
+                                        <TextBlock x:Name="SiteText" FontFamily="{StaticResource UiFont}" FontSize="12"
+                                                   Margin="6,0,0,0" VerticalAlignment="Center"
+                                                   Foreground="{DynamicResource Warning}" Visibility="Collapsed"
+                                                   Text="Non sécurisé"/>
+                                    </StackPanel>
+                                </Button>
+                                <TextBox x:Name="AddressBar" Style="{StaticResource BareTextBox}" Padding="2,0,14,0"
+                                         KeyDown="AddressBar_KeyDown"
+                                         GotKeyboardFocus="AddressBar_GotKeyboardFocus"
+                                         LostKeyboardFocus="AddressBar_LostKeyboardFocus"
+                                         PreviewMouseLeftButtonDown="AddressBar_PreviewMouseLeftButtonDown"/>
+                            </DockPanel>
+                        </Border>
+                        <Popup x:Name="SitePopup" PlacementTarget="{Binding ElementName=AddressFrame}"
+                               Placement="Bottom" VerticalOffset="4"
+                               StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
+                            <Border Style="{StaticResource PopupCard}" Width="330">
+                                <StackPanel x:Name="SitePanel"/>
+                            </Border>
+                        </Popup>
 
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                             <!-- Niveau de zoom, visible seulement s'il n'est pas à 100 % -->

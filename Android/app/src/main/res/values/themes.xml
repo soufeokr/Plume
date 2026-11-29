@@ -1,22 +1,128 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Thème sombre natif (sans AppCompat, pour rester léger) -->
+    <!-- Thèmes de Plume (thème natif, sans AppCompat, pour rester léger).
+         Mêmes couleurs que sur Windows (Windows/Theme.cs). Choix : menu ⋮ → Thème. -->
+
     <style name="Theme.Plume" parent="android:Theme.Material.NoActionBar">
-        <item name="android:colorPrimary">@color/bg_panel</item>
-        <item name="android:colorPrimaryDark">@color/bg_panel</item>
-        <item name="android:colorAccent">@color/accent</item>
-        <item name="android:colorControlActivated">@color/accent</item>
-        <item name="android:windowBackground">@color/bg_deep</item>
-        <item name="android:statusBarColor">@color/bg_panel</item>
-        <item name="android:navigationBarColor">@color/bg_deep</item>
-        <item name="android:textColorPrimary">@color/text_main</item>
-        <item name="android:textColorSecondary">@color/text_dim</item>
+        <item name="android:colorPrimary">?attr/plumeBgPanel</item>
+        <item name="android:colorPrimaryDark">?attr/plumeBgPanel</item>
+        <item name="android:colorAccent">?attr/plumeAccent</item>
+        <item name="android:colorControlActivated">?attr/plumeAccent</item>
+        <item name="android:windowBackground">?attr/plumeBgDeep</item>
+        <item name="android:statusBarColor">?attr/plumeBgPanel</item>
+        <item name="android:navigationBarColor">?attr/plumeBgDeep</item>
+        <item name="android:textColorPrimary">?attr/plumeTextMain</item>
+        <item name="android:textColorSecondary">?attr/plumeTextDim</item>
+        <item name="android:colorBackground">?attr/plumeBgPanel</item>
         <item name="android:alertDialogTheme">@style/Theme.Plume.Dialog</item>
+        <item name="plumeBgDeep">#0E0C15</item>
+        <item name="plumeBgPanel">#17141F</item>
+        <item name="plumeBgHover">#241F30</item>
+        <item name="plumeBgInput">#0A0910</item>
+        <item name="plumeBorder">#2A2537</item>
+        <item name="plumeTextMain">#EDEAF5</item>
+        <item name="plumeTextDim">#8D869E</item>
+        <item name="plumeAccent">#FA1E4E</item>
     </style>
 
     <style name="Theme.Plume.Dialog" parent="android:Theme.Material.Dialog.Alert">
-        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:colorAccent">?attr/plumeAccent</item>
         <item name="android:windowBackground">@drawable/dialog_bg</item>
-        <item name="android:textColorPrimary">@color/text_main</item>
+        <item name="android:textColorPrimary">?attr/plumeTextMain</item>
+    </style>
+
+    <style name="Theme.Plume.DialogLight" parent="android:Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">?attr/plumeAccent</item>
+        <item name="android:windowBackground">@drawable/dialog_bg</item>
+        <item name="android:textColorPrimary">?attr/plumeTextMain</item>
+    </style>
+
+    <style name="Theme.Plume.Amethyste">
+        <item name="plumeBgDeep">#0F0B18</item>
+        <item name="plumeBgPanel">#191326</item>
+        <item name="plumeBgHover">#261D3A</item>
+        <item name="plumeBgInput">#0A0712</item>
+        <item name="plumeBorder">#31264A</item>
+        <item name="plumeTextMain">#EEE9FA</item>
+        <item name="plumeTextDim">#9187AB</item>
+        <item name="plumeAccent">#A970FF</item>
+    </style>
+
+    <style name="Theme.Plume.Neon">
+        <item name="plumeBgDeep">#070D0A</item>
+        <item name="plumeBgPanel">#0E1712</item>
+        <item name="plumeBgHover">#16251D</item>
+        <item name="plumeBgInput">#050A07</item>
+        <item name="plumeBorder">#1E3328</item>
+        <item name="plumeTextMain">#E4F5EC</item>
+        <item name="plumeTextDim">#7E9C8C</item>
+        <item name="plumeAccent">#1EF28F</item>
+    </style>
+
+    <style name="Theme.Plume.Lagon">
+        <item name="plumeBgDeep">#061116</item>
+        <item name="plumeBgPanel">#0C1B22</item>
+        <item name="plumeBgHover">#132A34</item>
+        <item name="plumeBgInput">#040C10</item>
+        <item name="plumeBorder">#1A3742</item>
+        <item name="plumeTextMain">#E3F3F8</item>
+        <item name="plumeTextDim">#7B9BA6</item>
+        <item name="plumeAccent">#00D2FF</item>
+    </style>
+
+    <style name="Theme.Plume.Ambre">
+        <item name="plumeBgDeep">#110D07</item>
+        <item name="plumeBgPanel">#1B150D</item>
+        <item name="plumeBgHover">#2A2114</item>
+        <item name="plumeBgInput">#0B0804</item>
+        <item name="plumeBorder">#3A2D1A</item>
+        <item name="plumeTextMain">#F7EFE2</item>
+        <item name="plumeTextDim">#A6977F</item>
+        <item name="plumeAccent">#FFAA1F</item>
+    </style>
+
+    <style name="Theme.Plume.Sakura">
+        <item name="plumeBgDeep">#130A10</item>
+        <item name="plumeBgPanel">#1E1119</item>
+        <item name="plumeBgHover">#2D1A26</item>
+        <item name="plumeBgInput">#0C060A</item>
+        <item name="plumeBorder">#3B2233</item>
+        <item name="plumeTextMain">#F8E9F2</item>
+        <item name="plumeTextDim">#A88B9C</item>
+        <item name="plumeAccent">#FF5FA8</item>
+    </style>
+
+    <style name="Theme.Plume.Glacier">
+        <item name="plumeBgDeep">#0A0F16</item>
+        <item name="plumeBgPanel">#121A24</item>
+        <item name="plumeBgHover">#1B2635</item>
+        <item name="plumeBgInput">#070B10</item>
+        <item name="plumeBorder">#24344A</item>
+        <item name="plumeTextMain">#E6EEF8</item>
+        <item name="plumeTextDim">#8494A8</item>
+        <item name="plumeAccent">#6DB6FF</item>
+    </style>
+
+    <style name="Theme.Plume.Nacre" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">?attr/plumeBgPanel</item>
+        <item name="android:colorPrimaryDark">?attr/plumeBgPanel</item>
+        <item name="android:colorAccent">?attr/plumeAccent</item>
+        <item name="android:colorControlActivated">?attr/plumeAccent</item>
+        <item name="android:windowBackground">?attr/plumeBgDeep</item>
+        <item name="android:statusBarColor">?attr/plumeBgPanel</item>
+        <item name="android:navigationBarColor">?attr/plumeBgDeep</item>
+        <item name="android:textColorPrimary">?attr/plumeTextMain</item>
+        <item name="android:textColorSecondary">?attr/plumeTextDim</item>
+        <item name="android:colorBackground">?attr/plumeBgPanel</item>
+        <item name="android:alertDialogTheme">@style/Theme.Plume.DialogLight</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="plumeBgDeep">#E9E6EF</item>
+        <item name="plumeBgPanel">#F7F5FA</item>
+        <item name="plumeBgHover">#DEDAE7</item>
+        <item name="plumeBgInput">#FFFFFF</item>
+        <item name="plumeBorder">#D2CCDD</item>
+        <item name="plumeTextMain">#1B1726</item>
+        <item name="plumeTextDim">#6B6580</item>
+        <item name="plumeAccent">#E0144A</item>
     </style>
 </resources>

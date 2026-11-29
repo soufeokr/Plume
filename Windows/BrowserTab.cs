@@ -3,7 +3,9 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
@@ -14,31 +16,59 @@ namespace Plume;
 public class BrowserTab
 {
     public const string StartHost = "plume.local";
-    public static string StartUrl =>
-        $"https://{StartHost}/start.html?s={Uri.EscapeDataString(App.Settings.SearchUrl)}" +
-        $"&a={Uri.EscapeDataString(App.Settings.AccentColor)}";
 
-    public WebView2 WebView { get; } = new() { DefaultBackgroundColor = System.Drawing.Color.FromArgb(14, 12, 21) };
+    /// <summary>Page de nouvel onglet, aux couleurs du thème.</summary>
+    public static string StartUrlFor(bool isPrivate)
+    {
+        var t = ThemeManager.Current;
+        string P(string v) => Uri.EscapeDataString(v);
+        return $"https://{StartHost}/start.html?s={P(App.Settings.SearchUrl)}" +
+               $"&a={P(Theme.Hex(ThemeManager.Accent))}&bg={P(t.BgDeep)}&in={P(t.BgInput)}" +
+               $"&bd={P(t.Border)}&tx={P(t.TextMain)}&dm={P(t.TextDim)}&l={(t.IsLight ? 1 : 0)}" +
+               (isPrivate ? "&p=1" : "");
+    }
+
+    public static string StartUrl => StartUrlFor(false);
+
+    /// <summary>Sites pour lesquels l'utilisateur a accepté le HTTP non chiffré (jusqu'à la fermeture de Plume).</summary>
+    static readonly HashSet<string> HttpAllowed = new(StringComparer.OrdinalIgnoreCase);
+
+    public WebView2 WebView { get; } = new();
     public Border Header { get; }
 
+    public bool IsPrivate { get; }
     public string Title { get; private set; } = "Nouvel onglet";
     public ImageSource? Favicon { get; private set; }
     public int BlockedCount { get; private set; }
+    public int BlockedPopups { get; private set; }
     public bool IsLoading { get; private set; }
     public bool IsReady => WebView.CoreWebView2 != null;
 
     /// <summary>Adresse à charger plus tard (onglets restaurés : chargés seulement quand on les ouvre).</summary>
     public string? PendingUrl { get; set; }
 
+    /// <summary>Adresse réelle de la page (y compris les pages internes de Plume).</summary>
+    public string RawUrl => PendingUrl ?? WebView.CoreWebView2?.Source ?? WebView.Source?.ToString() ?? "";
+
+    /// <summary>Adresse affichée : vide pour les pages internes (nouvel onglet), l'adresse demandée pour l'avertissement HTTPS.</summary>
     public string Url
     {
         get
         {
-            var u = PendingUrl ?? WebView.CoreWebView2?.Source ?? WebView.Source?.ToString() ?? "";
+            var u = RawUrl;
             if (u == "about:blank") return "";
-            return u.Contains("://" + StartHost + "/") ? "" : u;
+            if (!u.Contains("://" + StartHost + "/")) return u;
+            if (u.Contains("/https-warning.html") && Uri.TryCreate(u, UriKind.Absolute, out var w))
+                return QueryValue(w, "u") ?? "";
+            return "";
         }
     }
+
+    /// <summary>Page interne de Plume (nouvel onglet, avertissement…).</summary>
+    public bool IsInternalPage => RawUrl.Contains("://" + StartHost + "/") || RawUrl == "about:blank" || RawUrl == "";
+
+    /// <summary>Connexion chiffrée vers le site affiché.</summary>
+    public bool IsSecure => RawUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && !IsInternalPage;
 
     /// <summary>Déclenché quand le titre, l'adresse, l'icône, le chargement ou le compteur change.</summary>
     public event Action<BrowserTab>? Changed;
@@ -47,41 +77,72 @@ public class BrowserTab
     /// <summary>Le site veut ouvrir une nouvelle fenêtre (lien target=_blank, pop-up de connexion…).</summary>
     public Func<CoreWebView2NewWindowRequestedEventArgs, Task>? NewWindowHandler;
 
-    readonly Image _icon = new() { Width = 16, Height = 16, Margin = new Thickness(0, 0, 8, 0) };
+    readonly Image _icon = new() { Width = 16, Height = 16 };
+    readonly Ellipse _spinner = new()
+    {
+        Width = 14, Height = 14, StrokeThickness = 2, StrokeDashArray = new DoubleCollection { 14, 100 },
+        StrokeDashCap = PenLineCap.Round, RenderTransformOrigin = new Point(0.5, 0.5), Visibility = Visibility.Collapsed,
+    };
+    readonly RotateTransform _spin = new();
+    readonly TextBlock _privateIcon = new()
+    {
+        Text = "", FontSize = 13, VerticalAlignment = VerticalAlignment.Center,
+        HorizontalAlignment = HorizontalAlignment.Center,
+    };
     readonly TextBlock _title = new()
     {
         Text = "Nouvel onglet", FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center,
         TextTrimming = TextTrimming.CharacterEllipsis,
     };
-    readonly Border _accentBar = new() { Height = 2, VerticalAlignment = VerticalAlignment.Bottom, CornerRadius = new CornerRadius(1) };
+    readonly Button _close = new() { Content = "", FontSize = 9, Width = 20, Height = 20, ToolTip = "Fermer l'onglet (Ctrl+W)" };
+    readonly Border _accentBar = new()
+    {
+        Height = 2, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(12, 0, 12, 0),
+        CornerRadius = new CornerRadius(1),
+    };
     readonly DispatcherTimer _suspendTimer = new();
+    bool _active;
     string? _pageHost;
     string? _youTubeScriptId;
+    // HTTPS automatique : adresse http d'origine de la navigation en cours
+    string? _upgradedFrom;
+    // Identifiant de la navigation HTTPS lancée à la place du HTTP (pour savoir si c'est elle qui échoue)
+    string? _upgradedTo;
+    ulong _upgradeNavId;
 
-    public BrowserTab()
+    public BrowserTab(bool isPrivate = false)
     {
+        IsPrivate = isPrivate;
         _title.SetResourceReference(TextBlock.ForegroundProperty, "TextMain");
         _accentBar.SetResourceReference(Border.BackgroundProperty, "Accent");
         _accentBar.Visibility = Visibility.Hidden;
+        _spinner.SetResourceReference(Shape.StrokeProperty, "Accent");
+        _spinner.RenderTransform = _spin;
+        _privateIcon.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
+        _privateIcon.FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
+        _privateIcon.Visibility = isPrivate ? Visibility.Visible : Visibility.Collapsed;
+        _icon.Visibility = Visibility.Collapsed;
+        if (isPrivate) { Title = "Onglet privé"; _title.Text = Title; }
 
-        var close = new Button
-        {
-            Content = "", FontSize = 9, Width = 20, Height = 20,
-            ToolTip = "Fermer l'onglet (Ctrl+W)",
-        };
-        close.SetResourceReference(FrameworkElement.StyleProperty, "FlatButton");
-        close.Click += (_, _) => CloseRequested?.Invoke(this);
+        _close.SetResourceReference(FrameworkElement.StyleProperty, "FlatButton");
+        _close.Click += (_, _) => CloseRequested?.Invoke(this);
+        _close.Visibility = Visibility.Hidden;
+
+        // Icône (ou indicateur de chargement) dans une case fixe, pour que le titre ne bouge pas
+        var iconBox = new Grid { Width = 16, Height = 16, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        iconBox.Children.Add(_icon);
+        iconBox.Children.Add(_privateIcon);
+        iconBox.Children.Add(_spinner);
 
         var grid = new Grid { Margin = new Thickness(10, 0, 4, 0) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _icon.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(_title, 1);
-        Grid.SetColumn(close, 2);
-        grid.Children.Add(_icon);
+        Grid.SetColumn(_close, 2);
+        grid.Children.Add(iconBox);
         grid.Children.Add(_title);
-        grid.Children.Add(close);
+        grid.Children.Add(_close);
 
         var root = new Grid();
         root.Children.Add(grid);
@@ -89,14 +150,18 @@ public class BrowserTab
 
         Header = new Border
         {
-            Width = 200, Height = 32, Margin = new Thickness(0, 4, 4, 0),
-            CornerRadius = new CornerRadius(8, 8, 0, 0), Child = root, Cursor = Cursors.Hand,
+            Width = 210, Height = 32, Margin = new Thickness(0, 4, 3, 0), Background = Brushes.Transparent,
+            CornerRadius = new CornerRadius(9, 9, 0, 0), Child = root, Cursor = Cursors.Hand,
             ToolTip = Title,
         };
         Header.MouseLeftButtonDown += (_, e) => { SelectRequested?.Invoke(this); e.Handled = true; };
         Header.MouseUp += (_, e) => { if (e.ChangedButton == MouseButton.Middle) CloseRequested?.Invoke(this); };
+        Header.MouseEnter += (_, _) => UpdateHeader();
+        Header.MouseLeave += (_, _) => UpdateHeader();
         // Indispensable avec la barre de titre personnalisée : les onglets restent cliquables
         System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(Header, true);
+
+        ApplyTheme();
 
         _suspendTimer.Tick += async (_, _) =>
         {
@@ -108,11 +173,44 @@ public class BrowserTab
         };
     }
 
+    /// <summary>Couleur affichée par la vue web avant que la page ne dessine (évite un flash blanc).</summary>
+    public void ApplyTheme()
+    {
+        var c = Theme.Parse(ThemeManager.Current.BgDeep);
+        WebView.DefaultBackgroundColor = System.Drawing.Color.FromArgb(c.R, c.G, c.B);
+    }
+
+    void UpdateHeader()
+    {
+        bool hover = Header.IsMouseOver;
+        if (_active) Header.SetResourceReference(Border.BackgroundProperty, "BgPanel");
+        else if (hover) Header.SetResourceReference(Border.BackgroundProperty, "BgHover");
+        else Header.Background = Brushes.Transparent;
+        _title.Opacity = _active || hover ? 1 : 0.62;
+        _close.Visibility = _active || hover ? Visibility.Visible : Visibility.Hidden;
+        _accentBar.Visibility = _active ? Visibility.Visible : Visibility.Hidden;
+    }
+
+    void UpdateIcon()
+    {
+        _spinner.Visibility = IsLoading ? Visibility.Visible : Visibility.Collapsed;
+        if (IsLoading)
+        {
+            if (_spin.HasAnimatedProperties) return;
+            _spin.BeginAnimation(RotateTransform.AngleProperty,
+                new DoubleAnimation(0, 360, TimeSpan.FromSeconds(0.9)) { RepeatBehavior = RepeatBehavior.Forever });
+        }
+        else _spin.BeginAnimation(RotateTransform.AngleProperty, null);
+
+        bool showFavicon = !IsLoading && Favicon != null && !IsInternalPage;
+        _icon.Visibility = showFavicon ? Visibility.Visible : Visibility.Collapsed;
+        _privateIcon.Visibility = !IsLoading && !showFavicon && IsPrivate ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     public void SetActive(bool active)
     {
-        Header.SetResourceReference(Border.BackgroundProperty, active ? "BgPanel" : "BgDeep");
-        _title.Opacity = active ? 1 : 0.65;
-        _accentBar.Visibility = active ? Visibility.Visible : Visibility.Hidden;
+        _active = active;
+        UpdateHeader();
         WebView.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
 
         _suspendTimer.Stop();
@@ -130,19 +228,32 @@ public class BrowserTab
 
     public async Task InitAsync(CoreWebView2Environment env)
     {
-        await WebView.EnsureCoreWebView2Async(env);
+        if (IsPrivate)
+        {
+            // Navigation privée : profil en mémoire, effacé à la fermeture du dernier onglet privé
+            var options = env.CreateCoreWebView2ControllerOptions();
+            options.IsInPrivateModeEnabled = true;
+            options.ProfileName = "Prive";
+            await WebView.EnsureCoreWebView2Async(env, options);
+        }
+        else await WebView.EnsureCoreWebView2Async(env);
         var core = WebView.CoreWebView2;
 
         core.Settings.IsStatusBarEnabled = true;
         core.Settings.IsZoomControlEnabled = true;
-        core.Settings.IsGeneralAutofillEnabled = true;
+        core.Settings.IsGeneralAutofillEnabled = !IsPrivate;
         core.Settings.IsPasswordAutosaveEnabled = false;
+        // Sécurité : SmartScreen (sites d'hameçonnage et logiciels malveillants), et aucun pont
+        // entre les pages web et le code de Plume (Plume n'en utilise pas)
+        core.Settings.IsReputationCheckingRequired = true;
+        core.Settings.AreHostObjectsAllowed = false;
+        core.Settings.IsWebMessageEnabled = false;
 
         // Pubs YouTube : installé avant tout chargement de page
         _youTubeScriptId = await YouTubeAdBlock.RegisterAsync(core, null);
 
         core.SetVirtualHostNameToFolderMapping(StartHost,
-            Path.Combine(AppContext.BaseDirectory, "start"), CoreWebView2HostResourceAccessKind.DenyCors);
+            System.IO.Path.Combine(AppContext.BaseDirectory, "start"), CoreWebView2HostResourceAccessKind.DenyCors);
 
         // Toutes les requêtes (images, scripts, iframes, workers…) passent par le bloqueur
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
@@ -151,30 +262,110 @@ public class BrowserTab
 
         core.NavigationStarting += (_, e) =>
         {
-            if (!e.IsRedirected) { BlockedCount = 0; }
+            if (HandleHttps(core, e)) return;
+            if (_upgradedTo != null && e.Uri == _upgradedTo) { _upgradeNavId = e.NavigationId; _upgradedTo = null; }
+            if (!e.IsRedirected) { BlockedCount = 0; BlockedPopups = 0; }
             _pageHost = TryHost(e.Uri);
             IsLoading = true;
+            UpdateIcon();
             Changed?.Invoke(this);
         };
-        core.NavigationCompleted += (_, _) => { IsLoading = false; Changed?.Invoke(this); };
-        core.SourceChanged += (_, _) => { _pageHost = TryHost(core.Source); Changed?.Invoke(this); };
+        core.NavigationCompleted += (_, e) =>
+        {
+            // Le site ne répond pas en HTTPS : on prévient au lieu de passer en HTTP sans rien dire
+            // (les navigations HTTP annulées pour passer en HTTPS sont ignorées)
+            if (_upgradeNavId != 0 && e.NavigationId == _upgradeNavId)
+            {
+                _upgradeNavId = 0;
+                if (!e.IsSuccess && _upgradedFrom != null &&
+                    e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
+                {
+                    ShowHttpsWarning(core, _upgradedFrom);
+                    return;
+                }
+                if (e.IsSuccess) _upgradedFrom = null;
+            }
+            IsLoading = false;
+            UpdateIcon();
+            Changed?.Invoke(this);
+        };
+        core.SourceChanged += (_, _) => { _pageHost = TryHost(core.Source); UpdateIcon(); Changed?.Invoke(this); };
         core.HistoryChanged += (_, _) => Changed?.Invoke(this);
         core.DocumentTitleChanged += (_, _) =>
         {
             Title = string.IsNullOrWhiteSpace(core.DocumentTitle) ? "Sans titre" : core.DocumentTitle;
             _title.Text = Title;
-            Header.ToolTip = Title;
+            Header.ToolTip = IsPrivate ? Title + "\n(onglet privé)" : Title;
             Changed?.Invoke(this);
         };
         core.FaviconChanged += async (_, _) => await LoadFaviconAsync();
         core.NewWindowRequested += async (_, e) =>
         {
+            // Pop-up ouverte par un script sans clic de l'utilisateur : bloquée
+            if (!e.IsUserInitiated)
+            {
+                e.Handled = true;
+                BlockedPopups++;
+                Changed?.Invoke(this);
+                return;
+            }
             if (NewWindowHandler == null) return;
             var deferral = e.GetDeferral();
             try { await NewWindowHandler(e); }
             finally { deferral.Complete(); }
         };
     }
+
+    /// <summary>
+    /// Mode HTTPS automatique. Renvoie true si la navigation a été annulée et remplacée.
+    /// </summary>
+    bool HandleHttps(CoreWebView2 core, CoreWebView2NavigationStartingEventArgs e)
+    {
+        if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri)) return false;
+
+        // « Continuer en HTTP » sur la page d'avertissement
+        if (uri.Host == StartHost && uri.AbsolutePath == "/allow-http")
+        {
+            e.Cancel = true;
+            var target = QueryValue(uri, "u");
+            if (target != null && Uri.TryCreate(target, UriKind.Absolute, out var t) && t.Scheme == Uri.UriSchemeHttp)
+            {
+                HttpAllowed.Add(t.Host);
+                _upgradedFrom = null;
+                core.Navigate(t.AbsoluteUri);
+            }
+            return true;
+        }
+
+        if (!App.Settings.HttpsOnly || uri.Scheme != Uri.UriSchemeHttp) return false;
+        if (IsLocalHost(uri.Host) || HttpAllowed.Contains(uri.Host)) return false;
+
+        e.Cancel = true;
+        // Le site nous renvoie de HTTPS vers HTTP : il ne fonctionne pas en HTTPS
+        if (_upgradedFrom != null && TryHost(_upgradedFrom) == uri.Host && e.IsRedirected)
+        {
+            ShowHttpsWarning(core, uri.AbsoluteUri);
+            return true;
+        }
+        _upgradedFrom = uri.AbsoluteUri;
+        var https = new UriBuilder(uri) { Scheme = Uri.UriSchemeHttps, Port = uri.IsDefaultPort ? -1 : uri.Port };
+        _upgradedTo = https.Uri.AbsoluteUri;
+        core.Navigate(_upgradedTo);
+        return true;
+    }
+
+    void ShowHttpsWarning(CoreWebView2 core, string httpUrl)
+    {
+        _upgradedFrom = null;
+        var t = ThemeManager.Current;
+        string P(string v) => Uri.EscapeDataString(v);
+        core.Navigate($"https://{StartHost}/https-warning.html?u={P(httpUrl)}&a={P(Theme.Hex(ThemeManager.Accent))}" +
+                      $"&bg={P(t.BgDeep)}&in={P(t.BgPanel)}&bd={P(t.Border)}&tx={P(t.TextMain)}&dm={P(t.TextDim)}");
+    }
+
+    static bool IsLocalHost(string host) =>
+        host == "localhost" || host.EndsWith(".localhost") || host.EndsWith(".local") ||
+        host.EndsWith(".test") || System.Net.IPAddress.TryParse(host, out _) || !host.Contains('.');
 
     /// <summary>Prend en compte un changement de réglage du bloqueur (au prochain chargement de page).</summary>
     public async Task RefreshYouTubeAdBlockAsync()
@@ -218,7 +409,7 @@ public class BrowserTab
         }
         catch { Favicon = null; }
         _icon.Source = Favicon;
-        _icon.Visibility = Favicon == null ? Visibility.Collapsed : Visibility.Visible;
+        UpdateIcon();
         Changed?.Invoke(this);
     }
 
@@ -245,9 +436,20 @@ public class BrowserTab
     public void Dispose()
     {
         _suspendTimer.Stop();
+        _spin.BeginAnimation(RotateTransform.AngleProperty, null);
         WebView.Dispose();
     }
 
     static string? TryHost(string? uri) =>
         Uri.TryCreate(uri, UriKind.Absolute, out var u) ? u.Host : null;
+
+    static string? QueryValue(Uri uri, string key)
+    {
+        foreach (var part in uri.Query.TrimStart('?').Split('&'))
+        {
+            var kv = part.Split('=', 2);
+            if (kv.Length == 2 && kv[0] == key) return Uri.UnescapeDataString(kv[1].Replace('+', ' '));
+        }
+        return null;
+    }
 }

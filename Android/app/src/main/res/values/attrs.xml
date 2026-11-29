@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Couleurs de l'interface, définies par chaque thème (themes.xml) -->
+    <attr name="plumeBgDeep" format="color" />
+    <attr name="plumeBgPanel" format="color" />
+    <attr name="plumeBgHover" format="color" />
+    <attr name="plumeBgInput" format="color" />
+    <attr name="plumeBorder" format="color" />
+    <attr name="plumeTextMain" format="color" />
+    <attr name="plumeTextDim" format="color" />
+    <attr name="plumeAccent" format="color" />
+</resources>

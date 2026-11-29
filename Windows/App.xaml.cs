@@ -19,13 +19,8 @@ public partial class App : Application
     {
         Settings = Settings.Load();
 
-        // Applique la couleur d'accent choisie dans settings.json
-        try
-        {
-            var color = (Color)ColorConverter.ConvertFromString(Settings.AccentColor);
-            Resources["Accent"] = new SolidColorBrush(color);
-        }
-        catch { /* couleur invalide : on garde le rouge par défaut */ }
+        // Couleurs du thème choisi (et couleur d'accent forcée dans settings.json, s'il y en a une)
+        ThemeManager.Apply(Theme.Find(Settings.Theme));
 
         base.OnStartup(e);
     }

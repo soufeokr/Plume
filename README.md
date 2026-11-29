@@ -1,3 +1,5 @@
+<p align="center"><img src="logo/plume-logo.svg" width="128" alt="Logo de Plume"></p>
+
 # Plume, un navigateur léger pour Windows et Android
 
 Plume utilise le moteur web déjà installé sur l'appareil (Edge WebView2 sur Windows, WebView Chrome sur Android). Il n'embarque donc pas de moteur et reste très petit.
@@ -128,6 +130,10 @@ Il suit les mêmes réglages que le bouclier : désactivé avec le bloqueur, ou 
 ## Structure
 
 ```
+logo/
+  plume-logo.svg         logo complet (source de toutes les icônes)
+  plume-mark.svg         la plume seule, sans fond
+  plume-logo-512.png     logo en PNG
 Windows/
   MainWindow.xaml(.cs)   interface, onglets, favoris, raccourcis
   MainWindow.Music.cs    panneau Musique

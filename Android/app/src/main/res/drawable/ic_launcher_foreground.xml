@@ -1,6 +1,38 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <!-- Lettre P stylisée -->
-    <path android:fillColor="@color/accent" android:fillType="evenOdd"
-        android:pathData="M38,30 h16 a16,16 0 0 1 0,32 h-6 v16 h-10 z M48,40 v12 h6 a6,6 0 0 0 0,-12 z" />
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+
+    <!-- Plume du logo (logo/plume-logo.svg), dessinée sur 512 unités puis inclinée et réduite
+         pour tenir dans la zone toujours visible des icônes adaptatives (cercle de 66 dp au centre). -->
+    <group
+        android:pivotX="256" android:pivotY="256"
+        android:rotation="42"
+        android:scaleX="0.1255" android:scaleY="0.1255"
+        android:translateX="-202" android:translateY="-202">
+
+        <path android:pathData="M262,36 C302,72 326,130 322,198 C318,262 294,316 264,362 L250,372 C204,330 170,268 170,196 C170,124 214,70 262,36 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear"
+                    android:startX="256" android:startY="380"
+                    android:endX="256" android:endY="40">
+                    <item android:offset="0" android:color="#FFD90F3C" />
+                    <item android:offset="0.5" android:color="#FFFA1E4E" />
+                    <item android:offset="1" android:color="#FFFF8AA4" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Fentes entre les barbes, de la couleur du fond de l'icône -->
+        <path android:fillColor="@color/bg_deep" android:pathData="M166,206 L172,232 L240,274 Z" />
+        <path android:fillColor="@color/bg_deep" android:pathData="M196,292 L210,312 L246,334 Z" />
+        <path android:fillColor="@color/bg_deep" android:pathData="M322,140 L322,162 L274,196 Z" />
+        <path android:fillColor="@color/bg_deep" android:pathData="M318,232 L310,254 L268,284 Z" />
+
+        <!-- Tige centrale, puis tuyau clair -->
+        <path android:pathData="M261,60 C258,170 256,280 256,376"
+            android:strokeColor="#800E0C15" android:strokeWidth="7" android:strokeLineCap="round" />
+        <path android:pathData="M256,374 C256,410 256,440 255,476"
+            android:strokeColor="#FFFFD6DF" android:strokeWidth="10" android:strokeLineCap="round" />
+    </group>
 </vector>

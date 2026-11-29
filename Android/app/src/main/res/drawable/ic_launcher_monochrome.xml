@@ -1,0 +1,17 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+
+    <!-- Icône à thème (Android 13+) : Android la colorise lui-même, seule la silhouette compte -->
+    <group
+        android:pivotX="256" android:pivotY="256"
+        android:rotation="42"
+        android:scaleX="0.1255" android:scaleY="0.1255"
+        android:translateX="-202" android:translateY="-202">
+
+        <path android:fillColor="#FFFFFFFF"
+            android:pathData="M262,36 C302,72 326,130 322,198 C318,262 294,316 264,362 L250,372 C204,330 170,268 170,196 C170,124 214,70 262,36 Z" />
+        <path android:pathData="M256,374 C256,410 256,440 255,476"
+            android:strokeColor="#FFFFFFFF" android:strokeWidth="12" android:strokeLineCap="round" />
+    </group>
+</vector>

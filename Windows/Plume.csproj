@@ -7,6 +7,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Plume</AssemblyName>
+    <ApplicationIcon>Plume.ico</ApplicationIcon>
     <RootNamespace>Plume</RootNamespace>
     <Version>1.0.0</Version>
     <!-- Allège le démarrage -->
@@ -21,6 +22,12 @@
   <ItemGroup>
     <EmbeddedResource Include="blocklist-base.txt" LogicalName="Plume.blocklist-base.txt" />
     <EmbeddedResource Include="youtube-adblock.js" LogicalName="Plume.youtube-adblock.js" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Logo : icône de la fenêtre et symbole de la barre latérale (sources dans ../logo) -->
+    <Resource Include="Plume.ico" />
+    <Resource Include="logo-mark.png" />
   </ItemGroup>
 
   <ItemGroup>

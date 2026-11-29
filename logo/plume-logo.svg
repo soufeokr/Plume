@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>Plume</title>
+  <defs>
+    <!-- Fond : le violet sombre de l'interface, un peu plus clair en haut -->
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1D1828"/>
+      <stop offset="1" stop-color="#0E0C15"/>
+    </linearGradient>
+    <!-- Plume : rouge d'accent, plus clair vers la pointe -->
+    <linearGradient id="vane" gradientUnits="userSpaceOnUse" x1="256" y1="380" x2="256" y2="40">
+      <stop offset="0" stop-color="#D90F3C"/>
+      <stop offset="0.5" stop-color="#FA1E4E"/>
+      <stop offset="1" stop-color="#FF8AA4"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FA1E4E" stop-opacity="0.32"/>
+      <stop offset="1" stop-color="#FA1E4E" stop-opacity="0"/>
+    </radialGradient>
+    <!-- Fentes entre les barbes : larges au bord, fines vers la tige -->
+    <mask id="splits" maskUnits="userSpaceOnUse" x="-200" y="-200" width="912" height="912">
+      <rect x="-200" y="-200" width="912" height="912" fill="#fff"/>
+      <g fill="#000">
+        <polygon points="166,206 172,232 240,274"/>
+        <polygon points="196,292 210,312 246,334"/>
+        <polygon points="322,140 322,162 274,196"/>
+        <polygon points="318,232 310,254 268,284"/>
+      </g>
+    </mask>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <circle cx="256" cy="256" r="200" fill="url(#glow)"/>
+
+  <!-- Dessinée à la verticale, puis inclinée comme une plume d'écriture -->
+  <g transform="rotate(42 256 256) translate(256 256) scale(1.16) translate(-256 -256)">
+    <path mask="url(#splits)" fill="url(#vane)"
+          d="M262 36
+             C 302 72, 326 130, 322 198
+             C 318 262, 294 316, 264 362
+             L 250 372
+             C 204 330, 170 268, 170 196
+             C 170 124, 214 70, 262 36 Z"/>
+    <!-- Tige centrale, prolongée par le tuyau clair -->
+    <path d="M261 60 C 258 170, 256 280, 256 376" fill="none"
+          stroke="#0E0C15" stroke-opacity="0.5" stroke-width="7" stroke-linecap="round"/>
+    <path d="M256 374 C 256 410, 256 440, 255 476" fill="none"
+          stroke="#FFD6DF" stroke-width="10" stroke-linecap="round"/>
+  </g>
+</svg>

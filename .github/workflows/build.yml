@@ -1,12 +1,12 @@
 # Compilation automatique de Plume sur les serveurs de GitHub.
 #
-# - À chaque push sur main (et à la demande, onglet Actions → « Run workflow ») :
-#   compile Windows et Android, et garde les fichiers comme « artefacts » du build.
-# - À chaque tag de version (ex. : git tag v1.0.0 puis git push origin v1.0.0) :
-#   compile aussi, puis publie une version sur la page Releases du dépôt.
+# - Ã€ chaque push sur main (et Ã  la demande, onglet Actions â†’ Â« Run workflow Â») :
+#   compile Windows et Android, et garde les fichiers comme Â« artefacts Â» du build.
+# - Ã€ chaque tag de version (ex. : git tag v1.0.0 puis git push origin v1.0.0) :
+#   compile aussi, puis publie une version sur la page Releases du dÃ©pÃ´t.
 #
-# La clé de signature Android vient des secrets du dépôt (Settings → Secrets and variables → Actions) :
-#   ANDROID_KEYSTORE_BASE64    la clé plume-release.p12 encodée en base64
+# La clÃ© de signature Android vient des secrets du dÃ©pÃ´t (Settings â†’ Secrets and variables â†’ Actions) :
+#   ANDROID_KEYSTORE_BASE64    la clÃ© plume-release.p12 encodÃ©e en base64
 #   ANDROID_KEYSTORE_PASSWORD  son mot de passe
 
 name: Build
@@ -25,20 +25,20 @@ jobs:
     name: Windows
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 8.0.x
 
-      - name: Numéro de version
+      - name: NumÃ©ro de version
         id: version
         shell: pwsh
         run: |
           $v = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { "0.0.$env:GITHUB_RUN_NUMBER" }
           "value=$v" >> $env:GITHUB_OUTPUT
 
-      # Un seul Plume.exe qui fonctionne sans installer .NET (WebView2 est déjà dans Windows 10 et 11).
+      # Un seul Plume.exe qui fonctionne sans installer .NET (WebView2 est dÃ©jÃ  dans Windows 10 et 11).
       # Le dossier start/ (page de nouvel onglet) l'accompagne dans le zip.
       - name: Compilation
         shell: pwsh
@@ -48,14 +48,14 @@ jobs:
           -p:EnableCompressionInSingleFile=true
           -p:DebugType=none -p:Version=${{ steps.version.outputs.value }} -o publish
 
-      # Les fichiers .xml sont la documentation de WebView2 pour les développeurs : inutiles ici
+      # Les fichiers .xml sont la documentation de WebView2 pour les dÃ©veloppeurs : inutiles ici
       - name: Archive zip
         shell: pwsh
         run: |
           Remove-Item publish/*.xml
           Compress-Archive -Path publish/* -DestinationPath "Plume-${{ steps.version.outputs.value }}-windows-x64.zip"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: plume-windows
           path: Plume-*-windows-x64.zip
@@ -65,22 +65,22 @@ jobs:
     name: Android
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
 
-      - name: Numéro de version
+      - name: NumÃ©ro de version
         id: version
         run: |
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then v="${GITHUB_REF_NAME#v}"; else v="0.0.$GITHUB_RUN_NUMBER"; fi
           echo "value=$v" >> "$GITHUB_OUTPUT"
 
-      - name: Clé de signature
+      - name: ClÃ© de signature
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
@@ -88,11 +88,11 @@ jobs:
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/plume-release.p12"
             echo "PLUME_KEYSTORE_FILE=$RUNNER_TEMP/plume-release.p12" >> "$GITHUB_ENV"
           elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
-            # Une version publiée signée avec une clé jetable ne pourrait jamais être mise à jour
+            # Une version publiÃ©e signÃ©e avec une clÃ© jetable ne pourrait jamais Ãªtre mise Ã  jour
             echo "::error::Secret ANDROID_KEYSTORE_BASE64 manquant : impossible de publier une version Android."
             exit 1
           else
-            echo "::warning::Secret ANDROID_KEYSTORE_BASE64 manquant : APK signé avec une clé de debug (test uniquement)."
+            echo "::warning::Secret ANDROID_KEYSTORE_BASE64 manquant : APK signÃ© avec une clÃ© de debug (test uniquement)."
           fi
 
       - name: Compilation
@@ -103,14 +103,14 @@ jobs:
           PLUME_VERSION_CODE: ${{ github.run_number }}
         run: ./gradlew assembleRelease --no-daemon
 
-      - name: Vérification de la signature
+      - name: VÃ©rification de la signature
         run: |
           apk=Android/app/build/outputs/apk/release/app-release.apk
           apksigner="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)/apksigner"
           "$apksigner" verify --print-certs "$apk"
           cp "$apk" "Plume-${{ steps.version.outputs.value }}-android.apk"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: plume-android
           path: Plume-*-android.apk
@@ -124,12 +124,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: dist/*
           generate_release_notes: true

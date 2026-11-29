@@ -56,6 +56,7 @@ public class BrowserTab
     readonly Border _accentBar = new() { Height = 2, VerticalAlignment = VerticalAlignment.Bottom, CornerRadius = new CornerRadius(1) };
     readonly DispatcherTimer _suspendTimer = new();
     string? _pageHost;
+    string? _youTubeScriptId;
 
     public BrowserTab()
     {
@@ -137,6 +138,9 @@ public class BrowserTab
         core.Settings.IsGeneralAutofillEnabled = true;
         core.Settings.IsPasswordAutosaveEnabled = false;
 
+        // Pubs YouTube : installé avant tout chargement de page
+        _youTubeScriptId = await YouTubeAdBlock.RegisterAsync(core, null);
+
         core.SetVirtualHostNameToFolderMapping(StartHost,
             Path.Combine(AppContext.BaseDirectory, "start"), CoreWebView2HostResourceAccessKind.DenyCors);
 
@@ -170,6 +174,13 @@ public class BrowserTab
             try { await NewWindowHandler(e); }
             finally { deferral.Complete(); }
         };
+    }
+
+    /// <summary>Prend en compte un changement de réglage du bloqueur (au prochain chargement de page).</summary>
+    public async Task RefreshYouTubeAdBlockAsync()
+    {
+        if (WebView.CoreWebView2 is { } core)
+            _youTubeScriptId = await YouTubeAdBlock.RegisterAsync(core, _youTubeScriptId);
     }
 
     void OnResourceRequested(CoreWebView2Environment env, CoreWebView2WebResourceRequestedEventArgs e)

@@ -21,6 +21,7 @@ public partial class MainWindow
 
     WebView2? _music;
     bool _musicOpen;
+    string? _musicYouTubeScriptId;
 
     // ───────── Ouvrir / masquer ─────────
 
@@ -76,6 +77,9 @@ public partial class MainWindow
         var core = _music.CoreWebView2;
         core.Settings.IsStatusBarEnabled = false;
 
+        // Pubs audio et vidéo de YouTube Music
+        _musicYouTubeScriptId = await YouTubeAdBlock.RegisterAsync(core, null);
+
         // Filtre : pubs bloquées, et images bloquées en mode Éco
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
             CoreWebView2WebResourceRequestSourceKinds.All);
@@ -128,6 +132,7 @@ public partial class MainWindow
         MusicHost.Children.Clear();
         _music?.Dispose();
         _music = null;
+        _musicYouTubeScriptId = null;
         HideMusicPanel();
         UpdateMusicIndicator();
     }

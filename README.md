@@ -114,7 +114,16 @@ Il bloque les requêtes vers les domaines des régies publicitaires et des traqu
 2. la liste de Peter Lowe (environ 3 500 domaines), téléchargée automatiquement chaque semaine,
 3. sur Windows, ta liste perso dans `%AppData%\Plume\blocklist-perso.txt` (un domaine par ligne).
 
-**Limite :** ce blocage par domaine est très léger, mais moins complet que celui de Brave. Les pubs servies par le site lui-même, comme celles de **YouTube**, passent encore. Les bloquer demanderait un filtrage plus avancé, plus lourd à faire tourner.
+**Limite :** ce blocage par domaine est très léger, mais moins complet que celui de Brave. Les pubs servies par le site lui-même passent encore.
+
+### Pubs YouTube (Windows)
+YouTube sert ses pubs depuis ses propres serveurs : le blocage par domaine ne les voit pas. Plume injecte donc un petit script (`Windows/youtube-adblock.js`) dans les pages YouTube, YouTube Music et les vidéos intégrées à d'autres sites :
+1. il retire les pubs des données envoyées au lecteur, qui n'en lance donc aucune ;
+2. il masque les emplacements publicitaires (accueil, recherche, à côté des vidéos) ;
+3. si une pub passe malgré tout, il la coupe, l'accélère et clique sur « Ignorer » ;
+4. il retire le message « Les bloqueurs de publicité ne sont pas autorisés ».
+
+Il suit les mêmes réglages que le bouclier : désactivé avec le bloqueur, ou sur les sites exclus. YouTube change régulièrement son fonctionnement pour contrer les bloqueurs : si des pubs réapparaissent, c'est ce fichier qu'il faut mettre à jour.
 
 ## Structure
 

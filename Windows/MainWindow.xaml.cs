@@ -387,10 +387,11 @@ public partial class MainWindow : Window
         var menu = new ContextMenu();
 
         var global = new MenuItem { Header = "Bloqueur de pubs activé", IsCheckable = true, IsChecked = App.Settings.AdBlock };
-        global.Click += (_, _) =>
+        global.Click += async (_, _) =>
         {
             App.Settings.AdBlock = global.IsChecked;
             App.Settings.Save();
+            await RefreshYouTubeAdBlock();
             _active?.WebView.CoreWebView2?.Reload();
         };
         menu.Items.Add(global);
@@ -403,11 +404,12 @@ public partial class MainWindow : Window
                 Header = $"Désactiver sur {site}", IsCheckable = true,
                 IsChecked = AdBlocker.IsWhitelisted(host),
             };
-            off.Click += (_, _) =>
+            off.Click += async (_, _) =>
             {
                 if (off.IsChecked) App.Settings.AdBlockWhitelist.Add(site);
                 else App.Settings.AdBlockWhitelist.RemoveAll(w => AdBlocker.HostMatches(host, w));
                 App.Settings.Save();
+                await RefreshYouTubeAdBlock();
                 _active?.WebView.CoreWebView2?.Reload();
             };
             menu.Items.Add(off);
@@ -422,6 +424,17 @@ public partial class MainWindow : Window
         menu.PlacementTarget = ShieldButton;
         menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
         menu.IsOpen = true;
+    }
+
+    /// <summary>
+    /// Transmet les réglages du bloqueur au script YouTube de chaque onglet et du panneau Musique.
+    /// Pris en compte au prochain chargement de page (on ne recharge pas la musique en cours).
+    /// </summary>
+    async Task RefreshYouTubeAdBlock()
+    {
+        foreach (var tab in _tabs) await tab.RefreshYouTubeAdBlockAsync();
+        if (_music?.CoreWebView2 is { } music)
+            _musicYouTubeScriptId = await YouTubeAdBlock.RegisterAsync(music, _musicYouTubeScriptId);
     }
 
     // ───────────────────────── Favoris ─────────────────────────

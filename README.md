@@ -110,6 +110,26 @@ Redémarre Plume après une modification.
 
 ---
 
+## Publier une version
+
+GitHub compile Plume tout seul (`.github/workflows/build.yml`) :
+- **à chaque push sur `main`** : le zip Windows et l'APK Android sont téléchargeables dans l'onglet **Actions**, en bas de la page du build (« Artifacts ») ;
+- **à chaque tag de version** : ils sont en plus publiés sur la page **Releases** du dépôt.
+
+Pour publier la version 1.0.0 :
+```
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+Ce que l'on obtient :
+- `Plume-1.0.0-windows-x64.zip` : à décompresser, puis lancer `Plume.exe`. Rien d'autre à installer.
+- `Plume-1.0.0-android.apk` : à ouvrir sur le téléphone (autoriser l'installation depuis cette source).
+
+**Signature Android.** Les versions publiées sont signées avec la clé de release, rangée hors du dépôt. GitHub la lit dans deux secrets du dépôt (**Settings → Secrets and variables → Actions**) : `ANDROID_KEYSTORE_BASE64` et `ANDROID_KEYSTORE_PASSWORD`. Sans eux, la publication d'un tag échoue volontairement : une version signée avec une clé jetable ne pourrait jamais être mise à jour.
+
+**Windows.** `Plume.exe` n'est pas signé : Windows affiche « Windows a protégé votre ordinateur » (cliquer sur « Informations complémentaires » puis « Exécuter quand même »), et le Contrôle intelligent des applications le bloque s'il est activé.
+
 ## Le bloqueur de pubs
 
 Il bloque les requêtes vers les domaines des régies publicitaires et des traqueurs. Il utilise :

@@ -11,8 +11,24 @@ android {
         applicationId = "com.plume.browser"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        // Fournis par la compilation automatique sur GitHub (numéro du build et tag de version)
+        versionCode = System.getenv("PLUME_VERSION_CODE")?.toIntOrNull() ?: 1
+        versionName = System.getenv("PLUME_VERSION_NAME") ?: "1.0"
+    }
+
+    // Clé de signature des versions publiées. Elle n'est jamais dans le dépôt : sur GitHub,
+    // elle vient des secrets du dépôt. Sans elle, on signe avec la clé de debug comme avant.
+    val releaseKeystore = System.getenv("PLUME_KEYSTORE_FILE")?.let { file(it) }?.takeIf { it.exists() }
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = releaseKeystore
+                storeType = "pkcs12"
+                storePassword = System.getenv("PLUME_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("PLUME_KEY_ALIAS") ?: "plume"
+                keyPassword = System.getenv("PLUME_KEYSTORE_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
@@ -21,8 +37,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Signé avec la clé de debug pour pouvoir l'installer directement sur ton téléphone
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 

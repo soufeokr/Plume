@@ -42,7 +42,7 @@ public class Settings
     /// <summary>Domaines à bloquer en plus (ex. "exemple-pub.com").</summary>
     public List<string> ExtraBlockedDomains { get; set; } = new();
 
-    /// <summary>Service du panneau Musique : "youtube" ou "deezer".</summary>
+    /// <summary>Service du panneau Musique : "youtube", "deezer" ou "spotify".</summary>
     public string MusicService { get; set; } = "youtube";
 
     /// <summary>Panneau Musique : ne charge pas les images (pochettes, miniatures) pour économiser des données.</summary>

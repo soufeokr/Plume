@@ -85,12 +85,17 @@
                             <Button x:Name="YtMusicButton" Style="{StaticResource FlatButton}" Width="Auto" Height="28"
                                     FontFamily="Segoe UI" FontSize="12" Click="YtMusicButton_Click"
                                     WindowChrome.IsHitTestVisibleInChrome="True">
-                                <TextBlock Text="YouTube Music" Margin="8,0"/>
+                                <TextBlock Text="YouTube" Margin="7,0" ToolTip="YouTube Music"/>
                             </Button>
                             <Button x:Name="DeezerButton" Style="{StaticResource FlatButton}" Width="Auto" Height="28"
                                     FontFamily="Segoe UI" FontSize="12" Click="DeezerButton_Click"
                                     WindowChrome.IsHitTestVisibleInChrome="True">
-                                <TextBlock Text="Deezer" Margin="8,0"/>
+                                <TextBlock Text="Deezer" Margin="7,0"/>
+                            </Button>
+                            <Button x:Name="SpotifyButton" Style="{StaticResource FlatButton}" Width="Auto" Height="28"
+                                    FontFamily="Segoe UI" FontSize="12" Click="SpotifyButton_Click"
+                                    WindowChrome.IsHitTestVisibleInChrome="True">
+                                <TextBlock Text="Spotify" Margin="7,0"/>
                             </Button>
                         </StackPanel>
 

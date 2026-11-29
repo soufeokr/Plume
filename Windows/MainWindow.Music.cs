@@ -6,7 +6,7 @@ using Microsoft.Web.WebView2.Wpf;
 namespace Plume;
 
 /// <summary>
-/// Panneau Musique, comme le lecteur d'Opera : YouTube Music ou Deezer dans un panneau
+/// Panneau Musique, comme le lecteur d'Opera : YouTube Music, Deezer ou Spotify dans un panneau
 /// qui continue de jouer pendant que tu navigues.
 /// </summary>
 public partial class MainWindow
@@ -15,9 +15,10 @@ public partial class MainWindow
     {
         ["youtube"] = "https://music.youtube.com/",
         ["deezer"] = "https://www.deezer.com/fr/",
+        ["spotify"] = "https://open.spotify.com/",
     };
 
-    const double MusicMinWidth = 300;
+    const double MusicMinWidth = 320;
 
     WebView2? _music;
     bool _musicOpen;
@@ -146,6 +147,7 @@ public partial class MainWindow
 
     void YtMusicButton_Click(object sender, RoutedEventArgs e) => SwitchMusicService("youtube");
     void DeezerButton_Click(object sender, RoutedEventArgs e) => SwitchMusicService("deezer");
+    void SpotifyButton_Click(object sender, RoutedEventArgs e) => SwitchMusicService("spotify");
 
     void SwitchMusicService(string key)
     {
@@ -174,11 +176,14 @@ public partial class MainWindow
 
     void UpdateMusicHeader()
     {
-        bool yt = App.Settings.MusicService != "deezer";
-        YtMusicButton.Opacity = yt ? 1 : 0.5;
-        DeezerButton.Opacity = yt ? 0.5 : 1;
-        YtMusicButton.SetResourceReference(ForegroundProperty, yt ? "Accent" : "TextMain");
-        DeezerButton.SetResourceReference(ForegroundProperty, yt ? "TextMain" : "Accent");
+        // Le service choisi est mis en avant (un réglage inconnu retombe sur YouTube Music)
+        var current = MusicUrls.ContainsKey(App.Settings.MusicService) ? App.Settings.MusicService : "youtube";
+        foreach (var (button, key) in new[] { (YtMusicButton, "youtube"), (DeezerButton, "deezer"), (SpotifyButton, "spotify") })
+        {
+            bool on = key == current;
+            button.Opacity = on ? 1 : 0.5;
+            button.SetResourceReference(ForegroundProperty, on ? "Accent" : "TextMain");
+        }
 
         bool eco = App.Settings.MusicDataSaver;
         EcoText.Text = eco ? "Éco ✓" : "Éco";

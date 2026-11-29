@@ -18,7 +18,7 @@ Plume utilise le moteur web déjà installé sur l'appareil (Edge WebView2 sur W
 | Pop-ups | Ouvertes dans un nouvel onglet | Bloquées sauf si tu as cliqué |
 | Plein écran vidéo | ✓ | ✓ |
 | Téléchargements | ✓ | ✓ (dossier Téléchargements) |
-| Lecteur de musique | Panneau YouTube Music / Deezer, mode Éco | – |
+| Lecteur de musique | Panneau YouTube Music / Deezer / Spotify, mode Éco | – |
 | Moteur de recherche | Brave Search par défaut (`settings.json`) | Choix dans le menu ⋮ |
 
 ---
@@ -59,7 +59,7 @@ Le fichier `Plume.exe` se trouve dans `bin/Release/net8.0-windows/win-x64/publis
 | Ctrl+Maj+M | Ouvrir ou masquer le panneau Musique |
 
 ### Panneau Musique
-L'icône **♪** de la barre latérale (ou **Ctrl+Maj+M**) ouvre un panneau avec YouTube Music ou Deezer, comme le lecteur d'Opera.
+L'icône **♪** de la barre latérale (ou **Ctrl+Maj+M**) ouvre un panneau avec YouTube Music, Deezer ou Spotify, comme le lecteur d'Opera.
 - La musique **continue quand tu masques le panneau**. L'icône ♪ devient rouge tant que le son joue.
 - **Éco** (activé par défaut) : les pochettes et miniatures ne sont pas chargées. Il ne reste que le son.
 - **⏻** ferme complètement le lecteur pour libérer la mémoire. Le lecteur n'est créé qu'à la première ouverture.
@@ -69,6 +69,7 @@ L'icône **♪** de la barre latérale (ou **Ctrl+Maj+M**) ouvre un panneau avec
 **Pour consommer le moins de données possible :**
 - **YouTube Music** : choisis « **Titre** » plutôt que « Vidéo » en haut du lecteur. Une vidéo consomme beaucoup plus que le son seul.
 - **Deezer** : dans Paramètres → Audio, choisis la qualité la plus basse.
+- **Spotify** : le lecteur web propose peu de réglages de qualité. Avec un compte gratuit, ses pubs audio ne sont pas bloquées.
 - À titre indicatif, une heure de musique en qualité standard consomme environ **60 Mo**. Le mode Éco évite en plus les images.
 
 ### Réglages avancés
@@ -79,7 +80,7 @@ L'engrenage en bas de la barre latérale ouvre `%AppData%\Plume\settings.json` :
 - `SuspendTabsAfterMinutes` : délai de mise en veille des onglets (0 = jamais)
 - `ExtraBlockedDomains` : domaines à bloquer en plus
 - `RestoreSession` : rouvrir les onglets au démarrage
-- `MusicService` : `youtube` ou `deezer`
+- `MusicService` : `youtube`, `deezer` ou `spotify`
 - `MusicDataSaver` : mode Éco du lecteur (`true` ou `false`)
 
 Redémarre Plume après une modification.

@@ -19,6 +19,10 @@ public partial class MainWindow : Window
     BrowserTab? _active;
     List<Favorite> _favs = Storage.LoadFavorites();
 
+    // Onglets fermés, du plus ancien au plus récent (Ctrl+Maj+T)
+    readonly List<string> _closedUrls = new();
+    const int MaxClosedUrls = 25;
+
     // Plein écran vidéo
     bool _fullscreen;
     Rect _savedBounds;
@@ -111,6 +115,7 @@ public partial class MainWindow : Window
 
         var core = tab.WebView.CoreWebView2;
         ApplyProfile(core);
+        tab.WebView.ZoomFactorChanged += (_, _) => { if (tab == _active) UpdateToolbar(); };
         core.ContainsFullScreenElementChanged += (_, _) => SetFullscreen(core.ContainsFullScreenElement);
 
         if (url != null)
@@ -139,6 +144,13 @@ public partial class MainWindow : Window
         int index = _tabs.IndexOf(tab);
         if (index < 0) return;
 
+        var url = tab.Url;
+        if (url != "")
+        {
+            _closedUrls.Add(url);
+            if (_closedUrls.Count > MaxClosedUrls) _closedUrls.RemoveAt(0);
+        }
+
         _tabs.RemoveAt(index);
         TabStrip.Children.Remove(tab.Header);
         WebHost.Children.Remove(tab.WebView);
@@ -146,6 +158,14 @@ public partial class MainWindow : Window
 
         if (_tabs.Count == 0) { Close(); return; }
         if (tab == _active) Select(_tabs[Math.Min(index, _tabs.Count - 1)]);
+    }
+
+    async Task ReopenClosedTab()
+    {
+        if (_closedUrls.Count == 0) return;
+        var url = _closedUrls[^1];
+        _closedUrls.RemoveAt(_closedUrls.Count - 1);
+        await NewTab(url);
     }
 
     void CycleTab(int direction)
@@ -186,6 +206,11 @@ public partial class MainWindow : Window
         StarButton.Content = isFav ? "" : "";
         StarButton.ToolTip = isFav ? "Retirer des favoris (Ctrl+D)" : "Ajouter aux favoris (Ctrl+D)";
         StarButton.IsEnabled = tab.Url != "";
+
+        // Le niveau de zoom n'apparaît que s'il est différent de 100 %
+        var zoom = (int)Math.Round(tab.WebView.ZoomFactor * 100);
+        ZoomButton.Visibility = zoom == 100 ? Visibility.Collapsed : Visibility.Visible;
+        ZoomText.Text = $"{zoom} %";
 
         Title = tab.Url == "" ? "Plume" : $"{tab.Title} – Plume";
     }
@@ -238,6 +263,64 @@ public partial class MainWindow : Window
 
     static string? HostOf(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.Host : null;
+
+    // ───────────────────────── Zoom et recherche ─────────────────────────
+
+    // Mêmes paliers que Chrome et Edge
+    static readonly double[] ZoomLevels =
+        { 0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0 };
+
+    void ChangeZoom(int direction)
+    {
+        if (_active == null) return;
+        var current = _active.WebView.ZoomFactor;
+        var next = direction > 0
+            ? ZoomLevels.FirstOrDefault(z => z > current + 0.001, ZoomLevels[^1])
+            : ZoomLevels.LastOrDefault(z => z < current - 0.001, ZoomLevels[0]);
+        _active.WebView.ZoomFactor = next;
+    }
+
+    void ResetZoom()
+    {
+        if (_active != null) _active.WebView.ZoomFactor = 1.0;
+    }
+
+    void ZoomButton_Click(object sender, RoutedEventArgs e) => ResetZoom();
+
+    /// <summary>Ouvre la barre de recherche intégrée au moteur web (Ctrl+F).</summary>
+    async Task OpenFindBar()
+    {
+        var core = _active?.WebView.CoreWebView2;
+        if (core == null || _env == null) return;
+        try
+        {
+            var options = _env.CreateFindOptions();
+            options.FindTerm = ""; // texte vide : affiche la barre sans lancer de recherche
+            options.ShouldHighlightAllMatches = true;
+            _active!.WebView.Focus();
+            await core.Find.StartAsync(options);
+        }
+        catch (Exception ex)
+        {
+            // Moteur WebView2 trop ancien : la recherche n'est pas disponible
+            Debug.WriteLine(ex);
+        }
+    }
+
+    /// <summary>
+    /// Caractère imprimé par la touche sans Maj, selon la disposition du clavier.
+    /// Sur un clavier AZERTY, le « - » est sur la touche 6 : on ne peut pas se fier au seul nom de la touche.
+    /// </summary>
+    static char KeyChar(Key key)
+    {
+        var vk = (uint)KeyInterop.VirtualKeyFromKey(key);
+        return (char)(MapVirtualKey(vk, MAPVK_VK_TO_CHAR) & 0x7FFF);
+    }
+
+    const uint MAPVK_VK_TO_CHAR = 2;
+
+    [DllImport("user32.dll")]
+    static extern uint MapVirtualKey(uint code, uint mapType);
 
     // ───────────────────────── Bloqueur de pubs ─────────────────────────
 
@@ -540,9 +623,16 @@ public partial class MainWindow : Window
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         var alt = Keyboard.Modifiers.HasFlag(ModifierKeys.Alt);
 
+        var ch = ctrl ? KeyChar(key) : '\0';
+
         bool handled = true;
         if (ctrl && shift && key == Key.M) await ToggleMusicPanel();
+        else if (ctrl && shift && key == Key.T) await ReopenClosedTab();
         else if (ctrl && key == Key.T) await NewTab(HomeUrl());
+        else if (ctrl && key == Key.F) await OpenFindBar();
+        else if (ctrl && (key == Key.Add || ch is '+' or '=')) ChangeZoom(+1);
+        else if (ctrl && (key == Key.Subtract || ch == '-')) ChangeZoom(-1);
+        else if (ctrl && (key == Key.D0 || key == Key.NumPad0)) ResetZoom();
         else if (ctrl && key == Key.W) { if (_active != null) CloseTab(_active); }
         else if ((ctrl && key == Key.L) || key == Key.F6) { AddressBar.Focus(); AddressBar.SelectAll(); }
         else if (ctrl && key == Key.Tab) CycleTab(shift ? -1 : 1);

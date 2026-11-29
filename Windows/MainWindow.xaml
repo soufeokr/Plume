@@ -187,6 +187,14 @@
                                  PreviewMouseLeftButtonDown="AddressBar_PreviewMouseLeftButtonDown"/>
 
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                            <!-- Niveau de zoom, visible seulement s'il n'est pas à 100 % -->
+                            <Button x:Name="ZoomButton" Style="{StaticResource FlatButton}" Width="Auto"
+                                    Visibility="Collapsed" Click="ZoomButton_Click"
+                                    ToolTip="Revenir à 100 % (Ctrl+0)">
+                                <TextBlock x:Name="ZoomText" Text="100 %" FontFamily="Segoe UI" FontSize="12"
+                                           Margin="8,0" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextDim}"/>
+                            </Button>
                             <!-- Bouclier : compteur de pubs bloquées -->
                             <Button x:Name="ShieldButton" Style="{StaticResource FlatButton}" Width="Auto"
                                     Padding="8,0" Click="ShieldButton_Click" ToolTip="Bloqueur de pubs">

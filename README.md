@@ -43,6 +43,9 @@ Le fichier `Plume.exe` se trouve dans `bin/Release/net8.0-windows/win-x64/publis
 |---|---|
 | Ctrl+T | Nouvel onglet |
 | Ctrl+W ou clic molette sur un onglet | Fermer l'onglet |
+| Ctrl+Maj+T | Rouvrir le dernier onglet fermé |
+| Ctrl+F | Rechercher dans la page |
+| Ctrl+ + / Ctrl+ − / Ctrl+0 | Zoomer / dézoomer / revenir à 100 % |
 | Ctrl+Tab / Ctrl+Maj+Tab | Onglet suivant / précédent |
 | Ctrl+L ou F6 | Barre d'adresse |
 | Ctrl+D | Ajouter ou retirer des favoris |

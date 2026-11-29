@@ -1,0 +1,203 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Le cadre extérieur reçoit les marges des barres système (encoche, barre de navigation, clavier) -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg_panel">
+
+<androidx.drawerlayout.widget.DrawerLayout
+    android:id="@+id/drawer"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg_deep">
+
+    <!-- ===== Contenu principal ===== -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <!-- Barre d'outils -->
+        <LinearLayout
+            android:id="@+id/toolbar"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:background="@color/bg_panel"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="4dp">
+
+            <ImageButton
+                android:id="@+id/btnFavorites"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="@drawable/item_bg"
+                android:contentDescription="@string/favorites"
+                android:src="@drawable/ic_menu" />
+
+            <EditText
+                android:id="@+id/address"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginHorizontal="4dp"
+                android:layout_weight="1"
+                android:background="@drawable/address_bg"
+                android:hint="@string/address_hint"
+                android:imeOptions="actionGo"
+                android:importantForAutofill="no"
+                android:inputType="textUri"
+                android:paddingHorizontal="12dp"
+                android:selectAllOnFocus="true"
+                android:singleLine="true"
+                android:textColor="@color/text_main"
+                android:textColorHint="@color/text_dim"
+                android:textSize="15sp" />
+
+            <!-- Bouclier : nombre de pubs bloquées -->
+            <TextView
+                android:id="@+id/shield"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:background="@drawable/item_bg"
+                android:drawableStart="@drawable/ic_shield"
+                android:drawablePadding="4dp"
+                android:gravity="center"
+                android:minWidth="44dp"
+                android:paddingHorizontal="6dp"
+                android:text="0"
+                android:textColor="@color/text_dim"
+                android:textSize="13sp" />
+
+            <!-- Nombre d'onglets -->
+            <FrameLayout
+                android:id="@+id/btnTabs"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="@drawable/item_bg"
+                android:contentDescription="@string/tabs">
+
+                <TextView
+                    android:id="@+id/tabCount"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/tab_count_bg"
+                    android:gravity="center"
+                    android:text="1"
+                    android:textColor="@color/text_main"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </FrameLayout>
+
+            <ImageButton
+                android:id="@+id/btnMore"
+                android:layout_width="40dp"
+                android:layout_height="44dp"
+                android:background="@drawable/item_bg"
+                android:contentDescription="Menu"
+                android:src="@drawable/ic_more" />
+        </LinearLayout>
+
+        <ProgressBar
+            android:id="@+id/progress"
+            style="@android:style/Widget.Material.ProgressBar.Horizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:max="100"
+            android:progressTint="@color/accent"
+            android:progressBackgroundTint="@color/bg_panel"
+            android:visibility="invisible" />
+
+        <!-- Les pages web : une vue par onglet -->
+        <FrameLayout
+            android:id="@+id/webContainer"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+    </LinearLayout>
+
+    <!-- ===== Panneau latéral : favoris (style Opera GX) ===== -->
+    <LinearLayout
+        android:id="@+id/sidePanel"
+        android:layout_width="290dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="start"
+        android:background="@color/bg_deep"
+        android:clickable="true"
+        android:focusable="true"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingVertical="12dp"
+            android:text="@string/favorites"
+            android:textColor="@color/accent"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnAddFavorite"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:background="@drawable/item_bg"
+            android:drawableStart="@drawable/ic_star"
+            android:drawablePadding="12dp"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="8dp"
+            android:text="@string/add_favorite"
+            android:textColor="@color/text_main"
+            android:textSize="15sp" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginVertical="8dp"
+            android:background="@color/border" />
+
+        <ListView
+            android:id="@+id/favList"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:divider="@null"
+            android:dividerHeight="0dp" />
+
+        <TextView
+            android:id="@+id/favEmpty"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:padding="8dp"
+            android:text="@string/no_favorites"
+            android:textColor="@color/text_dim"
+            android:visibility="gone" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginVertical="8dp"
+            android:background="@color/border" />
+
+        <Switch
+            android:id="@+id/switchAdblock"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:paddingHorizontal="8dp"
+            android:text="@string/adblock"
+            android:textColor="@color/text_main"
+            android:textSize="15sp" />
+
+        <Switch
+            android:id="@+id/switchDark"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:paddingHorizontal="8dp"
+            android:text="@string/force_dark"
+            android:textColor="@color/text_main"
+            android:textSize="15sp" />
+    </LinearLayout>
+</androidx.drawerlayout.widget.DrawerLayout>
+</FrameLayout>

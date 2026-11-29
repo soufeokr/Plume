@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Plume</string>
+    <string name="address_hint">Rechercher ou saisir une adresse</string>
+    <string name="favorites">Favoris</string>
+    <string name="add_favorite">Ajouter cette page</string>
+    <string name="remove_favorite">Retirer cette page</string>
+    <string name="no_favorites">Aucun favori pour l\'instant.\nAjoute la page ouverte avec le bouton ci-dessus.</string>
+    <string name="adblock">Bloqueur de pubs</string>
+    <string name="force_dark">Assombrir tous les sites</string>
+    <string name="tabs">Onglets</string>
+    <string name="new_tab">Nouvel onglet</string>
+</resources>

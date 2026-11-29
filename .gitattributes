@@ -1,0 +1,11 @@
+* text=auto
+
+# Scripts : fins de ligne imposées par leur système
+gradlew text eol=lf
+*.sh text eol=lf
+*.bat text eol=crlf
+
+# Binaires
+*.jar binary
+*.png binary
+*.ico binary

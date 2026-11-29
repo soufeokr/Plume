@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Nouvel onglet</title>
+<style>
+  :root { --accent: #FA1E4E; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: radial-gradient(ellipse at 50% -10%, color-mix(in srgb, var(--accent) 22%, #0E0C15) 0%, #0E0C15 55%);
+    color: #EDEAF5;
+    font-family: "Segoe UI", system-ui, sans-serif;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 24px;
+  }
+  #clock { font-size: clamp(48px, 12vw, 96px); font-weight: 200; letter-spacing: 2px; }
+  #date { color: #8D869E; margin-bottom: 32px; text-transform: capitalize; }
+  form { width: min(620px, 100%); }
+  input {
+    width: 100%; padding: 16px 20px; font-size: 17px;
+    background: #0A0910; color: #EDEAF5;
+    border: 1px solid #2A2537; border-radius: 12px; outline: none;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+</style>
+</head>
+<body>
+  <div id="clock">--:--</div>
+  <div id="date"></div>
+  <form id="f" autocomplete="off">
+    <input id="q" placeholder="Rechercher ou saisir une adresse" autofocus>
+  </form>
+<script>
+  const p = new URLSearchParams(location.search);
+  const search = p.get("s") || "https://search.brave.com/search?q=";
+  if (p.get("a")) document.documentElement.style.setProperty("--accent", p.get("a"));
+
+  function tick() {
+    const d = new Date();
+    document.getElementById("clock").textContent =
+      d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    document.getElementById("date").textContent =
+      d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+  }
+  tick(); setInterval(tick, 10000);
+
+  document.getElementById("f").addEventListener("submit", e => {
+    e.preventDefault();
+    const q = document.getElementById("q").value.trim();
+    if (!q) return;
+    const looksLikeUrl = /^[a-z]+:\/\//i.test(q) || (/^[^\s]+\.[a-z]{2,}(\/.*)?$/i.test(q));
+    location.href = looksLikeUrl
+      ? (/^[a-z]+:\/\//i.test(q) ? q : "https://" + q)
+      : search + encodeURIComponent(q);
+  });
+</script>
+</body>
+</html>

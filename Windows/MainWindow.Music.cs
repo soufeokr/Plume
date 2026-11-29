@@ -1,0 +1,196 @@
+using System.Windows;
+using System.Windows.Controls.Primitives;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+
+namespace Plume;
+
+/// <summary>
+/// Panneau Musique, comme le lecteur d'Opera : YouTube Music ou Deezer dans un panneau
+/// qui continue de jouer pendant que tu navigues.
+/// </summary>
+public partial class MainWindow
+{
+    static readonly Dictionary<string, string> MusicUrls = new()
+    {
+        ["youtube"] = "https://music.youtube.com/",
+        ["deezer"] = "https://www.deezer.com/fr/",
+    };
+
+    const double MusicMinWidth = 300;
+
+    WebView2? _music;
+    bool _musicOpen;
+
+    // ───────── Ouvrir / masquer ─────────
+
+    async void MusicButton_Click(object sender, RoutedEventArgs e) => await ToggleMusicPanel();
+
+    async Task ToggleMusicPanel()
+    {
+        if (_musicOpen) HideMusicPanel();
+        else await ShowMusicPanel();
+    }
+
+    async Task ShowMusicPanel()
+    {
+        _musicOpen = true;
+        MusicPanel.Visibility = Visibility.Visible;
+        MusicSplitter.Visibility = Visibility.Visible;
+        MusicCol.MinWidth = MusicMinWidth;
+        MusicCol.Width = new GridLength(Math.Max(MusicMinWidth, App.Settings.MusicPanelWidth));
+        UpdateMusicHeader();
+
+        // Le lecteur n'est créé qu'à la première ouverture : aucune donnée consommée avant
+        if (_music == null) await StartMusic();
+    }
+
+    /// <summary>Masque le panneau. La musique continue de jouer.</summary>
+    void HideMusicPanel()
+    {
+        _musicOpen = false;
+        MusicPanel.Visibility = Visibility.Collapsed;
+        MusicSplitter.Visibility = Visibility.Collapsed;
+        MusicCol.MinWidth = 0;
+        MusicCol.Width = new GridLength(0);
+    }
+
+    void MusicSplitter_DragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        App.Settings.MusicPanelWidth = MusicCol.ActualWidth;
+        App.Settings.Save();
+    }
+
+    // ───────── Lecteur ─────────
+
+    async Task StartMusic()
+    {
+        if (_env == null) return;
+
+        _music = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.FromArgb(14, 12, 21) };
+        MusicHost.Children.Add(_music);
+
+        try { await _music.EnsureCoreWebView2Async(_env); }
+        catch { StopMusic(); return; }
+
+        var core = _music.CoreWebView2;
+        core.Settings.IsStatusBarEnabled = false;
+
+        // Filtre : pubs bloquées, et images bloquées en mode Éco
+        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
+            CoreWebView2WebResourceRequestSourceKinds.All);
+        core.WebResourceRequested += (_, e) =>
+        {
+            if (ShouldBlockInMusic(e, core.Source))
+                e.Response = _env!.CreateWebResourceResponse(null, 403, "Blocked", "");
+        };
+
+        // L'icône de la barre latérale s'allume quand la musique joue
+        core.IsDocumentPlayingAudioChanged += (_, _) => UpdateMusicIndicator();
+        core.IsMutedChanged += (_, _) => UpdateMusicHeader();
+
+        // Les liens ou fenêtres de connexion s'ouvrent dans un onglet normal
+        core.NewWindowRequested += async (_, e) =>
+        {
+            var deferral = e.GetDeferral();
+            try
+            {
+                var tab = await NewTab(null);
+                if (tab.IsReady) e.NewWindow = tab.WebView.CoreWebView2;
+                else e.Handled = true;
+            }
+            finally { deferral.Complete(); }
+        };
+
+        core.Navigate(CurrentMusicUrl());
+    }
+
+    static bool ShouldBlockInMusic(CoreWebView2WebResourceRequestedEventArgs e, string pageUrl)
+    {
+        if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri)) return false;
+
+        // On ne bloque jamais la page du service elle-même
+        if (e.ResourceContext == CoreWebView2WebResourceContext.Document &&
+            Uri.TryCreate(pageUrl, UriKind.Absolute, out var page) && page.Host == uri.Host)
+            return false;
+
+        if (App.Settings.AdBlock && AdBlocker.IsBlocked(uri.Host)) return true;
+
+        // Mode Éco : pas de pochettes ni de miniatures (le son, lui, passe toujours)
+        if (App.Settings.MusicDataSaver && e.ResourceContext == CoreWebView2WebResourceContext.Image) return true;
+
+        return false;
+    }
+
+    /// <summary>Ferme complètement le lecteur : plus de son, plus de mémoire utilisée.</summary>
+    void StopMusic()
+    {
+        MusicHost.Children.Clear();
+        _music?.Dispose();
+        _music = null;
+        HideMusicPanel();
+        UpdateMusicIndicator();
+    }
+
+    void StopMusic_Click(object sender, RoutedEventArgs e) => StopMusic();
+
+    static string CurrentMusicUrl() =>
+        MusicUrls.TryGetValue(App.Settings.MusicService, out var url) ? url : MusicUrls["youtube"];
+
+    // ───────── Boutons du panneau ─────────
+
+    void YtMusicButton_Click(object sender, RoutedEventArgs e) => SwitchMusicService("youtube");
+    void DeezerButton_Click(object sender, RoutedEventArgs e) => SwitchMusicService("deezer");
+
+    void SwitchMusicService(string key)
+    {
+        if (App.Settings.MusicService == key && _music != null) return;
+        App.Settings.MusicService = key;
+        App.Settings.Save();
+        _music?.CoreWebView2?.Navigate(CurrentMusicUrl());
+        UpdateMusicHeader();
+    }
+
+    void EcoButton_Click(object sender, RoutedEventArgs e)
+    {
+        App.Settings.MusicDataSaver = !App.Settings.MusicDataSaver;
+        App.Settings.Save();
+        UpdateMusicHeader();
+        // Recharger pendant la lecture couperait la musique : le réglage s'applique
+        // aux prochaines images chargées, ou au prochain changement de page.
+    }
+
+    void MuteButton_Click(object sender, RoutedEventArgs e)
+    {
+        var core = _music?.CoreWebView2;
+        if (core != null) core.IsMuted = !core.IsMuted;
+        UpdateMusicHeader();
+    }
+
+    void UpdateMusicHeader()
+    {
+        bool yt = App.Settings.MusicService != "deezer";
+        YtMusicButton.Opacity = yt ? 1 : 0.5;
+        DeezerButton.Opacity = yt ? 0.5 : 1;
+        YtMusicButton.SetResourceReference(ForegroundProperty, yt ? "Accent" : "TextMain");
+        DeezerButton.SetResourceReference(ForegroundProperty, yt ? "TextMain" : "Accent");
+
+        bool eco = App.Settings.MusicDataSaver;
+        EcoText.Text = eco ? "Éco ✓" : "Éco";
+        EcoButton.SetResourceReference(ForegroundProperty, eco ? "Accent" : "TextDim");
+        EcoButton.ToolTip = eco
+            ? "Économie de données activée : les images ne sont pas chargées"
+            : "Économie de données désactivée";
+
+        bool muted = _music?.CoreWebView2?.IsMuted == true;
+        MuteButton.Content = muted ? "" : "";
+        MuteButton.ToolTip = muted ? "Rétablir le son" : "Couper le son";
+    }
+
+    void UpdateMusicIndicator()
+    {
+        bool playing = _music?.CoreWebView2?.IsDocumentPlayingAudio == true;
+        MusicButton.SetResourceReference(ForegroundProperty, playing ? "Accent" : "TextMain");
+        MusicButton.ToolTip = playing ? "Musique en cours (Ctrl+Maj+M)" : "Musique (Ctrl+Maj+M)";
+    }
+}

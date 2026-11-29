@@ -1,0 +1,80 @@
+using System.IO;
+using System.Text.Json;
+
+namespace Plume;
+
+/// <summary>Réglages, enregistrés dans %AppData%\Plume\settings.json (modifiable à la main).</summary>
+public class Settings
+{
+    public static readonly string Folder =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Plume");
+
+    static string FilePath => Path.Combine(Folder, "settings.json");
+
+    static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
+
+    /// <summary>Le texte tapé est ajouté à la fin de cette adresse.</summary>
+    public string SearchUrl { get; set; } = "https://search.brave.com/search?q=";
+
+    /// <summary>Vide = page d'accueil intégrée.</summary>
+    public string HomeUrl { get; set; } = "";
+
+    public bool AdBlock { get; set; } = true;
+
+    /// <summary>Demande aux sites leur thème sombre (prefers-color-scheme: dark).</summary>
+    public bool DarkSites { get; set; } = true;
+
+    /// <summary>Assombrit aussi les sites sans thème sombre. Nécessite un redémarrage.</summary>
+    public bool ForceDarkAllSites { get; set; } = false;
+
+    /// <summary>Rouvre les onglets de la dernière session.</summary>
+    public bool RestoreSession { get; set; } = true;
+
+    /// <summary>Met en veille les onglets cachés depuis ce nombre de minutes (0 = jamais).</summary>
+    public int SuspendTabsAfterMinutes { get; set; } = 5;
+
+    public string AccentColor { get; set; } = "#FA1E4E";
+
+    /// <summary>Liste de blocage au format hosts, mise à jour automatiquement chaque semaine.</summary>
+    public string BlocklistUrl { get; set; } =
+        "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext";
+
+    /// <summary>Domaines à bloquer en plus (ex. "exemple-pub.com").</summary>
+    public List<string> ExtraBlockedDomains { get; set; } = new();
+
+    /// <summary>Service du panneau Musique : "youtube" ou "deezer".</summary>
+    public string MusicService { get; set; } = "youtube";
+
+    /// <summary>Panneau Musique : ne charge pas les images (pochettes, miniatures) pour économiser des données.</summary>
+    public bool MusicDataSaver { get; set; } = true;
+
+    public double MusicPanelWidth { get; set; } = 380;
+
+    /// <summary>Sites sur lesquels le bloqueur est désactivé.</summary>
+    public List<string> AdBlockWhitelist { get; set; } = new();
+
+    public static Settings Load()
+    {
+        try
+        {
+            Directory.CreateDirectory(Folder);
+            if (File.Exists(FilePath))
+                return JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings();
+        }
+        catch { /* fichier abîmé : réglages par défaut */ }
+
+        var s = new Settings();
+        s.Save();
+        return s;
+    }
+
+    public void Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(Folder);
+            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Json));
+        }
+        catch { }
+    }
+}

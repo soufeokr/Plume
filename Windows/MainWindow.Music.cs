@@ -100,6 +100,8 @@ public partial class MainWindow
         // Les liens ou fenêtres de connexion s'ouvrent dans un onglet normal
         core.NewWindowRequested += async (_, e) =>
         {
+            // Pop-up ouverte par un script sans clic : bloquée, comme dans les onglets
+            if (!e.IsUserInitiated) { e.Handled = true; return; }
             var deferral = e.GetDeferral();
             try
             {

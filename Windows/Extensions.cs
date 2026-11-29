@@ -48,7 +48,17 @@ public static class Extensions
             foreach (var dir in folders)
             {
                 CoreWebView2BrowserExtension? ext = null;
-                if (index.TryGetValue(dir, out var id)) installed.TryGetValue(id, out ext);
+                if (index.TryGetValue(dir, out var id))
+                {
+                    if (id == Refused) continue;
+                    installed.TryGetValue(id, out ext);
+                }
+                else if (!AskToInstall(dir))
+                {
+                    // Refusée : on ne redemande pas (supprimer le dossier puis le remettre pour redemander)
+                    index[dir] = Refused;
+                    continue;
+                }
                 if (ext == null)
                 {
                     try { ext = await profile.AddBrowserExtensionAsync(dir); }
@@ -64,6 +74,32 @@ public static class Extensions
         {
             Debug.WriteLine(ex);
         }
+    }
+
+    /// <summary>Valeur de l'index pour une extension que l'utilisateur a refusé d'installer.</summary>
+    const string Refused = "-";
+
+    /// <summary>
+    /// Une extension peut lire et modifier toutes les pages visitées : un nouveau dossier n'est
+    /// installé qu'avec l'accord de l'utilisateur (un programme aurait pu l'y déposer à son insu).
+    /// </summary>
+    static bool AskToInstall(string dir)
+    {
+        string name = Path.GetFileName(dir);
+        try
+        {
+            var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "manifest.json")));
+            var declared = (string?)manifest?["name"];
+            if (!string.IsNullOrWhiteSpace(declared) && !declared.StartsWith("__MSG_")) name = declared;
+        }
+        catch { }
+        return System.Windows.MessageBox.Show(
+            $"Une nouvelle extension a été ajoutée au dossier des extensions :\n\n« {name} »\n{dir}\n\n" +
+            "Une extension peut lire et modifier toutes les pages que tu visites, y compris tes mots de passe. " +
+            "Installe-la seulement si c'est toi qui l'as ajoutée et si elle vient d'une source de confiance.\n\n" +
+            "Installer cette extension ?",
+            "Plume – nouvelle extension", System.Windows.MessageBoxButton.YesNo,
+            System.Windows.MessageBoxImage.Warning, System.Windows.MessageBoxResult.No) == System.Windows.MessageBoxResult.Yes;
     }
 
     /// <summary>Page affichée quand on clique sur l'icône de l'extension (manifest : action.default_popup).</summary>

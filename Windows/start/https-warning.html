@@ -46,11 +46,12 @@
 </main>
 <script>
   const p = new URLSearchParams(location.search);
-  const set = (k, v) => { if (v) document.documentElement.style.setProperty(k, v); };
+  // Couleurs du thème : seulement des couleurs #RRGGBB
+  const set = (k, v) => { if (/^#[0-9a-f]{6}$/i.test(v || "")) document.documentElement.style.setProperty(k, v); };
   set("--accent", p.get("a")); set("--bg", p.get("bg")); set("--panel", p.get("in"));
   set("--border", p.get("bd")); set("--text", p.get("tx")); set("--dim", p.get("dm"));
   // Texte sombre sur un accent clair (Néon, Ambre…)
-  const a = (p.get("a") || "").match(/^#(..)(..)(..)$/);
+  const a = (p.get("a") || "").match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
   if (a) {
     const [r, g, b] = a.slice(1).map(h => parseInt(h, 16));
     if ((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.6) document.documentElement.style.setProperty("--on-accent", "#121018");

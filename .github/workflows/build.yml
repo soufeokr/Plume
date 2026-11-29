@@ -20,6 +20,9 @@ on:
 permissions:
   contents: read
 
+# Les actions sont épinglées sur un commit précis (et non une étiquette comme v7, qui peut être
+# déplacée) : un dépôt d'action piraté ne peut pas injecter de code dans les builds de Plume.
+
 jobs:
   windows:
     name: Windows
@@ -28,9 +31,9 @@ jobs:
     needs: android
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 8.0.x
 
@@ -39,6 +42,8 @@ jobs:
         shell: pwsh
         run: |
           $v = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME.TrimStart('v') } else { "0.0.$env:GITHUB_RUN_NUMBER" }
+          # Un tag mal formé (ex. v1.0.0;truc) ne doit jamais arriver dans les commandes de compilation
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Numéro de version invalide : $v (attendu : v1.2.3)" }
           "value=$v" >> $env:GITHUB_OUTPUT
 
       # Un seul Plume.exe qui fonctionne sans installer .NET (WebView2 est déjà dans Windows 10 et 11),
@@ -63,7 +68,7 @@ jobs:
             if (-not (Test-Path "publish/$f")) { throw "$f manquant (SDK Windows introuvable ?)" }
           }
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: Plume-android
           path: android
@@ -74,7 +79,7 @@ jobs:
 
       # GitHub met lui-même les artefacts dans un zip : on lui donne le dossier tel quel,
       # sinon on obtiendrait un zip dans un zip.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Plume-windows
           path: publish/
@@ -86,7 +91,7 @@ jobs:
         shell: pwsh
         run: Compress-Archive -Path publish/* -DestinationPath "Plume-${{ steps.version.outputs.value }}-windows-x64.zip"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.ref_type == 'tag'
         with:
           name: release-windows
@@ -97,19 +102,20 @@ jobs:
     name: Android
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
       - name: Numéro de version
         id: version
         run: |
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then v="${GITHUB_REF_NAME#v}"; else v="0.0.$GITHUB_RUN_NUMBER"; fi
+          if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::Numéro de version invalide : $v (attendu : v1.2.3)"; exit 1; fi
           echo "value=$v" >> "$GITHUB_OUTPUT"
 
       - name: Clé de signature
@@ -142,7 +148,7 @@ jobs:
           "$apksigner" verify --print-certs "$apk"
           cp "$apk" "Plume-${{ steps.version.outputs.value }}-android.apk"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Plume-android
           path: Plume-*-android.apk
@@ -156,17 +162,17 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-windows
           path: dist
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: Plume-android
           path: dist
 
-      - uses: softprops/action-gh-release@v3
+      - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           files: dist/*
           generate_release_notes: true

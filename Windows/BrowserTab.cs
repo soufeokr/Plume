@@ -30,8 +30,16 @@ public class BrowserTab
 
     public static string StartUrl => StartUrlFor(false);
 
-    /// <summary>Sites pour lesquels l'utilisateur a accepté le HTTP non chiffré (jusqu'à la fermeture de Plume).</summary>
-    static readonly HashSet<string> HttpAllowed = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>
+    /// Sites pour lesquels l'utilisateur a accepté le HTTP non chiffré (jusqu'à la fermeture de Plume).
+    /// Les onglets privés ont leur propre liste : rien ne passe d'un mode à l'autre.
+    /// </summary>
+    static readonly HashSet<string> HttpAllowedNormal = new(StringComparer.OrdinalIgnoreCase);
+    static readonly HashSet<string> HttpAllowedPrivate = new(StringComparer.OrdinalIgnoreCase);
+    HashSet<string> HttpAllowed => IsPrivate ? HttpAllowedPrivate : HttpAllowedNormal;
+
+    /// <summary>La prochaine navigation est demandée par Plume lui-même (barre d'adresse, accueil…).</summary>
+    bool _plumeNavigating;
 
     public WebView2 WebView { get; } = new();
     public Border Header { get; }
@@ -57,15 +65,25 @@ public class BrowserTab
         {
             var u = RawUrl;
             if (u == "about:blank") return "";
-            if (!u.Contains("://" + StartHost + "/")) return u;
-            if (u.Contains("/https-warning.html") && Uri.TryCreate(u, UriKind.Absolute, out var w))
+            if (!IsInternalUrl(u)) return u;
+            if (IsHttpsWarning && Uri.TryCreate(u, UriKind.Absolute, out var w))
                 return QueryValue(w, "u") ?? "";
             return "";
         }
     }
 
     /// <summary>Page interne de Plume (nouvel onglet, avertissement…).</summary>
-    public bool IsInternalPage => RawUrl.Contains("://" + StartHost + "/") || RawUrl == "about:blank" || RawUrl == "";
+    public bool IsInternalPage => IsInternalUrl(RawUrl) || RawUrl == "about:blank" || RawUrl == "";
+
+    /// <summary>Page « Ce site ne propose pas de connexion sécurisée ».</summary>
+    public bool IsHttpsWarning => IsWarningUrl(RawUrl);
+
+    static bool IsInternalUrl(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps &&
+        string.Equals(u.Host, StartHost, StringComparison.OrdinalIgnoreCase);
+
+    static bool IsWarningUrl(string? url) =>
+        IsInternalUrl(url) && new Uri(url!).AbsolutePath == "/https-warning.html";
 
     /// <summary>Connexion chiffrée vers le site affiché.</summary>
     public bool IsSecure => RawUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && !IsInternalPage;
@@ -260,8 +278,14 @@ public class BrowserTab
             CoreWebView2WebResourceRequestSourceKinds.All);
         core.WebResourceRequested += (_, e) => OnResourceRequested(env, e);
 
+        // Les pages internes de Plume ne s'ouvrent pas dans un cadre (iframe) d'un site
+        core.FrameNavigationStarting += (_, e) => { if (IsInternalUrl(e.Uri)) e.Cancel = true; };
+
         core.NavigationStarting += (_, e) =>
         {
+            bool fromPlume = _plumeNavigating;
+            if (!e.IsRedirected) _plumeNavigating = false;
+            if (!InternalNavigationAllowed(core, e, fromPlume)) { e.Cancel = true; return; }
             if (HandleHttps(core, e)) return;
             if (_upgradedTo != null && e.Uri == _upgradedTo) { _upgradeNavId = e.NavigationId; _upgradedTo = null; }
             if (!e.IsRedirected) { BlockedCount = 0; BlockedPopups = 0; }
@@ -317,18 +341,32 @@ public class BrowserTab
     }
 
     /// <summary>
+    /// Les pages internes (https://plume.local/…) ne s'ouvrent que si Plume les demande, depuis une
+    /// autre page interne, ou par l'historique. Sinon, un site pourrait y envoyer l'utilisateur avec ses
+    /// propres paramètres : fausse adresse affichée, moteur de recherche détourné, HTTP autorisé en douce.
+    /// </summary>
+    static bool InternalNavigationAllowed(CoreWebView2 core, CoreWebView2NavigationStartingEventArgs e, bool fromPlume)
+    {
+        if (!IsInternalUrl(e.Uri) || fromPlume) return true;
+        if (e.NavigationKind != CoreWebView2NavigationKind.NewDocument) return true; // retour, avance, actualisation
+        return IsInternalUrl(core.Source);
+    }
+
+    /// <summary>
     /// Mode HTTPS automatique. Renvoie true si la navigation a été annulée et remplacée.
     /// </summary>
     bool HandleHttps(CoreWebView2 core, CoreWebView2NavigationStartingEventArgs e)
     {
         if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri)) return false;
 
-        // « Continuer en HTTP » sur la page d'avertissement
-        if (uri.Host == StartHost && uri.AbsolutePath == "/allow-http")
+        // « Continuer en HTTP » sur la page d'avertissement, et seulement pour l'adresse qu'elle affiche
+        if (IsInternalUrl(e.Uri) && uri.AbsolutePath == "/allow-http")
         {
             e.Cancel = true;
             var target = QueryValue(uri, "u");
-            if (target != null && Uri.TryCreate(target, UriKind.Absolute, out var t) && t.Scheme == Uri.UriSchemeHttp)
+            var shown = IsWarningUrl(core.Source) ? QueryValue(new Uri(core.Source), "u") : null;
+            if (target != null && target == shown &&
+                Uri.TryCreate(target, UriKind.Absolute, out var t) && t.Scheme == Uri.UriSchemeHttp)
             {
                 HttpAllowed.Add(t.Host);
                 _upgradedFrom = null;
@@ -359,13 +397,26 @@ public class BrowserTab
         _upgradedFrom = null;
         var t = ThemeManager.Current;
         string P(string v) => Uri.EscapeDataString(v);
+        _plumeNavigating = true;
         core.Navigate($"https://{StartHost}/https-warning.html?u={P(httpUrl)}&a={P(Theme.Hex(ThemeManager.Accent))}" +
                       $"&bg={P(t.BgDeep)}&in={P(t.BgPanel)}&bd={P(t.Border)}&tx={P(t.TextMain)}&dm={P(t.TextDim)}");
     }
 
-    static bool IsLocalHost(string host) =>
-        host == "localhost" || host.EndsWith(".localhost") || host.EndsWith(".local") ||
-        host.EndsWith(".test") || System.Net.IPAddress.TryParse(host, out _) || !host.Contains('.');
+    /// <summary>
+    /// Appareils du réseau local (box, imprimante, NAS…) qui n'ont presque jamais de HTTPS : laissés en HTTP.
+    /// Une adresse IP publique, elle, passe en HTTPS comme un nom de domaine.
+    /// </summary>
+    static bool IsLocalHost(string host)
+    {
+        if (host == "localhost" || host.EndsWith(".localhost") || host.EndsWith(".local") ||
+            host.EndsWith(".test") || host.EndsWith(".lan") || host.EndsWith(".home.arpa")) return true;
+        if (!System.Net.IPAddress.TryParse(host.Trim('[', ']'), out var ip)) return !host.Contains('.');
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (System.Net.IPAddress.IsLoopback(ip) || ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6UniqueLocal) return true;
+        var b = ip.GetAddressBytes();
+        return b.Length == 4 && (b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
+                                 (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254));
+    }
 
     /// <summary>Prend en compte un changement de réglage du bloqueur (au prochain chargement de page).</summary>
     public async Task RefreshYouTubeAdBlockAsync()
@@ -429,6 +480,7 @@ public class BrowserTab
 
     public void Navigate(string url)
     {
+        _plumeNavigating = IsInternalUrl(url);
         if (WebView.CoreWebView2 != null) WebView.CoreWebView2.Navigate(url);
         else WebView.Source = new Uri(url);
     }

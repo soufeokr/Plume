@@ -110,24 +110,34 @@ public static class AndroidPhone
     /// <summary>Copie dans un dossier de l'Explorateur (téléphone, ou dossier ordinaire pour les tests).</summary>
     static string CopyTo(dynamic folder, string apk, string label)
     {
-        // Le fichier garde son nom en arrivant : on le prépare sous le nom voulu
-        var staging = Path.Combine(Path.GetTempPath(), "Plume-android");
+        // Le fichier garde son nom en arrivant : on le prépare sous le nom voulu, dans un dossier au nom
+        // imprévisible, et on le garde ouvert en lecture seule pendant la copie : aucun autre programme
+        // ne peut le remplacer par une autre appli avant qu'il parte sur le téléphone
+        var staging = Path.Combine(Path.GetTempPath(), "Plume-android-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(staging);
         var source = Path.Combine(staging, PhoneFileName);
-        File.Copy(apk, source, overwrite: true);
-        long length = new FileInfo(source).Length;
-
-        folder.CopyHere(source, 16); // 16 = « Oui pour tout » si le fichier existe déjà
-
-        // La copie vers un téléphone continue après le retour de CopyHere : on attend le fichier complet
-        var deadline = DateTime.Now.AddMinutes(3);
-        while (DateTime.Now < deadline)
+        try
         {
-            object? copied = Child(folder, PhoneFileName);
-            if (copied != null && (long)((dynamic)copied).Size == length) return label;
-            Thread.Sleep(500);
+            File.Copy(apk, source);
+            using var locked = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read);
+            long length = locked.Length;
+
+            folder.CopyHere(source, 16); // 16 = « Oui pour tout » si le fichier existe déjà
+
+            // La copie vers un téléphone continue après le retour de CopyHere : on attend le fichier complet
+            var deadline = DateTime.Now.AddMinutes(3);
+            while (DateTime.Now < deadline)
+            {
+                object? copied = Child(folder, PhoneFileName);
+                if (copied != null && (long)((dynamic)copied).Size == length) return label;
+                Thread.Sleep(500);
+            }
+            throw new IOException("La copie n'a pas abouti. Vérifie que le téléphone est déverrouillé et réessaie.");
         }
-        throw new IOException("La copie n'a pas abouti. Vérifie que le téléphone est déverrouillé et réessaie.");
+        finally
+        {
+            try { Directory.Delete(staging, recursive: true); } catch { }
+        }
     }
 
     /// <summary>Le stockage interne (une carte SD peut apparaître à côté).</summary>

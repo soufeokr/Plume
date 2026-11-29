@@ -20,7 +20,7 @@ public partial class MainWindow
     {
         string glyph, tip, color = "TextDim";
         bool warn = false;
-        if (tab.RawUrl.Contains("/https-warning.html"))
+        if (tab.IsHttpsWarning)
         {
             glyph = ""; tip = "Ce site ne propose pas de connexion sécurisée"; color = "Warning";
         }
@@ -60,7 +60,7 @@ public partial class MainWindow
     {
         SitePanel.Children.Clear();
         var host = HostOf(tab.Url);
-        bool http = tab.RawUrl.StartsWith("http:", StringComparison.OrdinalIgnoreCase) || tab.RawUrl.Contains("/https-warning.html");
+        bool http = tab.RawUrl.StartsWith("http:", StringComparison.OrdinalIgnoreCase) || tab.IsHttpsWarning;
 
         string glyph, title, text, color;
         if (tab.IsInternalPage && !http)

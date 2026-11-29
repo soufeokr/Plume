@@ -114,9 +114,10 @@ public partial class MainWindow : Window
 
     void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
-        // Les onglets privés ne sont jamais enregistrés
+        // Les onglets privés ne sont jamais enregistrés, ni aucun onglet si tout est effacé à la fermeture
         if (!_dataClearedOnExit)
-            Storage.SaveSession(_tabs.Where(t => !t.IsPrivate).Select(t => t.Url).Where(u => u.StartsWith("http")).ToList());
+            Storage.SaveSession(App.Settings.ClearDataOnExit ? new List<string>() :
+                _tabs.Where(t => !t.IsPrivate).Select(t => t.Url).Where(u => u.StartsWith("http")).ToList());
         if (ClearDataBeforeClosing()) e.Cancel = true;
     }
 
@@ -406,7 +407,7 @@ public partial class MainWindow : Window
         menu.Items.Add(MakeItem("Ouvrir le dossier des extensions", () =>
         {
             Directory.CreateDirectory(Extensions.Folder);
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{Extensions.Folder}\"") { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), $"\"{Extensions.Folder}\"") { UseShellExecute = true });
         }));
 
         menu.PlacementTarget = ExtensionsButton;
@@ -645,7 +646,7 @@ public partial class MainWindow : Window
         App.Settings.Save();
         try
         {
-            Process.Start(new ProcessStartInfo("notepad.exe", $"\"{Path.Combine(Settings.Folder, "settings.json")}\"")
+            Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "notepad.exe"), $"\"{Path.Combine(Settings.Folder, "settings.json")}\"")
             { UseShellExecute = true });
             MessageBox.Show("Redémarre Plume après avoir enregistré tes modifications.", "Plume");
         }

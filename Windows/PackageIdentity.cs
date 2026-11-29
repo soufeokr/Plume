@@ -32,7 +32,6 @@ public static class PackageIdentity
     // Doit être identique à l'éditeur du paquet (AppxManifest.xml) et de Plume.exe (app.manifest)
     const string Publisher = "CN=Plume";
     const string CertificateName = "Plume – identité Windows";
-    public const string TrustArgument = "--plume-approuver-certificat";
     const int APPMODEL_ERROR_NO_PACKAGE = 15700;
     const int ERROR_CANCELLED = 1223;
 
@@ -97,7 +96,7 @@ public static class PackageIdentity
                     SignWithNewCertificate(template, signed, cerPath);
                     log.AppendLine("Paquet signé avec un nouveau certificat (clé privée détruite).");
 
-                    if (!AskWindowsToTrust(cerPath, viaPowerShell: replace, log))
+                    if (!AskWindowsToTrust(cerPath, log))
                     {
                         File.Delete(signed); // à refaire la prochaine fois si l'autorisation est accordée
                         return;
@@ -167,21 +166,19 @@ public static class PackageIdentity
 
     /// <summary>
     /// Ajoute le certificat aux Personnes autorisées de l'ordinateur (une demande d'autorisation
-    /// administrateur). D'habitude, Plume se relance lui-même en administrateur (la demande affiche
-    /// « Plume »). Mais une fois le paquet enregistré, Windows refuse de lancer Plume.exe en
-    /// administrateur (erreur 0x80073CF9) : on passe alors par Windows PowerShell, qui fait
-    /// exactement les mêmes vérifications que TrustCertificate.
+    /// administrateur, qui affiche « Windows PowerShell »). Le script reçoit l'empreinte SHA-256 du
+    /// certificat que Plume vient de créer : si le fichier a été remplacé entre-temps par un autre
+    /// programme, il refuse de l'approuver.
     /// </summary>
-    static bool AskWindowsToTrust(string cerPath, bool viaPowerShell, StringBuilder log)
+    static bool AskWindowsToTrust(string cerPath, StringBuilder log)
     {
-        var psi = viaPowerShell
-            ? new ProcessStartInfo("powershell.exe",
-                "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand " +
-                Convert.ToBase64String(Encoding.Unicode.GetBytes(TrustScript(cerPath))))
-            : new ProcessStartInfo(Environment.ProcessPath!, $"{TrustArgument} \"{cerPath}\"");
-        psi.UseShellExecute = true;
-        psi.Verb = "runas";
-        psi.WindowStyle = ProcessWindowStyle.Hidden;
+        var hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(cerPath)));
+        var psi = new ProcessStartInfo(PowerShellPath,
+            "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand " +
+            Convert.ToBase64String(Encoding.Unicode.GetBytes(TrustScript(cerPath, hash))))
+        {
+            UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden,
+        };
         try
         {
             using var helper = Process.Start(psi)!;
@@ -208,51 +205,50 @@ public static class PackageIdentity
         }
     }
 
-    /// <summary>Équivalent PowerShell de TrustCertificate (mêmes garde-fous).</summary>
-    static string TrustScript(string cerPath) =>
-        "try {\n" +
-        "$ErrorActionPreference = 'Stop'\n" +
-        "$x = 'System.Security.Cryptography.X509Certificates'\n" +
-        $"$c = New-Object \"$x.X509Certificate2\" -ArgumentList (,[IO.File]::ReadAllBytes({Quote(cerPath)}))\n" +
-        "$codeSigning = @($c.Extensions | Where-Object { $_ -is [System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension] } |\n" +
-        "    ForEach-Object { $_.EnhancedKeyUsages } | Where-Object { $_.Value -eq '1.3.6.1.5.5.7.3.3' }).Count -gt 0\n" +
-        $"if ($c.Subject -ne {Quote(Publisher)} -or $c.HasPrivateKey -or -not $codeSigning) {{ exit 2 }}\n" +
-        $"$c.FriendlyName = {Quote(CertificateName)}\n" +
-        "$s = New-Object \"$x.X509Store\" -ArgumentList ([System.Security.Cryptography.X509Certificates.StoreName]::TrustedPeople), ([System.Security.Cryptography.X509Certificates.StoreLocation]::LocalMachine)\n" +
-        "$s.Open('ReadWrite')\n" +
-        $"foreach ($o in @($s.Certificates | Where-Object {{ $_.Subject -eq {Quote(Publisher)} -and $_.FriendlyName -eq {Quote(CertificateName)} }})) {{ $s.Remove($o) }}\n" +
-        "$s.Add($c)\n$s.Close()\nexit 0\n" +
-        "} catch { exit 1 }\n";
-
     /// <summary>
-    /// Partie exécutée en administrateur (Plume.exe relancé avec TrustArgument) :
-    /// approuve le certificat « CN=Plume » créé par Plume, et remplace ceux des fois précédentes.
+    /// Partie exécutée en administrateur : approuve le certificat « CN=Plume » créé par Plume (et
+    /// remplace ceux des fois précédentes). Garde-fous : même empreinte que le certificat créé, sujet
+    /// CN=Plume, pas de clé privée, usage « signature de code ». Le script n'appelle que des classes
+    /// .NET, aucune commande PowerShell (qu'un module de l'utilisateur pourrait remplacer).
     /// </summary>
-    public static int TrustCertificate(string cerPath)
-    {
-        try
-        {
-            var cert = new X509Certificate2(File.ReadAllBytes(cerPath));
-            // Garde-fous : uniquement un certificat Plume, sans clé privée, pour la signature de code
-            bool codeSigning = cert.Extensions.OfType<X509EnhancedKeyUsageExtension>()
-                .Any(e => e.EnhancedKeyUsages.Cast<Oid>().Any(o => o.Value == "1.3.6.1.5.5.7.3.3"));
-            if (cert.Subject != Publisher || cert.HasPrivateKey || !codeSigning) return 2;
-
-            cert.FriendlyName = CertificateName;
-            using var store = new X509Store(StoreName.TrustedPeople, StoreLocation.LocalMachine);
-            store.Open(OpenFlags.ReadWrite);
-            foreach (var old in store.Certificates.Where(c => c.Subject == Publisher && c.FriendlyName == CertificateName).ToList())
-                store.Remove(old);
-            store.Add(cert);
-            return 0;
+    static string TrustScript(string cerPath, string sha256) => $$"""
+        try {
+        $ErrorActionPreference = 'Stop'
+        $b = [System.IO.File]::ReadAllBytes({{Quote(cerPath)}})
+        $h = [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($b)).Replace('-', '')
+        if ($h -ne {{Quote(sha256)}}) { exit 3 }
+        $c = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($b)
+        $codeSigning = $false
+        foreach ($e in $c.Extensions) {
+          if ($e -is [System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension]) {
+            foreach ($o in $e.EnhancedKeyUsages) { if ($o.Value -eq '1.3.6.1.5.5.7.3.3') { $codeSigning = $true } }
+          }
         }
-        catch { return 1; }
-    }
+        if ($c.Subject -ne {{Quote(Publisher)}} -or $c.HasPrivateKey -or -not $codeSigning) { exit 2 }
+        $c.FriendlyName = {{Quote(CertificateName)}}
+        $s = [System.Security.Cryptography.X509Certificates.X509Store]::new(
+          [System.Security.Cryptography.X509Certificates.StoreName]::TrustedPeople,
+          [System.Security.Cryptography.X509Certificates.StoreLocation]::LocalMachine)
+        $s.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+        $old = [System.Collections.ArrayList]::new()
+        foreach ($o in $s.Certificates) {
+          if ($o.Subject -eq {{Quote(Publisher)}} -and $o.FriendlyName -eq {{Quote(CertificateName)}}) { [void]$old.Add($o) }
+        }
+        foreach ($o in $old) { $s.Remove($o) }
+        $s.Add($c)
+        $s.Close()
+        exit 0
+        } catch { exit 1 }
+        """;
+
+    /// <summary>Windows PowerShell par son chemin complet (jamais un powershell.exe trouvé ailleurs).</summary>
+    static string PowerShellPath =>
+        Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
 
     static string Quote(string s) => "'" + s.Replace("'", "''") + "'";
 
     static string PowerShellCommand(string script) =>
-        "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand " +
+        $"\"{PowerShellPath}\" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand " +
         Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
 
     /// <summary>Retire l'enregistrement précédent, puis enregistre le paquet pour ce dossier.</summary>
@@ -304,7 +300,7 @@ public static class PackageIdentity
 
     static bool RunPowerShell(string script, out string errors)
     {
-        var psi = new ProcessStartInfo("powershell.exe",
+        var psi = new ProcessStartInfo(PowerShellPath,
             "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " +
             Convert.ToBase64String(Encoding.Unicode.GetBytes(script)))
         {

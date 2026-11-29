@@ -177,7 +177,8 @@ class MainActivity : ComponentActivity() {
     /** Ouvre un lien ou une recherche reçus d'une autre appli. */
     private fun handleIntent(intent: Intent?): Boolean {
         val url = when (intent?.action) {
-            Intent.ACTION_VIEW -> intent.dataString
+            // Une autre appli ne peut ouvrir que des adresses web (pas de fichier, de javascript:…)
+            Intent.ACTION_VIEW -> intent.dataString?.takeIf { isWebUrl(it) }
             Intent.ACTION_WEB_SEARCH -> intent.getStringExtra("query")?.let { toUrl(it) }
             else -> null
         } ?: return false
@@ -319,9 +320,13 @@ class MainActivity : ComponentActivity() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val uri = request.url
             return when (uri.scheme?.lowercase()) {
-                "http", "https", "file", "about", "data", "javascript" -> false
+                "http", "https", "about" -> false
+                // Seule la page de nouvel onglet de Plume est un fichier local
+                "file" -> !uri.toString().startsWith("file:///android_asset/")
                 "intent" -> {
-                    // Liens "ouvrir dans l'appli" (YouTube, Maps…)
+                    // Liens "ouvrir dans l'appli" (YouTube, Maps…), seulement après un vrai toucher :
+                    // une page ne peut pas lancer une appli toute seule
+                    if (!request.hasGesture()) return true
                     runCatching {
                         val intent = Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
                         intent.addCategory(Intent.CATEGORY_BROWSABLE)
@@ -330,13 +335,20 @@ class MainActivity : ComponentActivity() {
                         try {
                             startActivity(intent)
                         } catch (e: ActivityNotFoundException) {
-                            intent.getStringExtra("browser_fallback_url")?.let { view.loadUrl(it) }
+                            // Page de secours du lien : seulement une adresse web
+                            intent.getStringExtra("browser_fallback_url")
+                                ?.takeIf { isWebUrl(it) }
+                                ?.let { view.loadUrl(it) }
                         }
                     }
                     true
                 }
-                else -> { // mailto:, tel:, market:…
-                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                // data:, javascript:, content:… : jamais ouverts en page principale
+                "data", "javascript", "vbscript", "content", "blob" -> true
+                else -> { // mailto:, tel:, market:…, seulement après un vrai toucher
+                    if (request.hasGesture()) runCatching {
+                        startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+                    }
                     true
                 }
             }
@@ -505,9 +517,15 @@ class MainActivity : ComponentActivity() {
         current?.webView?.requestFocus()
     }
 
+    private fun isWebUrl(text: String) = Regex("^https?://.+", RegexOption.IGNORE_CASE).matches(text)
+
     /** Transforme le texte tapé en adresse, ou en recherche. */
     private fun toUrl(text: String): String = when {
-        Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://.*").matches(text) -> text
+        isWebUrl(text) -> text
+        // Autre schéma (javascript:, file:, data:…) : on le cherche au lieu de l'ouvrir
+        // (sauf « nom:port », ex. localhost:8080)
+        Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:.*").matches(text) && !Regex("^[^/\\s]+:\\d+(/.*)?$").matches(text) ->
+            storage.searchUrl + Uri.encode(text)
         text.startsWith("localhost") || Regex("^\\d{1,3}(\\.\\d{1,3}){3}(:\\d+)?(/.*)?$").matches(text) -> "http://$text"
         ' ' !in text && Regex("^[^/\\s]+\\.[a-zA-Z]{2,}(:\\d+)?(/.*)?$").matches(text) -> "https://$text"
         else -> storage.searchUrl + Uri.encode(text)

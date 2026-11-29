@@ -70,21 +70,23 @@ La **palette** en bas de la barre latérale ouvre le choix du thème, comme sur 
 
 ### Sécurité et vie privée
 - **Cadenas** à gauche de l'adresse : connexion chiffrée ou non. Un clic affiche les infos du site, le nombre de pubs et pop-ups bloquées, et permet de **supprimer les cookies du site**.
-- **HTTPS automatique** : une adresse en `http://` est ouverte en `https://`. Si le site ne le permet pas, Plume affiche un avertissement avec le choix de continuer en HTTP (pour ce site, jusqu'à la fermeture de Plume). Les adresses locales (`localhost`, réseau de la maison) ne sont pas concernées.
+- **HTTPS automatique** : une adresse en `http://` est ouverte en `https://`. Si le site ne le permet pas, Plume affiche un avertissement avec le choix de continuer en HTTP (pour ce site, jusqu'à la fermeture de Plume). Les appareils du réseau de la maison (`localhost`, box, imprimante : adresses `192.168.…`, `10.…`, noms en `.local` ou `.lan`) restent en HTTP ; une adresse IP publique passe en HTTPS comme un nom de domaine. Les onglets privés ont leur propre liste de sites autorisés en HTTP.
 - **Onglets privés** (icône sous la musique, ou Ctrl+Maj+N) : historique, cookies et cache effacés à la fermeture, pas d'extensions, jamais enregistrés dans la session.
-- **Corbeille** de la barre latérale : effacer l'historique, les cookies et le cache (dernière heure, 24 heures ou tout), ou tout effacer à chaque fermeture.
+- **Corbeille** de la barre latérale : effacer l'historique, les cookies et le cache (dernière heure, 24 heures ou tout), ou tout effacer à chaque fermeture (les onglets ouverts ne sont alors pas gardés pour le lancement suivant).
 - **SmartScreen** : les sites d'hameçonnage et les téléchargements malveillants connus sont bloqués.
-- Les pop-ups ouvertes sans clic sont bloquées, et le code tapé ou collé dans la barre d'adresse (`javascript:`…) n'est jamais exécuté.
+- Les pop-ups ouvertes sans clic sont bloquées (y compris dans le panneau Musique), et le code tapé ou collé dans la barre d'adresse ou le nouvel onglet (`javascript:`…) n'est jamais exécuté.
+- Les pages internes de Plume (nouvel onglet, avertissement HTTPS) ne s'ouvrent que depuis Plume : un site ne peut ni y envoyer, ni les afficher dans un cadre.
+- **Extensions** (dossier `%AppData%\Plume\Extensions`) : une extension peut lire toutes les pages visitées, donc Plume demande ton accord avant d'installer un nouveau dossier. Si tu refuses, il ne redemande plus ; pour changer d'avis, retire le dossier, relance Plume, puis remets-le.
 
 ### Gestionnaire des tâches et menu Démarrer
 Sans précaution, Windows range les processus du moteur web dans un groupe séparé « Gestionnaire WebView2 ». Pour qu'ils apparaissent sous **Plume**, Plume se déclare auprès de Windows comme une application (identité de paquet), au **premier lancement** :
 1. il crée un certificat propre à ton PC et signe avec le petit paquet `Plume-identity.msix` (fourni à côté de `Plume.exe`), puis **détruit la clé privée** : ce certificat ne pourra jamais rien signer d'autre ;
-2. Windows demande **une seule fois** l'autorisation administrateur, pour approuver ce certificat ;
+2. Windows demande **une seule fois** l'autorisation administrateur, pour approuver ce certificat. La demande vient de « Windows PowerShell » (éditeur vérifié : Microsoft), qui n'approuve que le certificat que Plume vient de créer (même empreinte, sujet `CN=Plume`, sans clé privée) ;
 3. le paquet est enregistré : il pointe vers le dossier de Plume, rien n'est copié ni installé ailleurs.
 
 Le regroupement s'applique **au lancement suivant**. Plume apparaît alors aussi dans le menu Démarrer, et la barre des tâches comme le Gestionnaire des tâches affichent **son logo** dans la bonne taille. Windows lit ce logo dans le dossier `Assets\` et le fichier `resources.pri` placés à côté de `Plume.exe` : garde-les avec lui.
 
-Si tu **déplaces** le dossier de Plume, il se réenregistre tout seul, sans nouvelle demande. Si une **mise à jour** change le paquet (logo, nom…), Plume le signe à nouveau et l'autorisation est redemandée une fois. Elle vient alors de « Windows PowerShell », car Windows refuse de relancer en administrateur une application déjà enregistrée. Dans ces deux cas, l'ancien enregistrement est remplacé **à la fermeture de Plume** : le retirer pendant que Plume tourne le fermerait. Les changements s'appliquent au lancement suivant.
+Si tu **déplaces** le dossier de Plume, il se réenregistre tout seul, sans nouvelle demande. Si une **mise à jour** change le paquet (logo, nom…), Plume le signe à nouveau et l'autorisation est redemandée une fois. Dans ces deux cas, l'ancien enregistrement est remplacé **à la fermeture de Plume** : le retirer pendant que Plume tourne le fermerait. Les changements s'appliquent au lancement suivant.
 
 Si tu refuses l'autorisation, Plume ne la redemande plus et fonctionne normalement (réglage `IdentityDeclined` dans `settings.json`). Ce qui s'est passé est noté dans `%AppData%\Plume\identite.txt`.
 
@@ -152,6 +154,7 @@ Pour **mettre à jour** l'appli de la même façon, le nouvel APK doit être sig
 - **⋮** : nouvel onglet, page suivante, partager, moteur de recherche, thème
 - **Appui long sur un favori** : déplacer ou supprimer
 - Plume peut être choisi comme navigateur par défaut dans les réglages Android.
+- Les autres applis ne peuvent lui faire ouvrir que des adresses web, et un lien « ouvrir dans l'appli » (YouTube, Maps, téléphone…) ne lance une appli qu'après un vrai appui sur la page. Les données de Plume ne sont pas incluses dans les sauvegardes Android.
 
 ---
 
@@ -166,12 +169,15 @@ Pour publier la version 1.0.0 :
 git tag v1.0.0
 git push origin v1.0.0
 ```
+Le tag doit avoir la forme `v` + trois nombres (`v1.0.0`, `v1.2.10`…), sinon la compilation s'arrête.
 
 Ce que l'on obtient :
 - `Plume-1.0.0-windows-x64.zip` : à décompresser, puis lancer `Plume.exe`. Rien d'autre à installer. Il contient aussi l'appli Android, que Plume copie sur le téléphone (voir « Installer Plume sur ton téléphone »).
 - `Plume-1.0.0-android.apk` : à ouvrir sur le téléphone (autoriser l'installation depuis cette source).
 
 **Signature Android.** Les versions publiées sont signées avec la clé de release, rangée hors du dépôt. GitHub la lit dans deux secrets du dépôt (**Settings → Secrets and variables → Actions**) : `ANDROID_KEYSTORE_BASE64` et `ANDROID_KEYSTORE_PASSWORD`. Sans eux, la publication d'un tag échoue volontairement : une version signée avec une clé jetable ne pourrait jamais être mise à jour.
+
+**Sécurité des compilations.** Les actions GitHub utilisées sont épinglées sur un commit précis (et non sur une étiquette comme `v7`, qui peut être déplacée), et Gradle vérifie l'empreinte SHA-256 de sa distribution avant de l'utiliser. Pour mettre à jour une action, remplacer son commit par celui de la nouvelle version (`git ls-remote https://github.com/<propriétaire>/<action> refs/tags/v…`).
 
 **Windows.** `Plume.exe` n'est pas signé : Windows affiche « Windows a protégé votre ordinateur » (cliquer sur « Informations complémentaires » puis « Exécuter quand même »), et le Contrôle intelligent des applications le bloque s'il est activé.
 

@@ -10,13 +10,13 @@ $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
 $work = Join-Path $env:TEMP 'plume-icons'
 New-Item -ItemType Directory -Force $work | Out-Null
 
-# Rendu d'un SVG en PNG 512x512 Ã  fond transparent
+# Rendu d'un SVG en PNG 512x512 à fond transparent
 function Render-Svg([string]$svg, [string]$png) {
     $html = Join-Path $work ([IO.Path]::GetFileNameWithoutExtension($png) + '.html')
     $uri = 'file:///' + ($svg -replace '\\', '/')
     Set-Content -Encoding utf8 $html "<!doctype html><style>html,body{margin:0;background:transparent}</style><img src='$uri' width='512' height='512'>"
     if (Test-Path $png) { Remove-Item $png }
-    # Edge Ã©crit des messages sans gravitÃ© sur sa sortie d'erreur : on les ignore
+    # Edge écrit des messages sans gravité sur sa sortie d'erreur : on les ignore
     $ErrorActionPreference = 'Continue'
     & $edge --headless=new --disable-gpu --allow-file-access-from-files --hide-scrollbars `
         --default-background-color=00000000 --window-size=512,512 --screenshot="$png" ('file:///' + ($html -replace '\\', '/')) 2>&1 | Out-Null
@@ -26,7 +26,7 @@ function Render-Svg([string]$svg, [string]$png) {
     if (-not (Test-Path $png)) { throw "Rendu impossible : $svg" }
 }
 
-# Redimensionnement de haute qualitÃ©, transparence conservÃ©e
+# Redimensionnement de haute qualité, transparence conservée
 function Resize-Png([string]$src, [int]$size) {
     $img = [Drawing.Image]::FromFile($src)
     $bmp = New-Object Drawing.Bitmap $size, $size, ([Drawing.Imaging.PixelFormat]::Format32bppArgb)
@@ -43,7 +43,7 @@ function Resize-Png([string]$src, [int]$size) {
     return , $ms.ToArray()
 }
 
-# Fichier .ico : un en-tÃªte, une entrÃ©e par taille, puis les images PNG
+# Fichier .ico : un en-tête, une entrée par taille, puis les images PNG
 function Write-Ico([string]$path, [object[]]$images, [int[]]$sizes) {
     $fs = [IO.File]::Create($path)
     $w = New-Object IO.BinaryWriter $fs
@@ -74,10 +74,10 @@ Write-Ico (Join-Path $Repo 'Windows\Plume.ico') $images $sizes
 [IO.File]::WriteAllBytes((Join-Path $Repo 'Windows\logo-mark.png'), (Resize-Png $mark512 96))
 [IO.File]::WriteAllBytes((Join-Path $Repo 'logo\plume-logo-512.png'), [IO.File]::ReadAllBytes($logo512))
 
-# ContrÃ´le : coin transparent, centre opaque
+# Contrôle : coin transparent, centre opaque
 $check = [Drawing.Bitmap]::FromFile($logo512)
-"Coin (doit Ãªtre transparent) : alpha=" + $check.GetPixel(2, 2).A
-"Centre (doit Ãªtre opaque)    : alpha=" + $check.GetPixel(256, 256).A
+"Coin (doit être transparent) : alpha=" + $check.GetPixel(2, 2).A
+"Centre (doit être opaque)    : alpha=" + $check.GetPixel(256, 256).A
 $check.Dispose()
 Get-Item (Join-Path $Repo 'Windows\Plume.ico'), (Join-Path $Repo 'Windows\logo-mark.png'), (Join-Path $Repo 'logo\plume-logo-512.png') |
     ForEach-Object { "{0,-22} {1,8:N0} octets" -f $_.Name, $_.Length }

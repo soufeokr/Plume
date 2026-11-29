@@ -74,6 +74,8 @@ public partial class MainWindow : Window
         RenderFavorites();
         UpdateDarkButton();
         UpdateClearDataButton();
+        // Identité Windows : processus WebView2 rangés sous « Plume » dans le Gestionnaire des tâches
+        PackageIdentity.EnsureRegistered();
         ForceDarkItem.IsChecked = App.Settings.ForceDarkAllSites;
 
         try

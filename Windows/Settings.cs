@@ -60,6 +60,15 @@ public class Settings
 
     public double MusicPanelWidth { get; set; } = 380;
 
+    /// <summary>Dossier pour lequel le paquet d'identité a été enregistré (géré par Plume).</summary>
+    public string IdentityFolder { get; set; } = "";
+
+    /// <summary>Empreinte du paquet d'identité enregistré (géré par Plume).</summary>
+    public string IdentityHash { get; set; } = "";
+
+    /// <summary>L'autorisation administrateur pour l'identité Windows a été refusée : ne plus la demander.</summary>
+    public bool IdentityDeclined { get; set; } = false;
+
     /// <summary>Sites sur lesquels le bloqueur est désactivé.</summary>
     public List<string> AdBlockWhitelist { get; set; } = new();
 

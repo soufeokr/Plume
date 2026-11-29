@@ -1,5 +1,6 @@
 ﻿# Régénère les icônes à partir de logo/plume-logo.svg et logo/plume-mark.svg (nécessite Microsoft Edge).
-# Produit Windows/Plume.ico, Windows/logo-mark.png et logo/plume-logo-512.png.
+# Produit Windows/Plume.ico, Windows/logo-mark.png, logo/plume-logo-512.png et les images de
+# Windows/Package/Assets (via make-package-assets.ps1).
 # Usage : powershell -File logo\make-icons.ps1
 param([string]$Repo = (Split-Path $PSScriptRoot -Parent))
 
@@ -81,3 +82,6 @@ $check = [Drawing.Bitmap]::FromFile($logo512)
 $check.Dispose()
 Get-Item (Join-Path $Repo 'Windows\Plume.ico'), (Join-Path $Repo 'Windows\logo-mark.png'), (Join-Path $Repo 'logo\plume-logo-512.png') |
     ForEach-Object { "{0,-22} {1,8:N0} octets" -f $_.Name, $_.Length }
+
+# Images du paquet d'identité (barre des tâches et Gestionnaire des tâches)
+& (Join-Path $PSScriptRoot 'make-package-assets.ps1') -Repo $Repo

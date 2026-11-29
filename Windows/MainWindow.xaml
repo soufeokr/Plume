@@ -44,6 +44,15 @@
                     <!-- Réglages en bas -->
                     <StackPanel DockPanel.Dock="Bottom" Margin="0,0,0,10">
                         <Border Height="1" Margin="14,6" Background="{DynamicResource Border}"/>
+                        <Button x:Name="AndroidButton" Style="{StaticResource SideButton}" Content="&#xE8EA;"
+                                ToolTip="Plume sur Android : copier l'appli sur ton téléphone (câble USB)" Click="AndroidButton_Click"/>
+                        <Popup x:Name="AndroidPopup" PlacementTarget="{Binding ElementName=AndroidButton}"
+                               Placement="Right" HorizontalOffset="4" VerticalOffset="-200"
+                               StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
+                            <Border Style="{StaticResource PopupCard}" Width="330">
+                                <StackPanel x:Name="AndroidPanel"/>
+                            </Border>
+                        </Popup>
                         <Button x:Name="ThemeButton" Style="{StaticResource SideButton}" Content="&#xE790;"
                                 ToolTip="Thèmes" Click="ThemeButton_Click"/>
                         <Popup x:Name="ThemePopup" PlacementTarget="{Binding ElementName=ThemeButton}"

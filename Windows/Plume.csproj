@@ -8,6 +8,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Plume</AssemblyName>
     <ApplicationIcon>Plume.ico</ApplicationIcon>
+    <!-- Relie Plume.exe à son paquet d'identité (voir Package/AppxManifest.xml) -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <RootNamespace>Plume</RootNamespace>
     <Version>1.0.0</Version>
     <!-- Allège le démarrage -->
@@ -35,5 +37,69 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
   </ItemGroup>
+
+  <!--
+    Paquet d'identité Plume-identity.msix, placé à côté de Plume.exe (compilation et publication).
+    Nécessite MakeAppx, fourni avec le SDK Windows (déjà présent sur les serveurs de GitHub).
+    Sans le SDK, l'étape est sautée : Plume fonctionne, ses processus WebView2 apparaissent
+    simplement dans un groupe séparé du Gestionnaire des tâches.
+  -->
+  <ItemGroup>
+    <MakeAppxCandidate Include="$(MSBuildProgramFiles32)\Windows Kits\10\bin\10.*\x64\makeappx.exe" />
+  </ItemGroup>
+
+  <Target Name="FindMakeAppx">
+    <PropertyGroup>
+      <MakeAppxList>@(MakeAppxCandidate->'%(FullPath)')</MakeAppxList>
+      <!-- La version la plus récente est la dernière de la liste -->
+      <MakeAppxPath Condition="'$(MakeAppxList)' != ''">$(MakeAppxList.Substring($([MSBuild]::Add($(MakeAppxList.LastIndexOf(';')), 1))))</MakeAppxPath>
+      <!-- MakePri est livré à côté de MakeAppx -->
+      <MakePriPath Condition="'$(MakeAppxPath)' != ''">$([System.IO.Path]::GetDirectoryName($(MakeAppxPath)))\makepri.exe</MakePriPath>
+    </PropertyGroup>
+  </Target>
+
+  <!--
+    Copie de Package dans obj, plus resources.pri : cet index permet à Windows de choisir parmi
+    les images de Package/Assets celle qui a la bonne taille (barre des tâches, Gestionnaire des
+    tâches, menu Démarrer). Sans lui, Windows réduirait l'image 44x44 et l'afficherait sur un fond.
+  -->
+  <Target Name="IdentityLayout" DependsOnTargets="FindMakeAppx">
+    <!-- Condition sur chaque étape : celle d'une cible est évaluée avant FindMakeAppx -->
+    <PropertyGroup Condition="'$(MakeAppxPath)' != ''">
+      <!-- Sans \ final : il annulerait le guillemet qui suit dans les commandes -->
+      <IdentityLayoutDir>$(MSBuildProjectDirectory)\$(IntermediateOutputPath)identity</IdentityLayoutDir>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(MakeAppxPath)' != ''">
+      <IdentityFile Include="Package\**\*" />
+    </ItemGroup>
+    <RemoveDir Condition="'$(MakeAppxPath)' != ''" Directories="$(IdentityLayoutDir)" />
+    <Copy Condition="'$(MakeAppxPath)' != ''" SourceFiles="@(IdentityFile)" DestinationFiles="@(IdentityFile->'$(IdentityLayoutDir)\%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Exec Condition="'$(MakeAppxPath)' != ''" StandardOutputImportance="low" Command="&quot;$(MakePriPath)&quot; new /pr &quot;$(IdentityLayoutDir)&quot; /cf &quot;$(MSBuildProjectDirectory)\identity-priconfig.xml&quot; /mn &quot;$(IdentityLayoutDir)\AppxManifest.xml&quot; /of &quot;$(IdentityLayoutDir)\resources.pri&quot; /o" />
+  </Target>
+
+  <!--
+    Les logos (Assets\ et resources.pri) sont aussi copiés à côté de Plume.exe : pour un paquet
+    avec emplacement externe, Windows les cherche dans le dossier de Plume, pas dans le paquet.
+    Sans eux, barre des tâches et Gestionnaire des tâches affichent une icône générique.
+  -->
+  <Target Name="IdentityLogos" DependsOnTargets="IdentityLayout">
+    <ItemGroup Condition="'$(MakeAppxPath)' != ''">
+      <IdentityLogo Include="$(IdentityLayoutDir)\Assets\*" />
+      <IdentityIndex Include="$(IdentityLayoutDir)\resources.pri" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Pas en Debug : chaque dossier de compilation deviendrait l'emplacement de Plume pour Windows -->
+  <Target Name="PackIdentityAfterBuild" AfterTargets="Build" DependsOnTargets="IdentityLogos" Condition="'$(OS)' == 'Windows_NT' And '$(Configuration)' == 'Release'">
+    <Exec Condition="'$(MakeAppxPath)' != ''" StandardOutputImportance="low" Command="&quot;$(MakeAppxPath)&quot; pack /d &quot;$(IdentityLayoutDir)&quot; /p &quot;$(OutDir)Plume-identity.msix&quot; /o /nv" />
+    <Copy SourceFiles="@(IdentityLogo)" DestinationFolder="$(OutDir)Assets" />
+    <Copy SourceFiles="@(IdentityIndex)" DestinationFolder="$(OutDir)" />
+  </Target>
+
+  <Target Name="PackIdentityAfterPublish" AfterTargets="Publish" DependsOnTargets="IdentityLogos" Condition="'$(OS)' == 'Windows_NT'">
+    <Exec Condition="'$(MakeAppxPath)' != ''" StandardOutputImportance="low" Command="&quot;$(MakeAppxPath)&quot; pack /d &quot;$(IdentityLayoutDir)&quot; /p &quot;$(PublishDir)Plume-identity.msix&quot; /o /nv" />
+    <Copy SourceFiles="@(IdentityLogo)" DestinationFolder="$(PublishDir)Assets" />
+    <Copy SourceFiles="@(IdentityIndex)" DestinationFolder="$(PublishDir)" />
+  </Target>
 
 </Project>

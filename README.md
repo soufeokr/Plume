@@ -24,6 +24,7 @@ Plume utilise le moteur web déjà installé sur l'appareil (Edge WebView2 sur W
 | Téléchargements | ✓ | ✓ (dossier Téléchargements) |
 | Lecteur de musique | Panneau YouTube Music / Deezer / Spotify, mode Éco | – |
 | Moteur de recherche | Brave Search par défaut (`settings.json`) | Choix dans le menu ⋮ |
+| Installer sur le téléphone | Icône téléphone : copie l'appli Android sur le téléphone branché en USB | – |
 
 ---
 
@@ -75,6 +76,20 @@ La **palette** en bas de la barre latérale ouvre le choix du thème, comme sur 
 - **SmartScreen** : les sites d'hameçonnage et les téléchargements malveillants connus sont bloqués.
 - Les pop-ups ouvertes sans clic sont bloquées, et le code tapé ou collé dans la barre d'adresse (`javascript:`…) n'est jamais exécuté.
 
+### Gestionnaire des tâches et menu Démarrer
+Sans précaution, Windows range les processus du moteur web dans un groupe séparé « Gestionnaire WebView2 ». Pour qu'ils apparaissent sous **Plume**, Plume se déclare auprès de Windows comme une application (identité de paquet), au **premier lancement** :
+1. il crée un certificat propre à ton PC et signe avec le petit paquet `Plume-identity.msix` (fourni à côté de `Plume.exe`), puis **détruit la clé privée** : ce certificat ne pourra jamais rien signer d'autre ;
+2. Windows demande **une seule fois** l'autorisation administrateur, pour approuver ce certificat ;
+3. le paquet est enregistré : il pointe vers le dossier de Plume, rien n'est copié ni installé ailleurs.
+
+Le regroupement s'applique **au lancement suivant**. Plume apparaît alors aussi dans le menu Démarrer, et la barre des tâches comme le Gestionnaire des tâches affichent **son logo** dans la bonne taille. Windows lit ce logo dans le dossier `Assets\` et le fichier `resources.pri` placés à côté de `Plume.exe` : garde-les avec lui.
+
+Si tu **déplaces** le dossier de Plume, il se réenregistre tout seul, sans nouvelle demande. Si une **mise à jour** change le paquet (logo, nom…), Plume le signe à nouveau et l'autorisation est redemandée une fois. Elle vient alors de « Windows PowerShell », car Windows refuse de relancer en administrateur une application déjà enregistrée. Dans ces deux cas, l'ancien enregistrement est remplacé **à la fermeture de Plume** : le retirer pendant que Plume tourne le fermerait. Les changements s'appliquent au lancement suivant.
+
+Si tu refuses l'autorisation, Plume ne la redemande plus et fonctionne normalement (réglage `IdentityDeclined` dans `settings.json`). Ce qui s'est passé est noté dans `%AppData%\Plume\identite.txt`.
+
+Pour tout retirer : désinstaller « Plume » depuis le menu Démarrer, puis supprimer le certificat « Plume – identité Windows » dans `certlm.msc` → Personnes autorisées → Certificats.
+
 ### Panneau Musique
 L'icône **♪** de la barre latérale (ou **Ctrl+Maj+M**) ouvre un panneau avec YouTube Music, Deezer ou Spotify, comme le lecteur d'Opera.
 - La musique **continue quand tu masques le panneau**. L'icône ♪ devient rouge tant que le son joue.
@@ -109,7 +124,17 @@ Redémarre Plume après une modification.
 
 ## Android
 
-### Ce qu'il faut installer (gratuit)
+### Installer Plume sur ton téléphone, depuis le PC
+Le dépôt GitHub est privé : le téléphone ne peut pas y télécharger l'APK. C'est Plume Windows qui le copie sur le téléphone, par **câble USB** (aucun réseau utilisé) :
+1. Branche le téléphone au PC avec un câble USB, déverrouille-le et choisis **Transfert de fichiers** dans la notification USB.
+2. Dans Plume sur le PC, clique sur l'icône **téléphone** de la barre latérale (« Plume sur Android »), puis sur **Copier sur** *ton téléphone*. L'appli arrive dans son dossier **Téléchargements**, sous le nom `Plume.apk`.
+3. Sur le téléphone, ouvre l'appli **Fichiers** → **Téléchargements** → `Plume.apk`, puis appuie sur **Installer**. Si Android le demande, autorise l'installation depuis l'appli Fichiers (une seule fois).
+
+L'APK est livré avec la version Windows compilée par GitHub (`Plume-android.apk`, à côté de `Plume.exe`). Avec une version compilée à la main, Plume demande de le choisir : télécharge l'artefact **Plume-android** sur le PC (onglet **Actions** du dépôt) et donne-lui le `.zip` tel quel ou l'APK qu'il contient.
+
+Pour **mettre à jour** l'appli de la même façon, le nouvel APK doit être signé avec la même clé que l'ancien (voir « Signature Android » plus bas). Sinon, désinstalle d'abord Plume du téléphone.
+
+### Ce qu'il faut installer pour compiler (gratuit)
 - **Android Studio**
 
 ### Lancer Plume
@@ -143,7 +168,7 @@ git push origin v1.0.0
 ```
 
 Ce que l'on obtient :
-- `Plume-1.0.0-windows-x64.zip` : à décompresser, puis lancer `Plume.exe`. Rien d'autre à installer.
+- `Plume-1.0.0-windows-x64.zip` : à décompresser, puis lancer `Plume.exe`. Rien d'autre à installer. Il contient aussi l'appli Android, que Plume copie sur le téléphone (voir « Installer Plume sur ton téléphone »).
 - `Plume-1.0.0-android.apk` : à ouvrir sur le téléphone (autoriser l'installation depuis cette source).
 
 **Signature Android.** Les versions publiées sont signées avec la clé de release, rangée hors du dépôt. GitHub la lit dans deux secrets du dépôt (**Settings → Secrets and variables → Actions**) : `ANDROID_KEYSTORE_BASE64` et `ANDROID_KEYSTORE_PASSWORD`. Sans eux, la publication d'un tag échoue volontairement : une version signée avec une clé jetable ne pourrait jamais être mise à jour.
@@ -175,6 +200,8 @@ logo/
   plume-logo.svg         logo complet (source de toutes les icônes)
   plume-mark.svg         la plume seule, sans fond
   plume-logo-512.png     logo en PNG
+  make-icons.ps1         régénère toutes les icônes à partir des SVG
+  make-package-assets.ps1  logos du paquet d'identité, dans toutes les tailles
 Windows/
   MainWindow.xaml(.cs)   interface, onglets, favoris, raccourcis
   MainWindow.Music.cs    panneau Musique
@@ -182,6 +209,13 @@ Windows/
   MainWindow.Security.cs cadenas, onglets privés, effacement des données
   Theme.cs               les 8 thèmes et leur application
   Logo.cs                logo vectoriel aux couleurs du thème
+  MainWindow.Android.cs  bouton « Plume sur Android »
+  AndroidPhone.cs        copie de l'APK sur le téléphone par câble USB
+  PackageIdentity.cs     identité Windows (regroupement dans le Gestionnaire des tâches)
+  AppxSigner.cs          signature du paquet d'identité
+  Package/               paquet d'identité (manifeste et logos)
+  identity-priconfig.xml index des logos (resources.pri, copié avec Assets\ à côté de Plume.exe)
+  app.manifest           relie Plume.exe à son paquet d'identité
   BrowserTab.cs          un onglet : vue web, bloqueur, icône, mise en veille
   AdBlocker.cs           listes de blocage
   Settings.cs            réglages (settings.json)

@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Paquet « d'identité » de Plume (paquet avec emplacement externe).
+  Il ne contient aucun fichier de Plume : il pointe vers le dossier où se trouve Plume.exe.
+  Il donne à Plume une identité d'application Windows, comme les applications du Store :
+  le Gestionnaire des tâches range alors les processus WebView2 sous « Plume »
+  au lieu d'un groupe séparé « Gestionnaire WebView2 ».
+  Compilé (non signé) en Plume-identity.msix par Plume.csproj ; signé sur chaque PC avec un
+  certificat local, puis enregistré, par PackageIdentity.cs.
+  Ne pas changer ce fichier sans raison : chaque changement redemande l'autorisation administrateur.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap10 rescap">
+
+  <!-- Publisher : identique au certificat créé par Plume et à app.manifest -->
+  <Identity Name="Plume.Navigateur"
+            Publisher="CN=Plume"
+            Version="1.0.0.0"
+            ProcessorArchitecture="neutral" />
+
+  <Properties>
+    <DisplayName>Plume</DisplayName>
+    <PublisherDisplayName>Plume</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
+  </Properties>
+
+  <Resources>
+    <Resource Language="fr-fr" />
+  </Resources>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+
+  <Applications>
+    <!-- win32App : Plume tourne comme une application classique (pas de bac à sable,
+         pas de redirection de ses fichiers ou du registre).
+         Plume apparaît dans le menu Démarrer : le Gestionnaire des tâches y prend son icône. -->
+    <Application Id="Plume" Executable="Plume.exe"
+                 uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements DisplayName="Plume" Description="Navigateur Plume"
+                          BackgroundColor="transparent"
+                          Square150x150Logo="Assets\Square150x150Logo.png"
+                          Square44x44Logo="Assets\Square44x44Logo.png" />
+    </Application>
+  </Applications>
+</Package>

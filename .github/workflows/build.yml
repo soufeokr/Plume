@@ -23,6 +23,9 @@ permissions:
 jobs:
   windows:
     name: Windows
+    # Attend l'APK Android : il est livré avec Plume Windows, qui le copie sur le téléphone par câble
+    # USB (bouton « Plume sur Android »), le dépôt privé n'étant pas accessible depuis le téléphone
+    needs: android
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -39,7 +42,8 @@ jobs:
           "value=$v" >> $env:GITHUB_OUTPUT
 
       # Un seul Plume.exe qui fonctionne sans installer .NET (WebView2 est déjà dans Windows 10 et 11),
-      # accompagné du dossier start/ (page de nouvel onglet).
+      # accompagné du dossier start/ (page de nouvel onglet), du paquet d'identité et des logos
+      # (Assets/ et resources.pri) que Windows affiche dans la barre et le Gestionnaire des tâches.
       - name: Compilation
         shell: pwsh
         run: >
@@ -49,9 +53,24 @@ jobs:
           -p:DebugType=none -p:Version=${{ steps.version.outputs.value }} -o publish
 
       # Les fichiers .xml sont la documentation de WebView2 pour les développeurs : inutiles ici
+      # Le paquet d'identité (regroupement dans le Gestionnaire des tâches) et l'index de ses logos
+      # sont fabriqués avec MakeAppx et MakePri du SDK Windows : on vérifie qu'ils sont bien là
       - name: Nettoyage
         shell: pwsh
-        run: Remove-Item publish/*.xml
+        run: |
+          Remove-Item publish/*.xml
+          foreach ($f in 'Plume-identity.msix', 'resources.pri', 'Assets/Square44x44Logo.png') {
+            if (-not (Test-Path "publish/$f")) { throw "$f manquant (SDK Windows introuvable ?)" }
+          }
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: Plume-android
+          path: android
+
+      - name: Appli Android
+        shell: pwsh
+        run: Copy-Item (Get-ChildItem android/*.apk | Select-Object -First 1).FullName publish/Plume-android.apk
 
       # GitHub met lui-même les artefacts dans un zip : on lui donne le dossier tel quel,
       # sinon on obtiendrait un zip dans un zip.

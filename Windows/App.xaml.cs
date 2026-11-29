@@ -17,6 +17,13 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // Plume relancé en administrateur juste pour approuver son certificat (PackageIdentity.cs)
+        if (e.Args.Length == 2 && e.Args[0] == PackageIdentity.TrustArgument)
+        {
+            Environment.Exit(PackageIdentity.TrustCertificate(e.Args[1]));
+            return;
+        }
+
         Settings = Settings.Load();
 
         // Couleurs du thème choisi (et couleur d'accent forcée dans settings.json, s'il y en a une)

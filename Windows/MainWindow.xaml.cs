@@ -45,7 +45,11 @@ public partial class MainWindow : Window
         try
         {
             var args = App.Settings.ForceDarkAllSites ? "--enable-features=WebContentsForceDark" : "";
-            var options = new CoreWebView2EnvironmentOptions(args) { EnableTrackingPrevention = true };
+            var options = new CoreWebView2EnvironmentOptions(args)
+            {
+                EnableTrackingPrevention = true,
+                AreBrowserExtensionsEnabled = true,
+            };
             // Un seul environnement partagé par tous les onglets = un seul processus navigateur
             _env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Settings.Folder, "WebData"), options);
         }
@@ -88,14 +92,7 @@ public partial class MainWindow : Window
         tab.Changed += t => { if (t == _active) UpdateToolbar(); };
         tab.CloseRequested += CloseTab;
         tab.SelectRequested += Select;
-        tab.NewWindowHandler = async e =>
-        {
-            // Le site ouvre un lien dans un nouvel onglet (ou une fenêtre de connexion) :
-            // on lui donne un onglet à nous, en gardant le lien avec la page d'origine.
-            var popup = await NewTab(null);
-            if (popup.IsReady) e.NewWindow = popup.WebView.CoreWebView2;
-            else e.Handled = true;
-        };
+        tab.NewWindowHandler = OpenRequestedWindow;
 
         _tabs.Add(tab);
         TabStrip.Children.Add(tab.Header);
@@ -116,6 +113,8 @@ public partial class MainWindow : Window
         var core = tab.WebView.CoreWebView2;
         ApplyProfile(core);
         tab.WebView.ZoomFactorChanged += (_, _) => { if (tab == _active) UpdateToolbar(); };
+        // Les extensions doivent être prêtes avant le premier chargement de page
+        await Extensions.LoadAsync(core.Profile);
         core.ContainsFullScreenElementChanged += (_, _) => SetFullscreen(core.ContainsFullScreenElement);
 
         if (url != null)
@@ -158,6 +157,17 @@ public partial class MainWindow : Window
 
         if (_tabs.Count == 0) { Close(); return; }
         if (tab == _active) Select(_tabs[Math.Min(index, _tabs.Count - 1)]);
+    }
+
+    /// <summary>
+    /// Une page ou une extension ouvre un lien dans une nouvelle fenêtre (target=_blank, connexion…) :
+    /// on lui donne un onglet à nous, en gardant le lien avec la page d'origine.
+    /// </summary>
+    async Task OpenRequestedWindow(CoreWebView2NewWindowRequestedEventArgs e)
+    {
+        var popup = await NewTab(null);
+        if (popup.IsReady) e.NewWindow = popup.WebView.CoreWebView2;
+        else e.Handled = true;
     }
 
     async Task ReopenClosedTab()
@@ -321,6 +331,53 @@ public partial class MainWindow : Window
 
     [DllImport("user32.dll")]
     static extern uint MapVirtualKey(uint code, uint mapType);
+
+    // ───────────────────────── Extensions ─────────────────────────
+
+    ExtensionPopup? _extensionPopup;
+
+    void ExtensionsButton_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu();
+        foreach (var ext in Extensions.Loaded)
+        {
+            var item = MakeItem(ext.Name, async () => await OpenExtension(ext));
+            item.IsEnabled = ext.PopupPage != null;
+            menu.Items.Add(item);
+        }
+        if (Extensions.Loaded.Count == 0)
+            menu.Items.Add(new MenuItem { Header = "Aucune extension installée", IsEnabled = false });
+
+        menu.Items.Add(new Separator());
+        menu.Items.Add(MakeItem("Ouvrir le dossier des extensions", () =>
+        {
+            Directory.CreateDirectory(Extensions.Folder);
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{Extensions.Folder}\"") { UseShellExecute = true });
+        }));
+
+        menu.PlacementTarget = ExtensionsButton;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
+    async Task OpenExtension(Extensions.Info ext)
+    {
+        if (_env == null || ext.PopupPage == null) return;
+        _extensionPopup?.Close();
+
+        var popup = new ExtensionPopup(ext.Name, OpenRequestedWindow) { Owner = this };
+        _extensionPopup = popup;
+        popup.Closed += (_, _) => { if (_extensionPopup == popup) _extensionPopup = null; };
+
+        // Sous le bouton, aligné sur son bord droit (en unités WPF)
+        var toWpf = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
+        var corner = toWpf.Transform(ExtensionsButton.PointToScreen(
+            new Point(ExtensionsButton.ActualWidth, ExtensionsButton.ActualHeight)));
+        popup.Left = corner.X - popup.Width;
+        popup.Top = corner.Y + 4;
+
+        await popup.OpenAsync(_env, $"chrome-extension://{ext.Id}/{ext.PopupPage}");
+    }
 
     // ───────────────────────── Bloqueur de pubs ─────────────────────────
 

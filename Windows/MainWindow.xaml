@@ -208,6 +208,8 @@
                             </Button>
                             <Button x:Name="StarButton" Style="{StaticResource FlatButton}" Content="&#xE734;"
                                     ToolTip="Ajouter aux favoris (Ctrl+D)" Click="Star_Click"/>
+                            <Button x:Name="ExtensionsButton" Style="{StaticResource FlatButton}" Content="&#xEA86;"
+                                    ToolTip="Extensions" Click="ExtensionsButton_Click"/>
                         </StackPanel>
                     </Grid>
                 </Border>

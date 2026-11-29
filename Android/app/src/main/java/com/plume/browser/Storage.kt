@@ -8,6 +8,13 @@ import java.io.File
 
 data class Favorite(val title: String, val url: String, val iconPath: String = "")
 
+/**
+ * Vrai si host est le domaine lui-même ou l'un de ses sous-domaines.
+ * "news.example.com" correspond à "example.com", mais pas "myexample.com".
+ */
+fun hostMatches(host: String, domain: String): Boolean =
+    host.equals(domain, ignoreCase = true) || host.endsWith(".$domain", ignoreCase = true)
+
 /** Réglages, favoris et session, enregistrés sur le téléphone. */
 class Storage(private val context: Context) {
 
@@ -32,7 +39,7 @@ class Storage(private val context: Context) {
 
     fun isWhitelisted(host: String?): Boolean {
         if (host.isNullOrEmpty()) return false
-        return whitelist.any { host == it || host.endsWith(".$it") }
+        return whitelist.any { hostMatches(host, it) }
     }
 
     // ── Favoris ──

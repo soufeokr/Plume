@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.Web.WebView2.Core;
@@ -264,7 +266,7 @@ public partial class MainWindow : Window
             off.Click += (_, _) =>
             {
                 if (off.IsChecked) App.Settings.AdBlockWhitelist.Add(site);
-                else App.Settings.AdBlockWhitelist.RemoveAll(w => host.EndsWith(w, StringComparison.OrdinalIgnoreCase));
+                else App.Settings.AdBlockWhitelist.RemoveAll(w => AdBlocker.HostMatches(host, w));
                 App.Settings.Save();
                 _active?.WebView.CoreWebView2?.Reload();
             };
@@ -481,11 +483,13 @@ public partial class MainWindow : Window
         {
             _savedState = WindowState;
             _savedBounds = new Rect(Left, Top, Width, Height);
+            // Écran sur lequel se trouve la fenêtre (mesuré avant de quitter l'état agrandi)
+            var screen = CurrentScreenBounds();
             WindowState = WindowState.Normal;
             // Couvre tout l'écran, barre des tâches comprise
-            Left = 0; Top = 0;
-            Width = SystemParameters.PrimaryScreenWidth;
-            Height = SystemParameters.PrimaryScreenHeight;
+            Left = screen.Left; Top = screen.Top;
+            Width = screen.Width;
+            Height = screen.Height;
             Topmost = true;
         }
         else
@@ -497,6 +501,35 @@ public partial class MainWindow : Window
         }
         Window_StateChanged(null, EventArgs.Empty);
     }
+
+    /// <summary>Limites (en unités WPF) de l'écran qui contient la fenêtre, barre des tâches comprise.</summary>
+    Rect CurrentScreenBounds()
+    {
+        var hwnd = new WindowInteropHelper(this).Handle;
+        var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref info))
+            return new Rect(0, 0, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight);
+
+        // Windows donne des pixels physiques : on les convertit selon le DPI de la fenêtre
+        var r = info.rcMonitor;
+        var toWpf = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
+        return new Rect(toWpf.Transform(new Point(r.Left, r.Top)), toWpf.Transform(new Point(r.Right, r.Bottom)));
+    }
+
+    const uint MONITOR_DEFAULTTONEAREST = 2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct RECT { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
+
+    [DllImport("user32.dll")]
+    static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+
+    [DllImport("user32.dll")]
+    static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
 
     // ───────────────────────── Raccourcis clavier ─────────────────────────
 

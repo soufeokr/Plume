@@ -375,7 +375,7 @@ class MainActivity : ComponentActivity() {
 
     private fun isWhitelisted(host: String?): Boolean {
         if (host.isNullOrEmpty()) return false
-        return whitelist.any { host == it || host.endsWith(".$it") }
+        return whitelist.any { hostMatches(host, it) }
     }
 
     // ───────────────────────── Plein écran vidéo ─────────────────────────
@@ -538,7 +538,7 @@ class MainActivity : ComponentActivity() {
             if (host != null) {
                 builder.setPositiveButton(if (whitelisted) "Réactiver sur ce site" else "Désactiver sur ce site") { _, _ ->
                     val set = storage.whitelist.toMutableSet()
-                    if (whitelisted) set.removeAll { tab.pageHost!!.endsWith(it) } else set.add(host)
+                    if (whitelisted) set.removeAll { hostMatches(tab.pageHost!!, it) } else set.add(host)
                     storage.whitelist = set
                     whitelist = set
                     tab.webView.reload()

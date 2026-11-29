@@ -97,9 +97,15 @@ public static class AdBlocker
     {
         if (string.IsNullOrEmpty(pageHost)) return false;
         foreach (var w in App.Settings.AdBlockWhitelist)
-            if (pageHost.Equals(w, StringComparison.OrdinalIgnoreCase) ||
-                pageHost.EndsWith("." + w, StringComparison.OrdinalIgnoreCase))
-                return true;
+            if (HostMatches(pageHost, w)) return true;
         return false;
     }
+
+    /// <summary>
+    /// Vrai si host est le domaine lui-même ou l'un de ses sous-domaines.
+    /// "news.example.com" correspond à "example.com", mais pas "myexample.com".
+    /// </summary>
+    public static bool HostMatches(string host, string domain) =>
+        host.Equals(domain, StringComparison.OrdinalIgnoreCase) ||
+        host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase);
 }

@@ -128,7 +128,7 @@ public partial class MainWindow
         SitePanel.Children.Add(SiteAction("", "Effacer les données de navigation…", () =>
         {
             SitePopup.IsOpen = false;
-            ClearDataButton_Click(ClearDataButton, new RoutedEventArgs());
+            ShowClearDataMenu();
         }));
 
         SitePanel.Children.Add(SiteAction(App.Settings.HttpsOnly ? "" : "",
@@ -195,7 +195,7 @@ public partial class MainWindow
         _tabs.Where(t => !t.IsPrivate).Select(t => t.WebView.CoreWebView2).FirstOrDefault(c => c != null)?.Profile
         ?? _music?.CoreWebView2?.Profile;
 
-    void ClearDataButton_Click(object sender, RoutedEventArgs e)
+    internal void ShowClearDataMenu()
     {
         var menu = new ContextMenu();
         menu.Items.Add(new MenuItem { Header = "Effacer historique, cookies et cache :", IsEnabled = false });
@@ -205,15 +205,14 @@ public partial class MainWindow
         menu.Items.Add(new Separator());
 
         var onExit = new MenuItem { Header = "Tout effacer à la fermeture de Plume", IsCheckable = true, IsChecked = App.Settings.ClearDataOnExit };
-        onExit.Click += (_, _) => { App.Settings.ClearDataOnExit = onExit.IsChecked; App.Settings.Save(); UpdateClearDataButton(); };
+        onExit.Click += (_, _) => { App.Settings.ClearDataOnExit = onExit.IsChecked; App.Settings.Save(); _settingsWindow?.Refresh(); };
         menu.Items.Add(onExit);
 
-        menu.PlacementTarget = ClearDataButton;
-        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Right;
+        PlaceUnderMenuButton(menu);
         menu.IsOpen = true;
     }
 
-    async Task ClearBrowsingData(TimeSpan? period, string periodText)
+    internal async Task ClearBrowsingData(TimeSpan? period, string periodText)
     {
         var profile = MainProfile;
         if (profile == null) return;
@@ -232,14 +231,6 @@ public partial class MainWindow
         {
             MessageBox.Show("Impossible d'effacer les données : " + ex.Message, "Plume", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
-    }
-
-    void UpdateClearDataButton()
-    {
-        ClearDataButton.Tag = App.Settings.ClearDataOnExit ? "on" : null;
-        ClearDataButton.ToolTip = App.Settings.ClearDataOnExit
-            ? "Effacer les données de navigation (Ctrl+Maj+Suppr)\nTout est effacé à la fermeture de Plume"
-            : "Effacer les données de navigation (Ctrl+Maj+Suppr)";
     }
 
     /// <summary>

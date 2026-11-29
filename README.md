@@ -8,7 +8,7 @@ Plume utilise le moteur web déjà installé sur l'appareil (Edge WebView2 sur W
 
 | | Windows | Android |
 |---|---|---|
-| Onglets | Barre d'onglets en haut | Bouton avec le nombre d'onglets |
+| Onglets | À gauche sous la barre d'outils, comme Brave : icônes, liste complète au survol (ou toujours ouverte) | Bouton avec le nombre d'onglets |
 | Thèmes | 8 thèmes (Rubis, Améthyste, Néon, Lagon, Ambre, Sakura, Glacier, Nacre), logo assorti | Les mêmes, menu ⋮ → Thème |
 | Onglets privés | Ctrl+Maj+N : rien n'est gardé à la fermeture | – |
 | HTTPS automatique | Sites ouverts en HTTPS, avertissement si impossible | – |
@@ -16,15 +16,16 @@ Plume utilise le moteur web déjà installé sur l'appareil (Edge WebView2 sur W
 | Session | Onglets rouverts au démarrage, chargés seulement quand on les ouvre | Pareil |
 | Bloqueur de pubs | Bouclier avec compteur, désactivable par site | Pareil |
 | Protection anti-pistage | Mode « Strict » d'Edge en plus | – |
-| Favoris | Barre latérale à gauche (style Opera GX) | Panneau qui glisse depuis la gauche |
+| Favoris | Barre des favoris sous la barre d'adresse : logos des sites | Panneau qui glisse depuis la gauche |
 | Mode sombre | Thème sombre des sites, avec option pour tout assombrir | Option « Assombrir tous les sites » |
 | Pop-ups | Bloquées sauf si tu as cliqué | Pareil |
 | Sites dangereux | Protection SmartScreen de Microsoft | Navigation sécurisée de Google |
 | Plein écran vidéo | ✓ | ✓ |
 | Téléchargements | ✓ | ✓ (dossier Téléchargements) |
 | Lecteur de musique | Panneau YouTube Music / Deezer / Spotify, mode Éco | – |
-| Moteur de recherche | Brave Search par défaut (`settings.json`) | Choix dans le menu ⋮ |
-| Installer sur le téléphone | Icône téléphone : copie l'appli Android sur le téléphone branché en USB | – |
+| Moteur de recherche | Brave Search par défaut, choix dans les Paramètres | Choix dans le menu ⋮ |
+| Paramètres | Fenêtre Paramètres (menu ≡ ou Ctrl+,) | Menu ⋮ |
+| Installer sur le téléphone | Menu ≡ → Plume sur Android : copie l'appli sur le téléphone branché en USB | – |
 
 ---
 
@@ -61,18 +62,33 @@ Le fichier `Plume.exe` se trouve dans `bin/Release/net8.0-windows/win-x64/publis
 | F5 ou Ctrl+R | Actualiser |
 | Alt+← / Alt+→ | Page précédente / suivante |
 | Clic molette sur un favori | L'ouvrir dans un nouvel onglet |
-| Clic droit sur un favori | Déplacer ou supprimer |
+| Clic droit sur un favori | Ouvrir dans un onglet (privé), renommer, déplacer, supprimer |
+| Ctrl+Maj+B | Afficher ou masquer la barre des favoris |
+| Ctrl+, | Paramètres |
 | Clic droit sur la lune | Assombrir tous les sites |
 | Ctrl+Maj+M | Ouvrir ou masquer le panneau Musique |
 
+### Disposition
+Comme sur Brave : la barre d'outils et la barre des favoris occupent toute la largeur en haut, les onglets sont à gauche en dessous, la page à droite.
+
+À droite de la barre d'outils : le bouclier (pubs bloquées), l'étoile (favori), les extensions, puis **♪** (musique), la **lune** (mode sombre des sites) et le **menu ≡** : nouvel onglet (privé), thèmes, effacement des données, Plume sur Android, barre des favoris, Paramètres.
+
+### Onglets et favoris
+Les **onglets** sont à gauche. La barre n'affiche que leurs icônes ; quand la souris s'en approche, la liste complète (titres, bouton fermer, « Nouvel onglet ») se déploie par-dessus la page, puis se replie quand la souris s'en va. Le bouton en haut de la barre (ou **Paramètres → Apparence → Toujours ouverte**) garde la liste déployée ; il la replie aussi.
+
+Les **favoris** sont dans la barre sous l'adresse, en grands logos sans nom (étoile ou Ctrl+D pour en ajouter). Le nom et l'adresse s'affichent au survol. Ceux qui ne tiennent pas sont dans le menu **›** au bout de la barre. Clic droit sur un favori : l'ouvrir dans un onglet (privé), le renommer, le déplacer ou le supprimer. Ctrl+Maj+B masque ou affiche la barre.
+
+### Paramètres
+Le **menu ≡** → **Paramètres** (ou **Ctrl+,**) ouvre les Paramètres : démarrage et page d'accueil, moteur de recherche, thème et apparence, confidentialité (HTTPS, bloqueur, effacement des données), mise en veille des onglets, musique, extensions. Chaque changement s'applique tout de suite.
+
 ### Thèmes
-La **palette** en bas de la barre latérale ouvre le choix du thème, comme sur Opera GX. Le changement est immédiat : interface, menus, page de nouvel onglet, logo de la barre latérale et icône de la barre des tâches. Le thème **Nacre** est clair, les autres sont sombres.
+Le **menu ≡** → **Thèmes** ouvre le choix du thème, comme sur Opera GX. Le changement est immédiat : interface, menus, page de nouvel onglet, logo de la barre d'outils et icône de la barre des tâches. Le thème **Nacre** est clair, les autres sont sombres.
 
 ### Sécurité et vie privée
 - **Cadenas** à gauche de l'adresse : connexion chiffrée ou non. Un clic affiche les infos du site, le nombre de pubs et pop-ups bloquées, et permet de **supprimer les cookies du site**.
 - **HTTPS automatique** : une adresse en `http://` est ouverte en `https://`. Si le site ne le permet pas, Plume affiche un avertissement avec le choix de continuer en HTTP (pour ce site, jusqu'à la fermeture de Plume). Les appareils du réseau de la maison (`localhost`, box, imprimante : adresses `192.168.…`, `10.…`, noms en `.local` ou `.lan`) restent en HTTP ; une adresse IP publique passe en HTTPS comme un nom de domaine. Les onglets privés ont leur propre liste de sites autorisés en HTTP.
-- **Onglets privés** (icône sous la musique, ou Ctrl+Maj+N) : historique, cookies et cache effacés à la fermeture, pas d'extensions, jamais enregistrés dans la session.
-- **Corbeille** de la barre latérale : effacer l'historique, les cookies et le cache (dernière heure, 24 heures ou tout), ou tout effacer à chaque fermeture (les onglets ouverts ne sont alors pas gardés pour le lancement suivant).
+- **Onglets privés** (menu ≡, ou Ctrl+Maj+N) : historique, cookies et cache effacés à la fermeture, pas d'extensions, jamais enregistrés dans la session.
+- **Menu ≡ → Effacer les données de navigation** (ou Ctrl+Maj+Suppr) : effacer l'historique, les cookies et le cache (dernière heure, 24 heures ou tout), ou tout effacer à chaque fermeture (les onglets ouverts ne sont alors pas gardés pour le lancement suivant).
 - **SmartScreen** : les sites d'hameçonnage et les téléchargements malveillants connus sont bloqués.
 - Les pop-ups ouvertes sans clic sont bloquées (y compris dans le panneau Musique), et le code tapé ou collé dans la barre d'adresse ou le nouvel onglet (`javascript:`…) n'est jamais exécuté.
 - Les pages internes de Plume (nouvel onglet, avertissement HTTPS) ne s'ouvrent que depuis Plume : un site ne peut ni y envoyer, ni les afficher dans un cadre.
@@ -93,8 +109,8 @@ Si tu refuses l'autorisation, Plume ne la redemande plus et fonctionne normaleme
 Pour tout retirer : désinstaller « Plume » depuis le menu Démarrer, puis supprimer le certificat « Plume – identité Windows » dans `certlm.msc` → Personnes autorisées → Certificats.
 
 ### Panneau Musique
-L'icône **♪** de la barre latérale (ou **Ctrl+Maj+M**) ouvre un panneau avec YouTube Music, Deezer ou Spotify, comme le lecteur d'Opera.
-- La musique **continue quand tu masques le panneau**. L'icône ♪ devient rouge tant que le son joue.
+L'icône **♪** de la barre d'outils (ou **Ctrl+Maj+M**) ouvre un panneau avec YouTube Music, Deezer ou Spotify, comme le lecteur d'Opera.
+- La musique **continue quand tu masques le panneau**. L'icône ♪ prend la couleur du thème tant que le son joue.
 - **Éco** (activé par défaut) : les pochettes et miniatures ne sont pas chargées. Il ne reste que le son.
 - **⏻** ferme complètement le lecteur pour libérer la mémoire. Le lecteur n'est créé qu'à la première ouverture.
 - Le panneau se redimensionne en faisant glisser son bord droit.
@@ -107,7 +123,7 @@ L'icône **♪** de la barre latérale (ou **Ctrl+Maj+M**) ouvre un panneau avec
 - À titre indicatif, une heure de musique en qualité standard consomme environ **60 Mo**. Le mode Éco évite en plus les images.
 
 ### Réglages avancés
-L'engrenage en bas de la barre latérale ouvre `%AppData%\Plume\settings.json` :
+Les Paramètres couvrent l'essentiel. Le fichier `%AppData%\Plume\settings.json` (bouton **Ouvrir settings.json** dans Paramètres → À propos) contient aussi :
 - `SearchUrl` : moteur de recherche (ex. `https://duckduckgo.com/?q=`)
 - `HomeUrl` : page d'accueil (vide = page intégrée avec horloge)
 - `Theme` : thème (`rubis`, `amethyste`, `neon`, `lagon`, `ambre`, `sakura`, `glacier`, `nacre`)
@@ -129,7 +145,7 @@ Redémarre Plume après une modification.
 ### Installer Plume sur ton téléphone, depuis le PC
 Le dépôt GitHub est privé : le téléphone ne peut pas y télécharger l'APK. C'est Plume Windows qui le copie sur le téléphone, par **câble USB** (aucun réseau utilisé) :
 1. Branche le téléphone au PC avec un câble USB, déverrouille-le et choisis **Transfert de fichiers** dans la notification USB.
-2. Dans Plume sur le PC, clique sur l'icône **téléphone** de la barre latérale (« Plume sur Android »), puis sur **Copier sur** *ton téléphone*. L'appli arrive dans son dossier **Téléchargements**, sous le nom `Plume.apk`.
+2. Dans Plume sur le PC, ouvre le **menu ≡** → **Plume sur Android**, puis sur **Copier sur** *ton téléphone*. L'appli arrive dans son dossier **Téléchargements**, sous le nom `Plume.apk`.
 3. Sur le téléphone, ouvre l'appli **Fichiers** → **Téléchargements** → `Plume.apk`, puis appuie sur **Installer**. Si Android le demande, autorise l'installation depuis l'appli Fichiers (une seule fois).
 
 L'APK est livré avec la version Windows compilée par GitHub (`Plume-android.apk`, à côté de `Plume.exe`). Avec une version compilée à la main, Plume demande de le choisir : télécharge l'artefact **Plume-android** sur le PC (onglet **Actions** du dépôt) et donne-lui le `.zip` tel quel ou l'APK qu'il contient.
@@ -209,7 +225,11 @@ logo/
   make-icons.ps1         régénère toutes les icônes à partir des SVG
   make-package-assets.ps1  logos du paquet d'identité, dans toutes les tailles
 Windows/
-  MainWindow.xaml(.cs)   interface, onglets, favoris, raccourcis
+  MainWindow.xaml(.cs)   interface, onglets, raccourcis
+  MainWindow.Tabs.cs     onglets à gauche, liste déployée au survol
+  MainWindow.Favorites.cs  barre des favoris
+  MainWindow.Menu.cs     menu principal (≡)
+  SettingsWindow.cs      fenêtre Paramètres
   MainWindow.Music.cs    panneau Musique
   MainWindow.Theme.cs    choix du thème
   MainWindow.Security.cs cadenas, onglets privés, effacement des données

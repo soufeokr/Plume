@@ -19,7 +19,7 @@ public static class Logo
 
     /// <summary>
     /// Logo de la taille demandée. withBackground : avec le carré arrondi et le halo (icône) ;
-    /// sinon la plume seule, agrandie (barre latérale).
+    /// sinon la plume seule, agrandie (barre d'outils).
     /// </summary>
     public static FrameworkElement Create(Theme theme, Color accent, double size, bool withBackground)
     {

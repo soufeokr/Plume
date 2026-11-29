@@ -4,10 +4,10 @@ using System.Windows.Media;
 
 namespace Plume;
 
-/// <summary>Choix du thème (bouton palette de la barre latérale).</summary>
+/// <summary>Choix du thème (menu ≡ → Thèmes).</summary>
 public partial class MainWindow
 {
-    /// <summary>Logo de la barre latérale et icône de la barre des tâches aux couleurs du thème.</summary>
+    /// <summary>Logo de la barre d'outils et icône de la barre des tâches aux couleurs du thème.</summary>
     void ApplyThemeVisuals()
     {
         var theme = ThemeManager.Current;
@@ -18,16 +18,8 @@ public partial class MainWindow
     void OnThemeChanged()
     {
         ApplyThemeVisuals();
-        foreach (var tab in _tabs)
-        {
-            tab.ApplyTheme();
-            // Les pages internes (nouvel onglet) reprennent les nouvelles couleurs
-            if (tab.RawUrl.Contains("://" + BrowserTab.StartHost + "/start.html"))
-            {
-                if (tab.PendingUrl != null) tab.PendingUrl = BrowserTab.StartUrlFor(tab.IsPrivate);
-                else tab.Navigate(BrowserTab.StartUrlFor(tab.IsPrivate));
-            }
-        }
+        foreach (var tab in _tabs) tab.ApplyTheme();
+        RefreshStartPages();
         if (_music != null)
         {
             var bg = Theme.Parse(ThemeManager.Current.BgDeep);
@@ -37,15 +29,29 @@ public partial class MainWindow
         UpdateToolbar();
     }
 
-    void ThemeButton_Click(object sender, RoutedEventArgs e)
+    /// <summary>Les pages de nouvel onglet reprennent le thème et le moteur de recherche actuels.</summary>
+    internal void RefreshStartPages()
+    {
+        foreach (var tab in _tabs)
+        {
+            if (!tab.RawUrl.Contains("://" + BrowserTab.StartHost + "/start.html")) continue;
+            if (tab.PendingUrl != null) tab.PendingUrl = BrowserTab.StartUrlFor(tab.IsPrivate);
+            else tab.Navigate(BrowserTab.StartUrlFor(tab.IsPrivate));
+        }
+    }
+
+    void OpenThemePopup()
     {
         BuildThemeList();
         ThemePopup.IsOpen = true;
     }
 
-    void BuildThemeList()
+    void BuildThemeList() => FillThemeCards(ThemeList);
+
+    /// <summary>Cartes de choix du thème (fenêtre du bouton palette et Paramètres).</summary>
+    internal void FillThemeCards(Panel target)
     {
-        ThemeList.Children.Clear();
+        target.Children.Clear();
         foreach (var theme in Theme.All)
         {
             bool selected = theme.Key == ThemeManager.Current.Key;
@@ -86,11 +92,11 @@ public partial class MainWindow
             card.MouseEnter += (_, _) => { if (!selected) card.BorderBrush = new SolidColorBrush(Theme.Mix(Theme.Parse(theme.Border), accent, 0.6)); };
             card.MouseLeave += (_, _) => { if (!selected) card.BorderBrush = new SolidColorBrush(Theme.Parse(theme.Border)); };
             card.MouseLeftButtonUp += (_, _) => SelectTheme(theme);
-            ThemeList.Children.Add(card);
+            target.Children.Add(card);
         }
     }
 
-    void SelectTheme(Theme theme)
+    internal void SelectTheme(Theme theme)
     {
         if (theme.Key == ThemeManager.Current.Key) return;
         App.Settings.Theme = theme.Key;

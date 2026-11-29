@@ -71,9 +71,10 @@ public partial class MainWindow : Window
         AdBlocker.Init();
         ApplyThemeVisuals();
         ThemeManager.Changed += OnThemeChanged;
+        InitTabs();
+        InitMenu();
         RenderFavorites();
         UpdateDarkButton();
-        UpdateClearDataButton();
         // Identité Windows : processus WebView2 rangés sous « Plume » dans le Gestionnaire des tâches
         PackageIdentity.EnsureRegistered();
         ForceDarkItem.IsChecked = App.Settings.ForceDarkAllSites;
@@ -136,6 +137,7 @@ public partial class MainWindow : Window
         tab.NewWindowHandler = e => OpenRequestedWindow(e, isPrivate);
 
         _tabs.Add(tab);
+        tab.SetCompact(TabsCompact);
         TabStrip.Children.Add(tab.Header);
         WebHost.Children.Add(tab.WebView);
         tab.SetActive(false);
@@ -165,7 +167,7 @@ public partial class MainWindow : Window
             if (tab == _active) tab.Navigate(url);
             else tab.PendingUrl = url;
         }
-        TabScroll.ScrollToRightEnd();
+        if (activate) tab.Header.BringIntoView();
         return tab;
     }
 
@@ -229,17 +231,11 @@ public partial class MainWindow : Window
         Select(_tabs[i]);
     }
 
-    void TabScroll_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
-    {
-        TabScroll.ScrollToHorizontalOffset(TabScroll.HorizontalOffset - e.Delta / 2.0);
-        e.Handled = true;
-    }
-
     async void NewTabButton_Click(object sender, RoutedEventArgs e) => await NewTab(HomeUrl());
 
     // ───────────────────────── Barre d'outils ─────────────────────────
 
-    void UpdateToolbar()
+    internal void UpdateToolbar()
     {
         var tab = _active;
         if (tab == null) return;
@@ -485,125 +481,14 @@ public partial class MainWindow : Window
     /// Transmet les réglages du bloqueur au script YouTube de chaque onglet et du panneau Musique.
     /// Pris en compte au prochain chargement de page (on ne recharge pas la musique en cours).
     /// </summary>
-    async Task RefreshYouTubeAdBlock()
+    internal async Task RefreshYouTubeAdBlock()
     {
         foreach (var tab in _tabs) await tab.RefreshYouTubeAdBlockAsync();
         if (_music?.CoreWebView2 is { } music)
             _musicYouTubeScriptId = await YouTubeAdBlock.RegisterAsync(music, _musicYouTubeScriptId);
     }
 
-    // ───────────────────────── Favoris ─────────────────────────
-
-    async void Star_Click(object sender, RoutedEventArgs e) => await ToggleFavorite();
-
-    async Task ToggleFavorite()
-    {
-        var tab = _active;
-        if (tab == null || tab.Url == "") return;
-
-        var existing = _favs.FirstOrDefault(f => f.Url == tab.Url);
-        if (existing != null)
-        {
-            RemoveFavorite(existing);
-            return;
-        }
-
-        var fav = new Favorite { Title = tab.Title, Url = tab.Url };
-        var iconPath = Storage.IconPathFor(tab.Url);
-        if (await tab.SaveFaviconAsync(iconPath)) fav.IconPath = iconPath;
-
-        _favs.Add(fav);
-        Storage.SaveFavorites(_favs);
-        RenderFavorites();
-        UpdateToolbar();
-    }
-
-    void RemoveFavorite(Favorite fav)
-    {
-        _favs.Remove(fav);
-        try { if (fav.IconPath != "" && File.Exists(fav.IconPath)) File.Delete(fav.IconPath); } catch { }
-        Storage.SaveFavorites(_favs);
-        RenderFavorites();
-        UpdateToolbar();
-    }
-
-    void MoveFavorite(Favorite fav, int delta)
-    {
-        int i = _favs.IndexOf(fav), j = i + delta;
-        if (i < 0 || j < 0 || j >= _favs.Count) return;
-        (_favs[i], _favs[j]) = (_favs[j], _favs[i]);
-        Storage.SaveFavorites(_favs);
-        RenderFavorites();
-    }
-
-    void RenderFavorites()
-    {
-        FavPanel.Children.Clear();
-        foreach (var fav in _favs)
-        {
-            var button = new Button
-            {
-                Width = 40, Height = 40, Margin = new Thickness(0, 3, 0, 3),
-                ToolTip = $"{fav.Title}\n{fav.Url}",
-                Content = FavoriteIcon(fav),
-            };
-            button.SetResourceReference(StyleProperty, "FlatButton");
-            button.Click += (_, _) => _active?.Navigate(fav.Url);
-            button.MouseUp += async (_, e) =>
-            {
-                if (e.ChangedButton == MouseButton.Middle) await NewTab(fav.Url, activate: false);
-            };
-
-            var menu = new ContextMenu();
-            menu.Items.Add(MakeItem("Ouvrir dans un nouvel onglet", async () => await NewTab(fav.Url)));
-            menu.Items.Add(MakeItem("Monter", () => MoveFavorite(fav, -1)));
-            menu.Items.Add(MakeItem("Descendre", () => MoveFavorite(fav, +1)));
-            menu.Items.Add(new Separator());
-            menu.Items.Add(MakeItem("Supprimer", () => RemoveFavorite(fav)));
-            button.ContextMenu = menu;
-
-            FavPanel.Children.Add(button);
-        }
-    }
-
-    static MenuItem MakeItem(string header, Action action)
-    {
-        var item = new MenuItem { Header = header };
-        item.Click += (_, _) => action();
-        return item;
-    }
-
-    UIElement FavoriteIcon(Favorite fav)
-    {
-        if (fav.IconPath != "" && File.Exists(fav.IconPath))
-        {
-            try
-            {
-                var bmp = new BitmapImage();
-                bmp.BeginInit();
-                bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.UriSource = new Uri(fav.IconPath);
-                bmp.DecodePixelWidth = 48;
-                bmp.EndInit();
-                bmp.Freeze();
-                return new Image { Source = bmp, Width = 20, Height = 20 };
-            }
-            catch { }
-        }
-
-        // Pas d'icône : pastille avec la première lettre du site
-        var name = HostOf(fav.Url)?.Replace("www.", "") ?? fav.Title;
-        var letter = new TextBlock
-        {
-            Text = name.Length > 0 ? char.ToUpper(name[0]).ToString() : "?",
-            FontFamily = new FontFamily("Segoe UI"), FontWeight = FontWeights.SemiBold, FontSize = 13,
-            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-        };
-        letter.SetResourceReference(TextBlock.ForegroundProperty, "OnAccent");
-        var circle = new Border { Width = 26, Height = 26, CornerRadius = new CornerRadius(13), Child = letter };
-        circle.SetResourceReference(Border.BackgroundProperty, "Accent");
-        return circle;
-    }
+    // Favoris : MainWindow.Favorites.cs, onglets à gauche : MainWindow.Tabs.cs
 
     // ───────────────────────── Mode sombre ─────────────────────────
 
@@ -621,12 +506,18 @@ public partial class MainWindow : Window
     {
         App.Settings.DarkSites = !App.Settings.DarkSites;
         App.Settings.Save();
-        // Profils normal et privé
-        foreach (var core in _tabs.Select(t => t.WebView.CoreWebView2).Where(c => c != null)) ApplyProfile(core);
+        ApplyAllProfiles();
         UpdateDarkButton();
+        _settingsWindow?.Refresh();
     }
 
-    void UpdateDarkButton()
+    /// <summary>Applique les réglages du moteur web (mode sombre, anti-pistage) aux profils normal et privé.</summary>
+    internal void ApplyAllProfiles()
+    {
+        foreach (var core in _tabs.Select(t => t.WebView.CoreWebView2).Where(c => c != null)) ApplyProfile(core);
+    }
+
+    internal void UpdateDarkButton()
     {
         DarkButton.Tag = App.Settings.DarkSites ? "on" : null;
         DarkButton.ToolTip = App.Settings.DarkSites
@@ -641,16 +532,16 @@ public partial class MainWindow : Window
         MessageBox.Show("Ce réglage s'appliquera au prochain démarrage de Plume.", "Plume");
     }
 
-    void SettingsButton_Click(object sender, RoutedEventArgs e)
+    SettingsWindow? _settingsWindow;
+
+
+    /// <summary>Fenêtre Paramètres (une seule à la fois).</summary>
+    void OpenSettings()
     {
-        App.Settings.Save();
-        try
-        {
-            Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "notepad.exe"), $"\"{Path.Combine(Settings.Folder, "settings.json")}\"")
-            { UseShellExecute = true });
-            MessageBox.Show("Redémarre Plume après avoir enregistré tes modifications.", "Plume");
-        }
-        catch { }
+        if (_settingsWindow != null) { _settingsWindow.Activate(); return; }
+        _settingsWindow = new SettingsWindow(this) { Owner = this };
+        _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+        _settingsWindow.Show();
     }
 
     // ───────────────────────── Fenêtre ─────────────────────────
@@ -675,7 +566,6 @@ public partial class MainWindow : Window
         _fullscreen = on;
 
         var chrome = on ? Visibility.Collapsed : Visibility.Visible;
-        Sidebar.Visibility = chrome;
         // Le panneau Musique s'efface aussi pendant la vidéo plein écran (la musique continue)
         if (_musicOpen)
         {
@@ -684,8 +574,10 @@ public partial class MainWindow : Window
             MusicCol.MinWidth = on ? 0 : MusicMinWidth;
             MusicCol.Width = new GridLength(on ? 0 : Math.Max(MusicMinWidth, App.Settings.MusicPanelWidth));
         }
-        TabRow.Height = new GridLength(on ? 0 : 38);
         ToolRow.Height = new GridLength(on ? 0 : 46);
+        if (on) CloseTabPopup();
+        ApplyTabLayout();
+        ApplyFavoritesBar();
 
         if (on)
         {
@@ -777,8 +669,10 @@ public partial class MainWindow : Window
         bool handled = true;
         if (ctrl && shift && key == Key.M) await ToggleMusicPanel();
         else if (ctrl && shift && key == Key.N) await NewPrivateTab();
-        else if (ctrl && shift && key == Key.Delete) ClearDataButton_Click(ClearDataButton, new RoutedEventArgs());
+        else if (ctrl && shift && key == Key.Delete) ShowClearDataMenu();
         else if (ctrl && shift && key == Key.T) await ReopenClosedTab();
+        else if (ctrl && shift && key == Key.B) ToggleFavoritesBar();
+        else if (ctrl && ch == ',') OpenSettings();
         else if (ctrl && key == Key.T) await NewTab(HomeUrl());
         else if (ctrl && key == Key.F) await OpenFindBar();
         else if (ctrl && (key == Key.Add || ch is '+' or '=')) ChangeZoom(+1);

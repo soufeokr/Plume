@@ -53,7 +53,22 @@ public class BrowserTab
     public bool IsReady => WebView.CoreWebView2 != null;
 
     /// <summary>Adresse à charger plus tard (onglets restaurés : chargés seulement quand on les ouvre).</summary>
-    public string? PendingUrl { get; set; }
+    public string? PendingUrl
+    {
+        get => _pendingUrl;
+        set
+        {
+            _pendingUrl = value;
+            // Onglet pas encore chargé : on affiche le nom du site plutôt que « Nouvel onglet »
+            if (value != null && !IsInternalUrl(value) && TryHost(value) is { Length: > 0 } host)
+            {
+                _title.Text = host.StartsWith("www.") ? host[4..] : host;
+                Header.ToolTip = value;
+            }
+            UpdateIcon();
+        }
+    }
+    string? _pendingUrl;
 
     /// <summary>Adresse réelle de la page (y compris les pages internes de Plume).</summary>
     public string RawUrl => PendingUrl ?? WebView.CoreWebView2?.Source ?? WebView.Source?.ToString() ?? "";
@@ -107,17 +122,20 @@ public class BrowserTab
         Text = "", FontSize = 13, VerticalAlignment = VerticalAlignment.Center,
         HorizontalAlignment = HorizontalAlignment.Center,
     };
+    // Pas d'icône de site (page pas encore chargée, page de Plume…) : globe ou maison
+    readonly TextBlock _pageIcon = new()
+    {
+        FontSize = 14, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center,
+    };
     readonly TextBlock _title = new()
     {
-        Text = "Nouvel onglet", FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center,
+        Text = "Nouvel onglet", FontSize = 13, VerticalAlignment = VerticalAlignment.Center,
         TextTrimming = TextTrimming.CharacterEllipsis,
     };
     readonly Button _close = new() { Content = "", FontSize = 9, Width = 20, Height = 20, ToolTip = "Fermer l'onglet (Ctrl+W)" };
-    readonly Border _accentBar = new()
-    {
-        Height = 2, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(12, 0, 12, 0),
-        CornerRadius = new CornerRadius(1),
-    };
+    readonly Grid _row;
+    readonly Grid _iconBox;
+    bool _compact;
     readonly DispatcherTimer _suspendTimer = new();
     bool _active;
     string? _pageHost;
@@ -132,14 +150,14 @@ public class BrowserTab
     {
         IsPrivate = isPrivate;
         _title.SetResourceReference(TextBlock.ForegroundProperty, "TextMain");
-        _accentBar.SetResourceReference(Border.BackgroundProperty, "Accent");
-        _accentBar.Visibility = Visibility.Hidden;
         _spinner.SetResourceReference(Shape.StrokeProperty, "Accent");
         _spinner.RenderTransform = _spin;
         _privateIcon.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
         _privateIcon.FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
         _privateIcon.Visibility = isPrivate ? Visibility.Visible : Visibility.Collapsed;
         _icon.Visibility = Visibility.Collapsed;
+        _pageIcon.SetResourceReference(TextBlock.ForegroundProperty, "TextDim");
+        _pageIcon.FontFamily = _privateIcon.FontFamily;
         if (isPrivate) { Title = "Onglet privé"; _title.Text = Title; }
 
         _close.SetResourceReference(FrameworkElement.StyleProperty, "FlatButton");
@@ -147,29 +165,28 @@ public class BrowserTab
         _close.Visibility = Visibility.Hidden;
 
         // Icône (ou indicateur de chargement) dans une case fixe, pour que le titre ne bouge pas
-        var iconBox = new Grid { Width = 16, Height = 16, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-        iconBox.Children.Add(_icon);
-        iconBox.Children.Add(_privateIcon);
-        iconBox.Children.Add(_spinner);
+        _iconBox = new Grid { Width = 16, Height = 16, Margin = new Thickness(0, 0, 9, 0), VerticalAlignment = VerticalAlignment.Center };
+        _iconBox.Children.Add(_icon);
+        _iconBox.Children.Add(_pageIcon);
+        _iconBox.Children.Add(_privateIcon);
+        _iconBox.Children.Add(_spinner);
 
-        var grid = new Grid { Margin = new Thickness(10, 0, 4, 0) };
+        var grid = _row = new Grid { Margin = new Thickness(11, 0, 4, 0) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(_title, 1);
         Grid.SetColumn(_close, 2);
-        grid.Children.Add(iconBox);
+        grid.Children.Add(_iconBox);
         grid.Children.Add(_title);
         grid.Children.Add(_close);
 
-        var root = new Grid();
-        root.Children.Add(grid);
-        root.Children.Add(_accentBar);
-
+        // Comme sur Brave : l'onglet actif est un cadre arrondi plus clair que la barre
         Header = new Border
         {
-            Width = 210, Height = 32, Margin = new Thickness(0, 4, 3, 0), Background = Brushes.Transparent,
-            CornerRadius = new CornerRadius(9, 9, 0, 0), Child = root, Cursor = Cursors.Hand,
+            Height = 36, Margin = new Thickness(6, 1, 6, 1), Background = Brushes.Transparent,
+            BorderThickness = new Thickness(1), BorderBrush = Brushes.Transparent,
+            CornerRadius = new CornerRadius(8), Child = grid, Cursor = Cursors.Hand,
             ToolTip = Title,
         };
         Header.MouseLeftButtonDown += (_, e) => { SelectRequested?.Invoke(this); e.Handled = true; };
@@ -201,12 +218,28 @@ public class BrowserTab
     void UpdateHeader()
     {
         bool hover = Header.IsMouseOver;
-        if (_active) Header.SetResourceReference(Border.BackgroundProperty, "BgPanel");
-        else if (hover) Header.SetResourceReference(Border.BackgroundProperty, "BgHover");
+        if (_active || hover) Header.SetResourceReference(Border.BackgroundProperty, "BgHover");
         else Header.Background = Brushes.Transparent;
-        _title.Opacity = _active || hover ? 1 : 0.62;
-        _close.Visibility = _active || hover ? Visibility.Visible : Visibility.Hidden;
-        _accentBar.Visibility = _active ? Visibility.Visible : Visibility.Hidden;
+        if (_active) Header.SetResourceReference(Border.BorderBrushProperty, "Border");
+        else Header.BorderBrush = Brushes.Transparent;
+        _title.Opacity = _active || hover ? 1 : 0.75;
+        _close.Visibility = _compact ? Visibility.Collapsed : _active || hover ? Visibility.Visible : Visibility.Hidden;
+    }
+
+    /// <summary>
+    /// Liste réduite (icône seule) ou déployée (icône, titre et bouton fermer).
+    /// </summary>
+    public void SetCompact(bool compact)
+    {
+        _compact = compact;
+        Header.Width = compact ? 40 : double.NaN;
+        Header.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
+        Header.Margin = compact ? new Thickness(0, 1, 0, 1) : new Thickness(6, 1, 6, 1);
+        _row.Margin = compact ? new Thickness(11, 0, 0, 0) : new Thickness(10, 0, 4, 0);
+        _iconBox.Margin = compact ? new Thickness(0) : new Thickness(0, 0, 9, 0);
+        _title.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        UpdateHeader();
+        UpdateIcon();
     }
 
     void UpdateIcon()
@@ -223,6 +256,8 @@ public class BrowserTab
         bool showFavicon = !IsLoading && Favicon != null && !IsInternalPage;
         _icon.Visibility = showFavicon ? Visibility.Visible : Visibility.Collapsed;
         _privateIcon.Visibility = !IsLoading && !showFavicon && IsPrivate ? Visibility.Visible : Visibility.Collapsed;
+        _pageIcon.Visibility = !IsLoading && !showFavicon && !IsPrivate ? Visibility.Visible : Visibility.Collapsed;
+        _pageIcon.Text = IsInternalPage && PendingUrl == null ? "" : "";
     }
 
     public void SetActive(bool active)
@@ -449,10 +484,15 @@ public class BrowserTab
             if (stream == null || stream.Length == 0) { Favicon = null; }
             else
             {
+                // Le flux de WebView2 (COM) ne se rembobine pas : WPF le prend pour un téléchargement
+                // et échoue (0x80072EE4). On le copie d'abord en mémoire.
+                var memory = new MemoryStream();
+                await stream.CopyToAsync(memory);
+                memory.Position = 0;
                 var bmp = new BitmapImage();
                 bmp.BeginInit();
                 bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.StreamSource = stream;
+                bmp.StreamSource = memory;
                 bmp.EndInit();
                 bmp.Freeze();
                 Favicon = bmp;

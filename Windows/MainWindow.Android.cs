@@ -9,7 +9,7 @@ public partial class MainWindow
 {
     bool _androidCopying;
 
-    async void AndroidButton_Click(object sender, RoutedEventArgs e)
+    async void OpenAndroidPopup()
     {
         AndroidPopup.IsOpen = true;
         await BuildAndroidPanel();

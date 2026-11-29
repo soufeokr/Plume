@@ -9,55 +9,126 @@
         Loaded="Window_Loaded" Closing="Window_Closing"
         StateChanged="Window_StateChanged" PreviewKeyDown="Window_PreviewKeyDown">
 
-    <!-- Barre de titre personnalisée, comme Opera GX -->
+    <!-- Barre de titre personnalisée : la barre d'outils sert aussi à déplacer la fenêtre -->
     <WindowChrome.WindowChrome>
-        <WindowChrome CaptionHeight="38" ResizeBorderThickness="6" GlassFrameThickness="0"
+        <WindowChrome CaptionHeight="46" ResizeBorderThickness="6" GlassFrameThickness="0"
                       CornerRadius="0" UseAeroCaptionButtons="False"/>
     </WindowChrome.WindowChrome>
 
+    <!-- Disposition de Brave : barre d'outils et favoris sur toute la largeur, puis les onglets
+         à gauche et la page à droite -->
     <Border x:Name="RootBorder" BorderBrush="{DynamicResource Border}" BorderThickness="1">
         <Grid>
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="56"/>
-                <ColumnDefinition x:Name="MusicCol" Width="0"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition x:Name="ToolRow" Height="46"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
 
-            <!-- ===== Barre latérale : favoris ===== -->
-            <Border x:Name="Sidebar" Grid.Column="0" Background="{DynamicResource BgDeep}"
-                    BorderBrush="{DynamicResource Border}" BorderThickness="0,0,1,0">
-                <DockPanel LastChildFill="True">
+            <!-- ===== Barre d'outils + boutons de fenêtre ===== -->
+            <Border Grid.Row="0" Background="{DynamicResource BgPanel}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
 
-                    <!-- Logo -->
-                    <Border x:Name="LogoHost" DockPanel.Dock="Top" Height="38" ToolTip="Plume"/>
+                    <!-- Logo, aligné sur la colonne des onglets -->
+                    <Border x:Name="LogoHost" Width="48" ToolTip="Plume"/>
 
-                    <!-- Lecteur de musique -->
-                    <StackPanel DockPanel.Dock="Top">
-                        <Button x:Name="MusicButton" Style="{StaticResource SideButton}" Content="&#xE8D6;"
-                                Margin="0,6,0,0" ToolTip="Musique (Ctrl+Maj+M)" Click="MusicButton_Click"/>
-                        <Button Style="{StaticResource SideButton}" Content="&#xE727;"
-                                ToolTip="Onglet privé (Ctrl+Maj+N)" Click="PrivateTabButton_Click"/>
-                        <Border Height="1" Margin="14,6" Background="{DynamicResource Border}"/>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"
+                                WindowChrome.IsHitTestVisibleInChrome="True">
+                        <Button x:Name="BackButton" Style="{StaticResource FlatButton}" Content="&#xE72B;"
+                                ToolTip="Précédent (Alt+←)" Click="Back_Click"/>
+                        <Button x:Name="ForwardButton" Style="{StaticResource FlatButton}" Content="&#xE72A;"
+                                ToolTip="Suivant (Alt+→)" Click="Forward_Click"/>
+                        <Button x:Name="ReloadButton" Style="{StaticResource FlatButton}" Content="&#xE72C;"
+                                ToolTip="Actualiser (F5)" Click="Reload_Click"/>
+                        <Button Style="{StaticResource FlatButton}" Content="&#xE80F;"
+                                ToolTip="Accueil" Click="Home_Click"/>
                     </StackPanel>
 
-                    <!-- Réglages en bas -->
-                    <StackPanel DockPanel.Dock="Bottom" Margin="0,0,0,10">
-                        <Border Height="1" Margin="14,6" Background="{DynamicResource Border}"/>
-                        <Button x:Name="AndroidButton" Style="{StaticResource SideButton}" Content="&#xE8EA;"
-                                ToolTip="Plume sur Android : copier l'appli sur ton téléphone (câble USB)" Click="AndroidButton_Click"/>
-                        <Popup x:Name="AndroidPopup" PlacementTarget="{Binding ElementName=AndroidButton}"
-                               Placement="Right" HorizontalOffset="4" VerticalOffset="-200"
-                               StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
-                            <Border Style="{StaticResource PopupCard}" Width="330">
-                                <StackPanel x:Name="AndroidPanel"/>
-                            </Border>
-                        </Popup>
-                        <Button x:Name="ThemeButton" Style="{StaticResource SideButton}" Content="&#xE790;"
-                                ToolTip="Thèmes" Click="ThemeButton_Click"/>
-                        <Popup x:Name="ThemePopup" PlacementTarget="{Binding ElementName=ThemeButton}"
-                               Placement="Right" HorizontalOffset="4" VerticalOffset="-260"
-                               StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
+                    <!-- Barre d'adresse : cadenas (infos du site) + adresse -->
+                    <Border x:Name="AddressFrame" Grid.Column="2" Height="34" Margin="8,0" MaxWidth="900"
+                            CornerRadius="17" BorderThickness="1"
+                            Background="{DynamicResource BgInput}" BorderBrush="{DynamicResource Border}"
+                            WindowChrome.IsHitTestVisibleInChrome="True">
+                        <DockPanel>
+                            <Button x:Name="SiteButton" DockPanel.Dock="Left" Style="{StaticResource FlatButton}"
+                                    Width="Auto" Height="26" Margin="4,0,2,0" Click="SiteButton_Click"
+                                    ToolTip="Informations sur le site">
+                                <StackPanel Orientation="Horizontal" Margin="8,0">
+                                    <TextBlock x:Name="SiteIcon" Text="&#xE774;" FontSize="13"
+                                               VerticalAlignment="Center" Foreground="{DynamicResource TextDim}"/>
+                                    <TextBlock x:Name="SiteText" FontFamily="{StaticResource UiFont}" FontSize="12"
+                                               Margin="6,0,0,0" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource Warning}" Visibility="Collapsed"
+                                               Text="Non sécurisé"/>
+                                </StackPanel>
+                            </Button>
+                            <TextBox x:Name="AddressBar" Style="{StaticResource BareTextBox}" Padding="2,0,14,0"
+                                     KeyDown="AddressBar_KeyDown"
+                                     GotKeyboardFocus="AddressBar_GotKeyboardFocus"
+                                     LostKeyboardFocus="AddressBar_LostKeyboardFocus"
+                                     PreviewMouseLeftButtonDown="AddressBar_PreviewMouseLeftButtonDown"/>
+                        </DockPanel>
+                    </Border>
+                    <Popup x:Name="SitePopup" PlacementTarget="{Binding ElementName=AddressFrame}"
+                           Placement="Bottom" VerticalOffset="4"
+                           StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
+                        <Border Style="{StaticResource PopupCard}" Width="330">
+                            <StackPanel x:Name="SitePanel"/>
+                        </Border>
+                    </Popup>
+
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center"
+                                Margin="0,0,6,0" WindowChrome.IsHitTestVisibleInChrome="True">
+                        <!-- Niveau de zoom, visible seulement s'il n'est pas à 100 % -->
+                        <Button x:Name="ZoomButton" Style="{StaticResource FlatButton}" Width="Auto"
+                                Visibility="Collapsed" Click="ZoomButton_Click"
+                                ToolTip="Revenir à 100 % (Ctrl+0)">
+                            <TextBlock x:Name="ZoomText" Text="100 %" FontFamily="Segoe UI" FontSize="12"
+                                       Margin="8,0" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource TextDim}"/>
+                        </Button>
+                        <!-- Bouclier : compteur de pubs bloquées -->
+                        <Button x:Name="ShieldButton" Style="{StaticResource FlatButton}" Width="Auto"
+                                Padding="8,0" Click="ShieldButton_Click" ToolTip="Bloqueur de pubs">
+                            <StackPanel Orientation="Horizontal" Margin="8,0">
+                                <TextBlock x:Name="ShieldIcon" Text="&#xEA18;" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource Accent}"/>
+                                <TextBlock x:Name="ShieldCount" Text="0" FontFamily="Segoe UI" FontSize="12"
+                                           Margin="6,0,0,0" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource TextDim}"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="StarButton" Style="{StaticResource FlatButton}" Content="&#xE734;"
+                                ToolTip="Ajouter aux favoris (Ctrl+D)" Click="Star_Click"/>
+                        <Button x:Name="ExtensionsButton" Style="{StaticResource FlatButton}" Content="&#xEA86;"
+                                ToolTip="Extensions" Click="ExtensionsButton_Click"/>
+
+                        <Border Width="1" Height="20" Margin="5,0" Background="{DynamicResource Border}"/>
+
+                        <Button x:Name="MusicButton" Style="{StaticResource ToolButton}" Content="&#xE8D6;"
+                                ToolTip="Musique (Ctrl+Maj+M)" Click="MusicButton_Click"/>
+                        <Button x:Name="DarkButton" Style="{StaticResource ToolButton}" Content="&#xE708;"
+                                Click="DarkButton_Click">
+                            <Button.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem x:Name="ForceDarkItem" Header="Assombrir tous les sites (redémarrage)"
+                                              IsCheckable="True" Click="ForceDarkItem_Click"/>
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                        </Button>
+                        <!-- Menu principal (MainWindow.Menu.cs) -->
+                        <Button x:Name="MenuButton" Style="{StaticResource ToolButton}" Content="&#xE700;"
+                                ToolTip="Menu" Click="MenuButton_Click"/>
+
+                        <Popup x:Name="ThemePopup" PlacementTarget="{Binding ElementName=MenuButton}"
+                               Placement="Custom" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
                             <Border Style="{StaticResource PopupCard}" Width="392">
                                 <StackPanel>
                                     <TextBlock Text="Thème" FontSize="16" FontWeight="SemiBold" Margin="2,0,0,2"/>
@@ -68,207 +139,155 @@
                                 </StackPanel>
                             </Border>
                         </Popup>
-                        <Button x:Name="ClearDataButton" Style="{StaticResource SideButton}" Content="&#xE74D;"
-                                ToolTip="Effacer les données de navigation (Ctrl+Maj+Suppr)" Click="ClearDataButton_Click"/>
-                        <Button x:Name="DarkButton" Style="{StaticResource SideButton}" Content="&#xE708;"
-                                Click="DarkButton_Click"
-                                WindowChrome.IsHitTestVisibleInChrome="True">
-                            <Button.ContextMenu>
-                                <ContextMenu>
-                                    <MenuItem x:Name="ForceDarkItem" Header="Assombrir tous les sites (redémarrage)"
-                                              IsCheckable="True" Click="ForceDarkItem_Click"/>
-                                </ContextMenu>
-                            </Button.ContextMenu>
-                        </Button>
-                        <Button Style="{StaticResource SideButton}" Content="&#xE713;"
-                                ToolTip="Réglages avancés (settings.json)"
-                                Click="SettingsButton_Click"/>
-                    </StackPanel>
-
-                    <!-- Liste des favoris -->
-                    <ScrollViewer VerticalScrollBarVisibility="Hidden">
-                        <StackPanel x:Name="FavPanel" Margin="0,6,0,6"/>
-                    </ScrollViewer>
-                </DockPanel>
-            </Border>
-
-            <!-- ===== Panneau Musique (comme le lecteur d'Opera) ===== -->
-            <Border x:Name="MusicPanel" Grid.Column="1" Background="{DynamicResource BgPanel}" Visibility="Collapsed">
-                <DockPanel>
-                    <Grid DockPanel.Dock="Top" Height="38">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-
-                        <!-- Choix du service -->
-                        <StackPanel Orientation="Horizontal" Margin="6,0,0,0" VerticalAlignment="Center">
-                            <Button x:Name="YtMusicButton" Style="{StaticResource FlatButton}" Width="Auto" Height="28"
-                                    FontFamily="Segoe UI" FontSize="12" Click="YtMusicButton_Click"
-                                    WindowChrome.IsHitTestVisibleInChrome="True">
-                                <TextBlock Text="YouTube" Margin="7,0" ToolTip="YouTube Music"/>
-                            </Button>
-                            <Button x:Name="DeezerButton" Style="{StaticResource FlatButton}" Width="Auto" Height="28"
-                                    FontFamily="Segoe UI" FontSize="12" Click="DeezerButton_Click"
-                                    WindowChrome.IsHitTestVisibleInChrome="True">
-                                <TextBlock Text="Deezer" Margin="7,0"/>
-                            </Button>
-                            <Button x:Name="SpotifyButton" Style="{StaticResource FlatButton}" Width="Auto" Height="28"
-                                    FontFamily="Segoe UI" FontSize="12" Click="SpotifyButton_Click"
-                                    WindowChrome.IsHitTestVisibleInChrome="True">
-                                <TextBlock Text="Spotify" Margin="7,0"/>
-                            </Button>
-                        </StackPanel>
-
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,4,0">
-                            <!-- Économie de données : pas d'images -->
-                            <Button x:Name="EcoButton" Style="{StaticResource FlatButton}" Width="Auto" Height="28"
-                                    FontFamily="Segoe UI" FontSize="12" Click="EcoButton_Click"
-                                    WindowChrome.IsHitTestVisibleInChrome="True">
-                                <TextBlock x:Name="EcoText" Text="Éco" Margin="8,0"/>
-                            </Button>
-                            <Button x:Name="MuteButton" Style="{StaticResource FlatButton}" Width="30" Height="28"
-                                    Content="&#xE767;" FontSize="13" Click="MuteButton_Click" ToolTip="Couper le son"
-                                    WindowChrome.IsHitTestVisibleInChrome="True"/>
-                            <Button Style="{StaticResource FlatButton}" Width="30" Height="28"
-                                    Content="&#xE7E8;" FontSize="13" Click="StopMusic_Click"
-                                    ToolTip="Arrêter le lecteur (libère la mémoire)"
-                                    WindowChrome.IsHitTestVisibleInChrome="True"/>
-                            <Button Style="{StaticResource FlatButton}" Width="30" Height="28"
-                                    Content="&#xE76B;" FontSize="12" Click="MusicButton_Click"
-                                    ToolTip="Masquer (la musique continue)"
-                                    WindowChrome.IsHitTestVisibleInChrome="True"/>
-                        </StackPanel>
-                    </Grid>
-
-                    <Grid x:Name="MusicHost" Background="{DynamicResource BgDeep}"/>
-                </DockPanel>
-            </Border>
-
-            <GridSplitter x:Name="MusicSplitter" Grid.Column="2" Width="4" Visibility="Collapsed"
-                          HorizontalAlignment="Stretch" ResizeBehavior="PreviousAndNext"
-                          Background="{DynamicResource Border}" DragCompleted="MusicSplitter_DragCompleted"/>
-
-            <!-- ===== Zone principale ===== -->
-            <Grid Grid.Column="3">
-                <Grid.RowDefinitions>
-                    <RowDefinition x:Name="TabRow" Height="38"/>
-                    <RowDefinition x:Name="ToolRow" Height="46"/>
-                    <RowDefinition Height="*"/>
-                </Grid.RowDefinitions>
-
-                <!-- Onglets + boutons de fenêtre -->
-                <Grid Grid.Row="0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-
-                    <StackPanel Orientation="Horizontal" Margin="6,0,0,0" HorizontalAlignment="Left">
-                        <ScrollViewer x:Name="TabScroll" HorizontalScrollBarVisibility="Hidden"
-                                      VerticalScrollBarVisibility="Disabled"
-                                      PreviewMouseWheel="TabScroll_PreviewMouseWheel">
-                            <StackPanel x:Name="TabStrip" Orientation="Horizontal"/>
-                        </ScrollViewer>
-                        <Button Style="{StaticResource FlatButton}" Content="&#xE710;" FontSize="12"
-                                Width="30" Height="30" Margin="2,4,0,0" ToolTip="Nouvel onglet (Ctrl+T)"
-                                Click="NewTabButton_Click"
-                                WindowChrome.IsHitTestVisibleInChrome="True"/>
-                    </StackPanel>
-
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
-                        <Button Style="{StaticResource CaptionButton}" Content="&#xE921;" Click="Minimize_Click"
-                                WindowChrome.IsHitTestVisibleInChrome="True"/>
-                        <Button x:Name="MaxButton" Style="{StaticResource CaptionButton}" Content="&#xE922;"
-                                Click="Maximize_Click" WindowChrome.IsHitTestVisibleInChrome="True"/>
-                        <Button Style="{StaticResource CloseCaptionButton}" Content="&#xE8BB;" Click="Close_Click"
-                                WindowChrome.IsHitTestVisibleInChrome="True"/>
-                    </StackPanel>
-                </Grid>
-
-                <!-- Barre d'outils -->
-                <Border Grid.Row="1" Background="{DynamicResource BgPanel}" Padding="8,0">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button x:Name="BackButton" Style="{StaticResource FlatButton}" Content="&#xE72B;"
-                                    ToolTip="Précédent (Alt+←)" Click="Back_Click"/>
-                            <Button x:Name="ForwardButton" Style="{StaticResource FlatButton}" Content="&#xE72A;"
-                                    ToolTip="Suivant (Alt+→)" Click="Forward_Click"/>
-                            <Button x:Name="ReloadButton" Style="{StaticResource FlatButton}" Content="&#xE72C;"
-                                    ToolTip="Actualiser (F5)" Click="Reload_Click"/>
-                            <Button Style="{StaticResource FlatButton}" Content="&#xE80F;"
-                                    ToolTip="Accueil" Click="Home_Click"/>
-                        </StackPanel>
-
-                        <!-- Barre d'adresse : cadenas (infos du site) + adresse -->
-                        <Border x:Name="AddressFrame" Grid.Column="1" Height="34" Margin="8,0"
-                                CornerRadius="17" BorderThickness="1"
-                                Background="{DynamicResource BgInput}" BorderBrush="{DynamicResource Border}">
-                            <DockPanel>
-                                <Button x:Name="SiteButton" DockPanel.Dock="Left" Style="{StaticResource FlatButton}"
-                                        Width="Auto" Height="26" Margin="4,0,2,0" Click="SiteButton_Click"
-                                        ToolTip="Informations sur le site">
-                                    <StackPanel Orientation="Horizontal" Margin="8,0">
-                                        <TextBlock x:Name="SiteIcon" Text="&#xE774;" FontSize="13"
-                                                   VerticalAlignment="Center" Foreground="{DynamicResource TextDim}"/>
-                                        <TextBlock x:Name="SiteText" FontFamily="{StaticResource UiFont}" FontSize="12"
-                                                   Margin="6,0,0,0" VerticalAlignment="Center"
-                                                   Foreground="{DynamicResource Warning}" Visibility="Collapsed"
-                                                   Text="Non sécurisé"/>
-                                    </StackPanel>
-                                </Button>
-                                <TextBox x:Name="AddressBar" Style="{StaticResource BareTextBox}" Padding="2,0,14,0"
-                                         KeyDown="AddressBar_KeyDown"
-                                         GotKeyboardFocus="AddressBar_GotKeyboardFocus"
-                                         LostKeyboardFocus="AddressBar_LostKeyboardFocus"
-                                         PreviewMouseLeftButtonDown="AddressBar_PreviewMouseLeftButtonDown"/>
-                            </DockPanel>
-                        </Border>
-                        <Popup x:Name="SitePopup" PlacementTarget="{Binding ElementName=AddressFrame}"
-                               Placement="Bottom" VerticalOffset="4"
-                               StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
+                        <Popup x:Name="AndroidPopup" PlacementTarget="{Binding ElementName=MenuButton}"
+                               Placement="Custom" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
                             <Border Style="{StaticResource PopupCard}" Width="330">
-                                <StackPanel x:Name="SitePanel"/>
+                                <StackPanel x:Name="AndroidPanel"/>
                             </Border>
                         </Popup>
+                    </StackPanel>
 
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                            <!-- Niveau de zoom, visible seulement s'il n'est pas à 100 % -->
-                            <Button x:Name="ZoomButton" Style="{StaticResource FlatButton}" Width="Auto"
-                                    Visibility="Collapsed" Click="ZoomButton_Click"
-                                    ToolTip="Revenir à 100 % (Ctrl+0)">
-                                <TextBlock x:Name="ZoomText" Text="100 %" FontFamily="Segoe UI" FontSize="12"
-                                           Margin="8,0" VerticalAlignment="Center"
-                                           Foreground="{DynamicResource TextDim}"/>
-                            </Button>
-                            <!-- Bouclier : compteur de pubs bloquées -->
-                            <Button x:Name="ShieldButton" Style="{StaticResource FlatButton}" Width="Auto"
-                                    Padding="8,0" Click="ShieldButton_Click" ToolTip="Bloqueur de pubs">
-                                <StackPanel Orientation="Horizontal" Margin="8,0">
-                                    <TextBlock x:Name="ShieldIcon" Text="&#xEA18;" VerticalAlignment="Center"
-                                               Foreground="{DynamicResource Accent}"/>
-                                    <TextBlock x:Name="ShieldCount" Text="0" FontFamily="Segoe UI" FontSize="12"
-                                               Margin="6,0,0,0" VerticalAlignment="Center"
+                    <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Top"
+                                WindowChrome.IsHitTestVisibleInChrome="True">
+                        <Button Style="{StaticResource CaptionButton}" Height="46" Content="&#xE921;" Click="Minimize_Click"/>
+                        <Button x:Name="MaxButton" Style="{StaticResource CaptionButton}" Height="46" Content="&#xE922;"
+                                Click="Maximize_Click"/>
+                        <Button Style="{StaticResource CloseCaptionButton}" Height="46" Content="&#xE8BB;" Click="Close_Click"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- ===== Barre des favoris : logos seuls (MainWindow.Favorites.cs) ===== -->
+            <Border x:Name="FavBar" Grid.Row="1" Background="{DynamicResource BgPanel}"
+                    BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Padding="10,0,10,6"
+                    SizeChanged="FavBar_SizeChanged">
+                <Border.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Header="Masquer la barre des favoris (Ctrl+Maj+B)" Click="HideFavBar_Click"/>
+                    </ContextMenu>
+                </Border.ContextMenu>
+                <DockPanel Height="38">
+                    <Button x:Name="FavOverflowButton" DockPanel.Dock="Right" Style="{StaticResource FlatButton}"
+                            Width="38" Height="38" Content="&#xE76C;" FontSize="12" Visibility="Collapsed"
+                            ToolTip="Autres favoris" Click="FavOverflow_Click"/>
+                    <StackPanel x:Name="FavPanel" Orientation="Horizontal" ClipToBounds="True"/>
+                </DockPanel>
+            </Border>
+
+            <!-- ===== Onglets à gauche, page à droite ===== -->
+            <Grid Grid.Row="2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="TabsCol" Width="48"/>
+                    <ColumnDefinition x:Name="MusicCol" Width="0"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Barre des onglets (MainWindow.Tabs.cs) : icônes seules, la liste complète se déploie
+                     au survol ; ou liste toujours ouverte -->
+                <Border x:Name="TabBar" Background="{DynamicResource BgPanel}"
+                        BorderBrush="{DynamicResource Border}" BorderThickness="0,0,1,0">
+                    <Border x:Name="TabAreaHost" Background="Transparent"
+                            MouseEnter="TabArea_MouseEnter" MouseLeave="TabArea_MouseLeave">
+                        <DockPanel x:Name="TabPanel">
+                            <!-- Garder la liste ouverte / la replier -->
+                            <Button x:Name="PinTabsButton" DockPanel.Dock="Top" Style="{StaticResource FlatButton}"
+                                    Width="34" Height="32" Margin="7,6,7,2" FontSize="15"
+                                    HorizontalAlignment="Left" Content="&#xE8A0;" Click="PinTabsButton_Click"/>
+                            <Button x:Name="NewTabButton" DockPanel.Dock="Bottom" Style="{StaticResource TextButton}"
+                                    Margin="6,4,6,8" Height="36" HorizontalContentAlignment="Stretch"
+                                    ToolTip="Nouvel onglet (Ctrl+T)" Click="NewTabButton_Click">
+                                <DockPanel>
+                                    <TextBlock Text="&#xE710;" FontFamily="{StaticResource IconFont}" FontSize="13"
+                                               VerticalAlignment="Center" Foreground="{DynamicResource TextDim}"/>
+                                    <TextBlock x:Name="NewTabShortcut" DockPanel.Dock="Right" Text="Ctrl T"
+                                               FontSize="12" VerticalAlignment="Center" Margin="10,0,2,0"
                                                Foreground="{DynamicResource TextDim}"/>
-                                </StackPanel>
+                                    <TextBlock x:Name="NewTabLabel" Text="Nouvel onglet" Margin="11,0,0,0"
+                                               FontSize="13" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource TextMain}"/>
+                                </DockPanel>
                             </Button>
-                            <Button x:Name="StarButton" Style="{StaticResource FlatButton}" Content="&#xE734;"
-                                    ToolTip="Ajouter aux favoris (Ctrl+D)" Click="Star_Click"/>
-                            <Button x:Name="ExtensionsButton" Style="{StaticResource FlatButton}" Content="&#xEA86;"
-                                    ToolTip="Extensions" Click="ExtensionsButton_Click"/>
-                        </StackPanel>
-                    </Grid>
+                            <ScrollViewer x:Name="TabScroll" VerticalScrollBarVisibility="Hidden"
+                                          HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel x:Name="TabStrip" Margin="0,2,0,2"/>
+                            </ScrollViewer>
+                        </DockPanel>
+                    </Border>
                 </Border>
 
+                <!-- Liste des onglets déployée au survol. Une fenêtre surgissante passe au-dessus de la
+                     page web (qui, elle, recouvre tout le reste de la fenêtre) -->
+                <Popup x:Name="TabPopup" PlacementTarget="{Binding ElementName=TabBar}" Placement="Relative"
+                       AllowsTransparency="True" StaysOpen="True">
+                    <Border Padding="0,0,16,16" Background="Transparent">
+                        <Border x:Name="TabPopupCard" Width="270" Background="{DynamicResource BgPanel}"
+                                BorderBrush="{DynamicResource Border}" BorderThickness="0,0,1,1" CornerRadius="0,0,10,0"
+                                MouseEnter="TabPopup_MouseEnter" MouseLeave="TabPopup_MouseLeave">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="16" ShadowDepth="3" Opacity="0.5" Color="Black"/>
+                            </Border.Effect>
+                            <Border.RenderTransform>
+                                <TranslateTransform x:Name="TabPopupSlide"/>
+                            </Border.RenderTransform>
+                            <Border x:Name="TabPopupHost"/>
+                        </Border>
+                    </Border>
+                </Popup>
+
+                <!-- ===== Panneau Musique (comme le lecteur d'Opera) ===== -->
+                <Border x:Name="MusicPanel" Grid.Column="1" Background="{DynamicResource BgPanel}" Visibility="Collapsed">
+                    <DockPanel>
+                        <Grid DockPanel.Dock="Top" Height="42">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Choix du service -->
+                            <StackPanel Orientation="Horizontal" Margin="6,0,0,0" VerticalAlignment="Center">
+                                <Button x:Name="YtMusicButton" Style="{StaticResource FlatButton}" Width="Auto" Height="28"
+                                        FontFamily="Segoe UI" FontSize="12" Click="YtMusicButton_Click">
+                                    <TextBlock Text="YouTube" Margin="7,0" ToolTip="YouTube Music"/>
+                                </Button>
+                                <Button x:Name="DeezerButton" Style="{StaticResource FlatButton}" Width="Auto" Height="28"
+                                        FontFamily="Segoe UI" FontSize="12" Click="DeezerButton_Click">
+                                    <TextBlock Text="Deezer" Margin="7,0"/>
+                                </Button>
+                                <Button x:Name="SpotifyButton" Style="{StaticResource FlatButton}" Width="Auto" Height="28"
+                                        FontFamily="Segoe UI" FontSize="12" Click="SpotifyButton_Click">
+                                    <TextBlock Text="Spotify" Margin="7,0"/>
+                                </Button>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,4,0">
+                                <!-- Économie de données : pas d'images -->
+                                <Button x:Name="EcoButton" Style="{StaticResource FlatButton}" Width="Auto" Height="28"
+                                        FontFamily="Segoe UI" FontSize="12" Click="EcoButton_Click">
+                                    <TextBlock x:Name="EcoText" Text="Éco" Margin="8,0"/>
+                                </Button>
+                                <Button x:Name="MuteButton" Style="{StaticResource FlatButton}" Width="30" Height="28"
+                                        Content="&#xE767;" FontSize="13" Click="MuteButton_Click" ToolTip="Couper le son"/>
+                                <Button Style="{StaticResource FlatButton}" Width="30" Height="28"
+                                        Content="&#xE7E8;" FontSize="13" Click="StopMusic_Click"
+                                        ToolTip="Arrêter le lecteur (libère la mémoire)"/>
+                                <Button Style="{StaticResource FlatButton}" Width="30" Height="28"
+                                        Content="&#xE76B;" FontSize="12" Click="MusicButton_Click"
+                                        ToolTip="Masquer (la musique continue)"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <Grid x:Name="MusicHost" Background="{DynamicResource BgDeep}"/>
+                    </DockPanel>
+                </Border>
+
+                <GridSplitter x:Name="MusicSplitter" Grid.Column="2" Width="4" Visibility="Collapsed"
+                              HorizontalAlignment="Stretch" ResizeBehavior="PreviousAndNext"
+                              Background="{DynamicResource Border}" DragCompleted="MusicSplitter_DragCompleted"/>
+
                 <!-- Pages web : une vue par onglet, seule l'active est visible -->
-                <Grid x:Name="WebHost" Grid.Row="2" Background="{DynamicResource BgDeep}"/>
+                <Grid x:Name="WebHost" Grid.Column="3" Background="{DynamicResource BgDeep}"/>
             </Grid>
         </Grid>
     </Border>

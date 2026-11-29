@@ -93,7 +93,7 @@ public partial class MainWindow
                 e.Response = _env!.CreateWebResourceResponse(null, 403, "Blocked", "");
         };
 
-        // L'icône de la barre latérale s'allume quand la musique joue
+        // L'icône ♪ de la barre d'outils s'allume quand la musique joue
         core.IsDocumentPlayingAudioChanged += (_, _) => UpdateMusicIndicator();
         core.IsMutedChanged += (_, _) => UpdateMusicHeader();
 
@@ -154,7 +154,7 @@ public partial class MainWindow
     void DeezerButton_Click(object sender, RoutedEventArgs e) => SwitchMusicService("deezer");
     void SpotifyButton_Click(object sender, RoutedEventArgs e) => SwitchMusicService("spotify");
 
-    void SwitchMusicService(string key)
+    internal void SwitchMusicService(string key)
     {
         if (App.Settings.MusicService == key && _music != null) return;
         App.Settings.MusicService = key;
@@ -179,7 +179,7 @@ public partial class MainWindow
         UpdateMusicHeader();
     }
 
-    void UpdateMusicHeader()
+    internal void UpdateMusicHeader()
     {
         // Le service choisi est mis en avant (un réglage inconnu retombe sur YouTube Music)
         var current = MusicUrls.ContainsKey(App.Settings.MusicService) ? App.Settings.MusicService : "youtube";

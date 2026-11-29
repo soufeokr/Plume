@@ -60,6 +60,15 @@ public class Settings
 
     public double MusicPanelWidth { get; set; } = 380;
 
+    /// <summary>Barre des favoris sous la barre d'adresse.</summary>
+    public bool ShowFavoritesBar { get; set; } = true;
+
+    /// <summary>
+    /// Liste des onglets (à gauche) toujours déployée. Sinon, seules les icônes sont visibles
+    /// et la liste se déploie quand la souris passe dessus.
+    /// </summary>
+    public bool TabsPinned { get; set; } = false;
+
     /// <summary>Dossier pour lequel le paquet d'identité a été enregistré (géré par Plume).</summary>
     public string IdentityFolder { get; set; } = "";
 

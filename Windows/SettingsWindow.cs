@@ -1,0 +1,501 @@
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shell;
+
+namespace Plume;
+
+/// <summary>
+/// Fenêtre Paramètres : menu à gauche, réglages par sections à droite (comme Brave). Chaque
+/// changement est enregistré et appliqué tout de suite, sans bouton « Valider ».
+/// </summary>
+public class SettingsWindow : Window
+{
+    readonly MainWindow _main;
+    readonly StackPanel _nav = new() { Margin = new Thickness(10, 4, 10, 10) };
+    readonly StackPanel _page = new() { Margin = new Thickness(32, 0, 32, 48), MaxWidth = 780 };
+    readonly ScrollViewer _scroll;
+    readonly List<(Button button, FrameworkElement section)> _sections = new();
+    int _chipGroup;
+
+    static readonly (string Name, string Url)[] SearchEngines =
+    {
+        ("Brave Search", "https://search.brave.com/search?q="),
+        ("DuckDuckGo", "https://duckduckgo.com/?q="),
+        ("Qwant", "https://www.qwant.com/?q="),
+        ("Ecosia", "https://www.ecosia.org/search?q="),
+        ("Startpage", "https://www.startpage.com/do/search?q="),
+        ("Google", "https://www.google.com/search?q="),
+        ("Bing", "https://www.bing.com/search?q="),
+    };
+
+    public SettingsWindow(MainWindow main)
+    {
+        _main = main;
+        Title = "Paramètres – Plume";
+        Width = 940; Height = 700; MinWidth = 720; MinHeight = 460;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        ShowInTaskbar = false;
+        WindowStyle = WindowStyle.None;
+        ResizeMode = ResizeMode.CanResize;
+        WindowChrome.SetWindowChrome(this, new WindowChrome
+        {
+            CaptionHeight = 46, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false,
+        });
+        SetResourceReference(BackgroundProperty, "BgDeep");
+        SetResourceReference(ForegroundProperty, "TextMain");
+        FontFamily = (FontFamily)FindResource("UiFont");
+
+        _scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _page };
+        _scroll.ScrollChanged += (_, _) => HighlightSection();
+        Content = BuildLayout();
+        Build();
+
+        ThemeManager.Changed += Refresh;
+        Closed += (_, _) => ThemeManager.Changed -= Refresh;
+        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
+    }
+
+    UIElement BuildLayout()
+    {
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(230) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(46) });
+        grid.RowDefinitions.Add(new RowDefinition());
+
+        // Titre
+        var title = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(20, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        title.Children.Add(Glyph("", 16, "Accent"));
+        title.Children.Add(new TextBlock { Text = "Paramètres", FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(10, 0, 0, 0) });
+        grid.Children.Add(title);
+
+        // Bouton fermer
+        var close = new Button { Content = "", Height = 46, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, ToolTip = "Fermer (Échap)" };
+        close.SetResourceReference(StyleProperty, "CloseCaptionButton");
+        close.Click += (_, _) => Close();
+        WindowChrome.SetIsHitTestVisibleInChrome(close, true);
+        Grid.SetColumn(close, 1);
+        grid.Children.Add(close);
+
+        // Menu
+        var navHost = new Border { BorderThickness = new Thickness(0, 0, 1, 0), Child = new ScrollViewer { Content = _nav, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
+        navHost.SetResourceReference(Border.BorderBrushProperty, "Border");
+        Grid.SetRow(navHost, 1);
+        grid.Children.Add(navHost);
+
+        // Réglages
+        Grid.SetRow(_scroll, 1);
+        Grid.SetColumn(_scroll, 1);
+        grid.Children.Add(_scroll);
+
+        var root = new Border { BorderThickness = new Thickness(1), Child = grid };
+        root.SetResourceReference(Border.BorderBrushProperty, "Border");
+        return root;
+    }
+
+    /// <summary>Reconstruit la page (après un changement fait ailleurs, ou de thème), sans perdre la position.</summary>
+    public void Refresh()
+    {
+        var offset = _scroll.VerticalOffset;
+        Build();
+        _scroll.UpdateLayout();
+        _scroll.ScrollToVerticalOffset(offset);
+    }
+
+    void Build()
+    {
+        _page.Children.Clear();
+        _nav.Children.Clear();
+        _sections.Clear();
+        var s = App.Settings;
+
+        // ───────── Démarrage ─────────
+        var homeInput = Input(s.HomeUrl, "https://exemple.com", text =>
+        {
+            var url = NormalizeWebUrl(text);
+            if (url == null) return "Adresse invalide : elle doit commencer par https:// ou http://";
+            s.HomeUrl = url;
+            s.Save();
+            return null;
+        });
+        homeInput.Visibility = s.HomeUrl == "" ? Visibility.Collapsed : Visibility.Visible;
+
+        Section("", "Démarrage",
+            Card(
+                Row("Au démarrage", null, Chips(new[] { ("restore", "Rouvrir les onglets de la dernière fois"), ("home", "Ouvrir la page d'accueil") },
+                    s.RestoreSession ? "restore" : "home", key => { s.RestoreSession = key == "restore"; s.Save(); }), stacked: true),
+                Row("Page d'accueil et nouvel onglet", "Le bouton Accueil et Ctrl+T ouvrent cette page.",
+                    Stack(Chips(new[] { ("plume", "Page de Plume"), ("custom", "Une adresse de mon choix") },
+                        s.HomeUrl == "" ? "plume" : "custom", key =>
+                        {
+                            homeInput.Visibility = key == "custom" ? Visibility.Visible : Visibility.Collapsed;
+                            if (key == "plume") { s.HomeUrl = ""; s.Save(); }
+                            else ((TextBox)homeInput.Tag).Focus();
+                        }), homeInput), stacked: true)));
+
+        // ───────── Recherche ─────────
+        bool known = SearchEngines.Any(e => e.Url == s.SearchUrl);
+        var searchInput = Input(known ? "" : s.SearchUrl, "https://exemple.com/search?q=", text =>
+        {
+            var url = NormalizeWebUrl(text);
+            if (url == null) return "Adresse invalide : elle doit commencer par https:// (le texte recherché est ajouté à la fin)";
+            s.SearchUrl = url;
+            s.Save();
+            _main.RefreshStartPages();
+            return null;
+        });
+        searchInput.Visibility = known ? Visibility.Collapsed : Visibility.Visible;
+
+        Section("", "Recherche",
+            Card(Row("Moteur de recherche", "Utilisé par la barre d'adresse et la page de nouvel onglet.",
+                Stack(Chips(SearchEngines.Select(e => (e.Url, e.Name)).Append(("custom", "Autre…")).ToArray(),
+                    known ? s.SearchUrl : "custom", key =>
+                    {
+                        searchInput.Visibility = key == "custom" ? Visibility.Visible : Visibility.Collapsed;
+                        if (key == "custom") { ((TextBox)searchInput.Tag).Focus(); return; }
+                        s.SearchUrl = key;
+                        s.Save();
+                        _main.RefreshStartPages();
+                    }), searchInput), stacked: true)));
+
+        // ───────── Apparence ─────────
+        var themes = new WrapPanel { Margin = new Thickness(-3, 0, 0, 0) };
+        _main.FillThemeCards(themes);
+
+        Section("", "Apparence",
+            Card(
+                Row("Thème", "Couleurs de Plume, de son logo et de la page de nouvel onglet.", themes, stacked: true),
+                Row("Liste des onglets", "À gauche de la fenêtre. Réduite, elle n'affiche que les icônes et se déploie quand la souris s'en approche.",
+                    Chips(new[] { ("hover", "Se déploie au survol"), ("pinned", "Toujours ouverte") },
+                        s.TabsPinned ? "pinned" : "hover", key => { s.TabsPinned = key == "pinned"; s.Save(); _main.ApplyTabLayout(); }), stacked: true),
+                Row("Barre des favoris", "Sous la barre d'adresse (Ctrl+Maj+B). Ajoute un favori avec l'étoile (Ctrl+D).",
+                    Switch(s.ShowFavoritesBar, on => { s.ShowFavoritesBar = on; s.Save(); _main.ApplyFavoritesBar(); })),
+                Row("Thème sombre des sites", "Demande aux sites leur version sombre, quand ils en ont une.",
+                    Switch(s.DarkSites, on => { s.DarkSites = on; s.Save(); _main.ApplyAllProfiles(); _main.UpdateDarkButton(); })),
+                Row("Assombrir tous les sites", "Même ceux qui n'ont pas de version sombre. S'applique au prochain démarrage de Plume.",
+                    Switch(s.ForceDarkAllSites, on => { s.ForceDarkAllSites = on; s.Save(); _main.ForceDarkItem.IsChecked = on; }))));
+
+        // ───────── Confidentialité et sécurité ─────────
+        var privacy = new List<UIElement?>
+        {
+            Row("HTTPS automatique", "Ouvre les sites en HTTPS. S'ils ne le permettent pas, Plume affiche un avertissement avant de passer en HTTP.",
+                Switch(s.HttpsOnly, on => { s.HttpsOnly = on; s.Save(); })),
+            Row("Bloqueur de pubs et de pisteurs", $"{AdBlocker.Count:N0} domaines bloqués, liste mise à jour chaque semaine. Bloque aussi les pubs YouTube.",
+                Switch(s.AdBlock, async on =>
+                {
+                    s.AdBlock = on;
+                    s.Save();
+                    _main.ApplyAllProfiles();
+                    _main.UpdateToolbar();
+                    await _main.RefreshYouTubeAdBlock();
+                })),
+        };
+        if (s.AdBlockWhitelist.Count > 0)
+        {
+            var sites = new StackPanel();
+            foreach (var site in s.AdBlockWhitelist.ToList())
+            {
+                var line = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
+                var again = Action("Réactiver", () => { s.AdBlockWhitelist.Remove(site); s.Save(); _main.UpdateToolbar(); Refresh(); });
+                DockPanel.SetDock(again, Dock.Right);
+                line.Children.Add(again);
+                line.Children.Add(new TextBlock { Text = site, VerticalAlignment = VerticalAlignment.Center });
+                sites.Children.Add(line);
+            }
+            privacy.Add(Row("Sites où le bloqueur est désactivé", null, sites, stacked: true));
+        }
+        var clear = new WrapPanel();
+        clear.Children.Add(Action("La dernière heure", async () => await _main.ClearBrowsingData(TimeSpan.FromHours(1), "de la dernière heure"), right: 6));
+        clear.Children.Add(Action("Les dernières 24 heures", async () => await _main.ClearBrowsingData(TimeSpan.FromDays(1), "des dernières 24 heures"), right: 6));
+        clear.Children.Add(Action("Tout", async () => await _main.ClearBrowsingData(null, "")));
+        privacy.Add(Row("Effacer les données de navigation", "Historique, cookies et cache (Ctrl+Maj+Suppr). Les favoris et les extensions sont conservés.", clear, stacked: true));
+        privacy.Add(Row("Tout effacer à la fermeture de Plume", "Historique, cookies et cache. Les onglets ouverts ne sont pas gardés non plus.",
+            Switch(s.ClearDataOnExit, on => { s.ClearDataOnExit = on; s.Save(); })));
+
+        Section("", "Confidentialité et sécurité", Card(privacy.ToArray()));
+
+        // ───────── Performances ─────────
+        Section("", "Performances",
+            Card(Row("Mettre en veille les onglets inactifs", "Un onglet caché depuis ce temps libère la mémoire et le processeur. Il reprend dès que tu l'ouvres.",
+                Chips(new[] { ("0", "Jamais"), ("1", "1 min"), ("5", "5 min"), ("15", "15 min"), ("30", "30 min"), ("60", "1 heure") },
+                    s.SuspendTabsAfterMinutes.ToString(), key => { s.SuspendTabsAfterMinutes = int.Parse(key); s.Save(); }), stacked: true)));
+
+        // ───────── Musique ─────────
+        Section("", "Musique",
+            Card(
+                Row("Service du panneau Musique", "Panneau ouvert par l'icône ♪ (Ctrl+Maj+M). Tu restes connecté d'une session à l'autre.",
+                    Chips(new[] { ("youtube", "YouTube Music"), ("deezer", "Deezer"), ("spotify", "Spotify") },
+                        s.MusicService, key => _main.SwitchMusicService(key)), stacked: true),
+                Row("Économie de données", "Ne charge pas les pochettes et les miniatures : il ne reste que le son.",
+                    Switch(s.MusicDataSaver, on => { s.MusicDataSaver = on; s.Save(); _main.UpdateMusicHeader(); }))));
+
+        // ───────── Extensions ─────────
+        var extensions = new StackPanel();
+        if (Extensions.Loaded.Count == 0) extensions.Children.Add(Dim("Aucune extension installée."));
+        foreach (var ext in Extensions.Loaded)
+        {
+            var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 3, 0, 3) };
+            line.Children.Add(Glyph("", 13, "Accent"));
+            line.Children.Add(new TextBlock { Text = ext.Name, Margin = new Thickness(10, 0, 0, 0) });
+            extensions.Children.Add(line);
+        }
+        Section("", "Extensions",
+            Card(
+                Row("Extensions installées", null, extensions, stacked: true),
+                Row("Ajouter une extension", "Place une extension Chrome ou Edge décompressée (dossier avec manifest.json) dans le dossier des extensions, puis redémarre Plume. Il te demandera ton accord.",
+                    Action("Ouvrir le dossier", () =>
+                    {
+                        Directory.CreateDirectory(Extensions.Folder);
+                        OpenInExplorer(Extensions.Folder);
+                    }))));
+
+        // ───────── À propos ─────────
+        var version = typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "?";
+        string identity = PackageIdentity.HasIdentity ? "Active"
+            : s.IdentityDeclined ? "Refusée (Plume fonctionne normalement)" : "Inactive";
+        Section("", "À propos",
+            Card(
+                Row("Version de Plume", null, Dim(version.Split('+')[0])),
+                Row("Identité Windows", "Range Plume et ses processus sous un seul nom dans le Gestionnaire des tâches.", Dim(identity)),
+                Row("Réglages avancés", "Fichier settings.json : liste de blocage, domaines bloqués en plus, couleur d'accent… Redémarre Plume après l'avoir modifié.",
+                    Action("Ouvrir settings.json", () =>
+                    {
+                        App.Settings.Save();
+                        try
+                        {
+                            Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "notepad.exe"),
+                                $"\"{Path.Combine(Settings.Folder, "settings.json")}\"") { UseShellExecute = true });
+                        }
+                        catch { }
+                    })),
+                Row("Dossier des données", "Favoris, session, extensions et données des sites.",
+                    Action("Ouvrir", () => OpenInExplorer(Settings.Folder)))));
+
+        HighlightSection();
+    }
+
+    // ───────── Éléments de la page ─────────
+
+    void Section(string glyph, string title, params UIElement[] content)
+    {
+        var section = new StackPanel();
+        section.Children.Add(new TextBlock
+        {
+            Text = title, FontSize = 20, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 26, 0, 12),
+        });
+        foreach (var c in content) section.Children.Add(c);
+        _page.Children.Add(section);
+
+        var label = new StackPanel { Orientation = Orientation.Horizontal };
+        label.Children.Add(Glyph(glyph, 14, "TextDim"));
+        label.Children.Add(new TextBlock { Text = title, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+        var button = new Button { Content = label, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 1, 0, 1) };
+        button.SetResourceReference(StyleProperty, "TextButton");
+        button.Click += (_, _) =>
+        {
+            var y = section.TransformToAncestor(_page).Transform(new Point(0, 0)).Y;
+            _scroll.ScrollToVerticalOffset(y);
+        };
+        _nav.Children.Add(button);
+        _sections.Add((button, section));
+    }
+
+    /// <summary>Met en avant, dans le menu, la section affichée.</summary>
+    void HighlightSection()
+    {
+        if (_sections.Count == 0) return;
+        var current = _sections[0];
+        if (_scroll.ScrollableHeight > 0 && _scroll.VerticalOffset >= _scroll.ScrollableHeight - 1) current = _sections[^1];
+        else
+        {
+            foreach (var entry in _sections)
+            {
+                if (!entry.section.IsLoaded) break;
+                var y = entry.section.TransformToAncestor(_page).Transform(new Point(0, 0)).Y;
+                if (y <= _scroll.VerticalOffset + 40) current = entry;
+            }
+        }
+        foreach (var (button, _) in _sections)
+        {
+            if (button == current.button) button.SetResourceReference(BackgroundProperty, "AccentSoft");
+            else button.Background = Brushes.Transparent;
+        }
+    }
+
+    static Border Card(params UIElement?[] rows)
+    {
+        var stack = new StackPanel();
+        bool first = true;
+        foreach (var row in rows.Where(r => r != null))
+        {
+            if (!first)
+            {
+                var line = new Border { Height = 1, Margin = new Thickness(18, 0, 18, 0) };
+                line.SetResourceReference(Border.BackgroundProperty, "Border");
+                stack.Children.Add(line);
+            }
+            stack.Children.Add(row!);
+            first = false;
+        }
+        var card = new Border { CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), Child = stack, Margin = new Thickness(0, 0, 0, 4) };
+        card.SetResourceReference(Border.BackgroundProperty, "BgPanel");
+        card.SetResourceReference(Border.BorderBrushProperty, "Border");
+        return card;
+    }
+
+    /// <summary>Une ligne : titre, explication, et le réglage à droite (ou dessous si stacked).</summary>
+    static FrameworkElement Row(string title, string? description, UIElement control, bool stacked = false)
+    {
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock { Text = title, FontSize = 14, TextWrapping = TextWrapping.Wrap });
+        if (description != null)
+        {
+            var d = Dim(description);
+            d.Margin = new Thickness(0, 3, 0, 0);
+            text.Children.Add(d);
+        }
+
+        if (stacked)
+        {
+            var panel = new StackPanel { Margin = new Thickness(18, 14, 18, 12) };
+            panel.Children.Add(text);
+            if (control is FrameworkElement fe) fe.Margin = new Thickness(0, 12, 0, 0);
+            panel.Children.Add(control);
+            return panel;
+        }
+
+        var grid = new Grid { Margin = new Thickness(18, 14, 18, 14) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        if (control is FrameworkElement c) { c.Margin = new Thickness(24, 0, 0, 0); c.VerticalAlignment = VerticalAlignment.Center; }
+        Grid.SetColumn(control, 1);
+        grid.Children.Add(text);
+        grid.Children.Add(control);
+        return grid;
+    }
+
+    static TextBlock Dim(string text)
+    {
+        var t = new TextBlock { Text = text, FontSize = 12.5, TextWrapping = TextWrapping.Wrap };
+        t.SetResourceReference(TextBlock.ForegroundProperty, "TextDim");
+        return t;
+    }
+
+    static TextBlock Glyph(string glyph, double size, string brush)
+    {
+        var t = new TextBlock { Text = glyph, FontSize = size, VerticalAlignment = VerticalAlignment.Center };
+        t.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont");
+        t.SetResourceReference(TextBlock.ForegroundProperty, brush);
+        return t;
+    }
+
+    static StackPanel Stack(params UIElement[] children)
+    {
+        var s = new StackPanel();
+        foreach (var c in children) s.Children.Add(c);
+        return s;
+    }
+
+    static CheckBox Switch(bool value, Action<bool> changed)
+    {
+        var box = new CheckBox { IsChecked = value };
+        box.SetResourceReference(StyleProperty, "Switch");
+        box.Click += (_, _) => changed(box.IsChecked == true);
+        return box;
+    }
+
+    WrapPanel Chips((string key, string label)[] options, string current, Action<string> picked)
+    {
+        var group = "chips" + _chipGroup++;
+        var panel = new WrapPanel();
+        foreach (var (key, label) in options)
+        {
+            var chip = new RadioButton { Content = label, GroupName = group, IsChecked = key == current };
+            chip.SetResourceReference(StyleProperty, "Chip");
+            chip.Checked += (_, _) => picked(key);
+            panel.Children.Add(chip);
+        }
+        return panel;
+    }
+
+    /// <summary>Champ texte, validé avec Entrée ou en le quittant. commit renvoie un message d'erreur, ou null.</summary>
+    static StackPanel Input(string value, string placeholder, Func<string, string?> commit)
+    {
+        var box = new TextBox { Text = value, Padding = new Thickness(10, 0, 10, 0) };
+        box.SetResourceReference(StyleProperty, "BareTextBox");
+        var hint = Dim(placeholder);
+        hint.Margin = new Thickness(12, 0, 0, 0);
+        hint.VerticalAlignment = VerticalAlignment.Center;
+        hint.IsHitTestVisible = false;
+        hint.Opacity = 0.6;
+        hint.Visibility = value == "" ? Visibility.Visible : Visibility.Collapsed;
+        var inner = new Grid();
+        inner.Children.Add(hint);
+        inner.Children.Add(box);
+        var frame = new Border
+        {
+            Height = 34, Width = 520, HorizontalAlignment = HorizontalAlignment.Left,
+            CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Child = inner,
+        };
+        frame.SetResourceReference(Border.BackgroundProperty, "BgInput");
+        frame.SetResourceReference(Border.BorderBrushProperty, "Border");
+        var error = Dim("");
+        error.SetResourceReference(TextBlock.ForegroundProperty, "Warning");
+        error.Visibility = Visibility.Collapsed;
+        error.Margin = new Thickness(2, 6, 0, 0);
+
+        // Tag : le champ texte, pour lui donner le focus
+        var panel = new StackPanel { Margin = new Thickness(0, 4, 0, 0), Tag = box };
+        panel.Children.Add(frame);
+        panel.Children.Add(error);
+
+        void Commit()
+        {
+            var text = box.Text.Trim();
+            if (text == "") return;
+            var message = commit(text);
+            error.Text = message ?? "";
+            error.Visibility = message == null ? Visibility.Collapsed : Visibility.Visible;
+            frame.SetResourceReference(Border.BorderBrushProperty, message == null ? "Border" : "Warning");
+        }
+        box.TextChanged += (_, _) => hint.Visibility = box.Text == "" ? Visibility.Visible : Visibility.Collapsed;
+        box.GotKeyboardFocus += (_, _) => frame.SetResourceReference(Border.BorderBrushProperty, "Accent");
+        box.LostKeyboardFocus += (_, _) => { frame.SetResourceReference(Border.BorderBrushProperty, "Border"); Commit(); };
+        box.KeyDown += (_, e) => { if (e.Key == Key.Enter) Commit(); };
+        return panel;
+    }
+
+    static Button Action(string text, Action click, double right = 0)
+    {
+        var button = new Button { Content = text, Margin = new Thickness(0, 0, right, 0) };
+        button.SetResourceReference(StyleProperty, "OutlineButton");
+        button.Click += (_, _) => click();
+        return button;
+    }
+
+    /// <summary>Adresse web complète (https:// ajouté si besoin), ou null si ce n'en est pas une.</summary>
+    static string? NormalizeWebUrl(string text)
+    {
+        if (!text.Contains("://")) text = "https://" + text;
+        if (!Uri.TryCreate(text, UriKind.Absolute, out var u)) return null;
+        if (u.Scheme != Uri.UriSchemeHttps && u.Scheme != Uri.UriSchemeHttp) return null;
+        return u.Host.Contains('.') || u.Host == "localhost" ? text : null;
+    }
+
+    static void OpenInExplorer(string folder)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"),
+                $"\"{folder}\"") { UseShellExecute = true });
+        }
+        catch { }
+    }
+}

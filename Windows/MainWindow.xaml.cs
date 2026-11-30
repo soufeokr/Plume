@@ -136,6 +136,10 @@ public partial class MainWindow : Window
         // Les fenêtres ouvertes depuis un onglet privé restent privées
         tab.NewWindowHandler = e => OpenRequestedWindow(e, isPrivate);
 
+        tab.Loader = LoadTab;
+        // Onglet en arrière-plan : son moteur web n'est créé que lorsqu'on l'ouvre (mémoire et réseau)
+        if (url != null) tab.PendingUrl = url;
+
         _tabs.Add(tab);
         tab.SetCompact(TabsCompact);
         TabStrip.Children.Add(tab.Header);
@@ -143,6 +147,15 @@ public partial class MainWindow : Window
         tab.SetActive(false);
         if (activate) Select(tab);
 
+        // Onglet ouvert, ou fenêtre demandée par une page (elle a besoin de son moteur tout de suite)
+        if (activate || url == null) await tab.EnsureLoadedAsync();
+        if (activate) tab.Header.BringIntoView();
+        return tab;
+    }
+
+    /// <summary>Crée le moteur web d'un onglet (à son ouverture, ou quand il revient après un déchargement).</summary>
+    async Task LoadTab(BrowserTab tab)
+    {
         try
         {
             await tab.InitAsync(_env!);
@@ -150,25 +163,18 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             Debug.WriteLine(ex);
-            return tab;
+            return;
         }
+        if (!_tabs.Contains(tab)) return; // fermé pendant le chargement
 
         var core = tab.WebView.CoreWebView2;
         ApplyProfile(core);
         tab.WebView.ZoomFactorChanged += (_, _) => { if (tab == _active) UpdateToolbar(); };
         // Les extensions doivent être prêtes avant le premier chargement de page
         // (pas d'extensions en navigation privée : elles pourraient garder une trace)
-        if (!isPrivate) await Extensions.LoadAsync(core.Profile);
+        if (!tab.IsPrivate) await Extensions.LoadAsync(core.Profile);
         core.ContainsFullScreenElementChanged += (_, _) => SetFullscreen(core.ContainsFullScreenElement);
-
-        if (url != null)
-        {
-            // Onglet en arrière-plan : il ne se charge que lorsqu'on l'ouvre (économise mémoire et réseau)
-            if (tab == _active) tab.Navigate(url);
-            else tab.PendingUrl = url;
-        }
-        if (activate) tab.Header.BringIntoView();
-        return tab;
+        if (tab == _active) UpdateToolbar();
     }
 
     void Select(BrowserTab tab)

@@ -33,6 +33,12 @@ public class Settings
     /// <summary>Met en veille les onglets cachés depuis ce nombre de minutes (0 = jamais).</summary>
     public int SuspendTabsAfterMinutes { get; set; } = 5;
 
+    /// <summary>
+    /// Décharge les onglets cachés depuis ce nombre de minutes (0 = jamais) : leur page est fermée et
+    /// toute leur mémoire rendue ; elle se recharge quand on rouvre l'onglet.
+    /// </summary>
+    public int UnloadTabsAfterMinutes { get; set; } = 15;
+
     /// <summary>Thème de l'interface : rubis, amethyste, neon, lagon, ambre, sakura, glacier ou nacre.</summary>
     public string Theme { get; set; } = "rubis";
 

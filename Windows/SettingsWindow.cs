@@ -224,7 +224,10 @@ public class SettingsWindow : Window
         Section("", "Performances",
             Card(Row("Mettre en veille les onglets inactifs", "Un onglet caché depuis ce temps libère la mémoire et le processeur. Il reprend dès que tu l'ouvres.",
                 Chips(new[] { ("0", "Jamais"), ("1", "1 min"), ("5", "5 min"), ("15", "15 min"), ("30", "30 min"), ("60", "1 heure") },
-                    s.SuspendTabsAfterMinutes.ToString(), key => { s.SuspendTabsAfterMinutes = int.Parse(key); s.Save(); }), stacked: true)));
+                    s.SuspendTabsAfterMinutes.ToString(), key => { s.SuspendTabsAfterMinutes = int.Parse(key); s.Save(); }), stacked: true),
+                Row("Décharger les onglets inactifs", "Un onglet caché depuis ce temps est fermé en mémoire : toute sa mémoire est rendue. Il garde son titre et se recharge quand tu l'ouvres (sauf les onglets privés et ceux qui jouent du son).",
+                Chips(new[] { ("0", "Jamais"), ("5", "5 min"), ("15", "15 min"), ("30", "30 min"), ("60", "1 heure"), ("240", "4 heures") },
+                    s.UnloadTabsAfterMinutes.ToString(), key => { s.UnloadTabsAfterMinutes = int.Parse(key); s.Save(); }), stacked: true)));
 
         // ───────── Musique ─────────
         Section("", "Musique",

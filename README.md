@@ -12,8 +12,8 @@ Plume utilise le moteur web déjà installé sur l'appareil (Edge WebView2 sur W
 | Thèmes | 8 thèmes (Rubis, Améthyste, Néon, Lagon, Ambre, Sakura, Glacier, Nacre), logo assorti | Les mêmes, menu ⋮ → Thème |
 | Onglets privés | Ctrl+Maj+N : rien n'est gardé à la fermeture | – |
 | HTTPS automatique | Sites ouverts en HTTPS, avertissement si impossible | – |
-| Onglets inactifs | Mis en veille après 5 min | Mis en pause |
-| Session | Onglets rouverts au démarrage, chargés seulement quand on les ouvre | Pareil |
+| Onglets inactifs | Mis en veille après 5 min, déchargés de la mémoire après 15 min | Mis en pause |
+| Session | Onglets rouverts au démarrage, sans moteur web tant qu'on ne les ouvre pas | Pareil |
 | Bloqueur de pubs | Bouclier avec compteur, désactivable par site | Pareil |
 | Protection anti-pistage | Mode « Strict » d'Edge en plus | – |
 | Favoris | Barre des favoris sous la barre d'adresse : logos des sites | Panneau qui glisse depuis la gauche |
@@ -78,6 +78,14 @@ Les **onglets** sont à gauche. La barre n'affiche que leurs icônes ; quand la 
 
 Les **favoris** sont dans la barre sous l'adresse, en grands logos sans nom (étoile ou Ctrl+D pour en ajouter). Le nom et l'adresse s'affichent au survol. Ceux qui ne tiennent pas sont dans le menu **›** au bout de la barre. Clic droit sur un favori : l'ouvrir dans un onglet (privé), le renommer, le déplacer ou le supprimer. Ctrl+Maj+B masque ou affiche la barre.
 
+### Mémoire
+Plume est fait pour consommer peu de mémoire vive :
+- un onglet ouvert en arrière-plan (clic molette, session restaurée) n'a **aucun moteur web** tant qu'on ne l'ouvre pas ;
+- un onglet caché est **mis en veille** après 5 minutes ;
+- après 15 minutes, il est **déchargé** : sa page est fermée et toute sa mémoire rendue. Il garde son titre et son icône, et se recharge (avec son zoom) quand on l'ouvre. Son historique précédent/suivant est perdu, comme dans Chrome. Les onglets privés et ceux qui jouent du son ne sont jamais déchargés.
+
+Les deux délais se règlent dans **Paramètres → Performances**.
+
 ### Paramètres
 Le **menu ≡** → **Paramètres** (ou **Ctrl+,**) ouvre les Paramètres : démarrage et page d'accueil, moteur de recherche, thème et apparence, confidentialité (HTTPS, bloqueur, effacement des données), mise en veille des onglets, musique, extensions. Chaque changement s'applique tout de suite.
 
@@ -131,6 +139,7 @@ Les Paramètres couvrent l'essentiel. Le fichier `%AppData%\Plume\settings.json`
 - `HttpsOnly` : HTTPS automatique (`true` ou `false`)
 - `ClearDataOnExit` : tout effacer à la fermeture
 - `SuspendTabsAfterMinutes` : délai de mise en veille des onglets (0 = jamais)
+- `UnloadTabsAfterMinutes` : délai de déchargement des onglets (0 = jamais)
 - `ExtraBlockedDomains` : domaines à bloquer en plus
 - `RestoreSession` : rouvrir les onglets au démarrage
 - `MusicService` : `youtube`, `deezer` ou `spotify`

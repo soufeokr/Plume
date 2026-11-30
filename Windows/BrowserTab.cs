@@ -41,7 +41,11 @@ public class BrowserTab
     /// <summary>La prochaine navigation est demandée par Plume lui-même (barre d'adresse, accueil…).</summary>
     bool _plumeNavigating;
 
-    public WebView2 WebView { get; } = new();
+    /// <summary>
+    /// Vue web de l'onglet. Un onglet pas encore ouvert, ou déchargé après une longue inactivité,
+    /// a une vue vide (sans moteur web) : elle ne coûte presque rien en mémoire.
+    /// </summary>
+    public WebView2 WebView { get; private set; } = new();
     public Border Header { get; }
 
     public bool IsPrivate { get; }
@@ -51,6 +55,12 @@ public class BrowserTab
     public int BlockedPopups { get; private set; }
     public bool IsLoading { get; private set; }
     public bool IsReady => WebView.CoreWebView2 != null;
+
+    /// <summary>Prépare le moteur web de l'onglet (fourni par la fenêtre : environnement, profil, extensions).</summary>
+    public Func<BrowserTab, Task>? Loader;
+    Task? _loadTask;
+    // Zoom de la page au moment du déchargement, remis au rechargement
+    double? _savedZoom;
 
     /// <summary>Adresse à charger plus tard (onglets restaurés : chargés seulement quand on les ouvre).</summary>
     public string? PendingUrl
@@ -137,6 +147,7 @@ public class BrowserTab
     readonly Grid _iconBox;
     bool _compact;
     readonly DispatcherTimer _suspendTimer = new();
+    readonly DispatcherTimer _unloadTimer = new();
     bool _active;
     string? _pageHost;
     string? _youTubeScriptId;
@@ -206,6 +217,13 @@ public class BrowserTab
             try { if (WebView.CoreWebView2 != null && !WebView.IsVisible) await WebView.CoreWebView2.TrySuspendAsync(); }
             catch { }
         };
+        _unloadTimer.Tick += (_, _) =>
+        {
+            _unloadTimer.Stop();
+            // Un onglet qui joue du son (musique, vidéo) n'est pas déchargé : on réessaie plus tard
+            if (WebView.CoreWebView2?.IsDocumentPlayingAudio == true) { _unloadTimer.Start(); return; }
+            Unload();
+        };
     }
 
     /// <summary>Couleur affichée par la vue web avant que la page ne dessine (évite un flash blanc).</summary>
@@ -267,16 +285,76 @@ public class BrowserTab
         WebView.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
 
         _suspendTimer.Stop();
+        _unloadTimer.Stop();
         if (active)
         {
-            if (PendingUrl != null && IsReady) { var u = PendingUrl; PendingUrl = null; Navigate(u); }
+            if (!IsReady) { _ = EnsureLoadedAsync(); return; }
+            if (PendingUrl != null) { var u = PendingUrl; PendingUrl = null; Navigate(u); }
             try { if (WebView.CoreWebView2?.IsSuspended == true) WebView.CoreWebView2.Resume(); } catch { }
+            return;
         }
-        else if (App.Settings.SuspendTabsAfterMinutes > 0)
+        if (!IsReady) return;
+        if (App.Settings.SuspendTabsAfterMinutes > 0)
         {
             _suspendTimer.Interval = TimeSpan.FromMinutes(App.Settings.SuspendTabsAfterMinutes);
             _suspendTimer.Start();
         }
+        // Les onglets privés ne sont jamais déchargés : leurs cookies (connexions) ne sont qu'en mémoire
+        if (App.Settings.UnloadTabsAfterMinutes > 0 && !IsPrivate)
+        {
+            _unloadTimer.Interval = TimeSpan.FromMinutes(App.Settings.UnloadTabsAfterMinutes);
+            _unloadTimer.Start();
+        }
+    }
+
+    /// <summary>Crée le moteur web de l'onglet s'il n'existe pas encore, puis charge l'adresse en attente.</summary>
+    public Task EnsureLoadedAsync() => _loadTask ??= LoadAsync();
+
+    async Task LoadAsync()
+    {
+        if (Loader != null) await Loader(this);
+        if (!IsReady) { _loadTask = null; return; }
+        if (_savedZoom is double zoom) { WebView.ZoomFactor = zoom; _savedZoom = null; }
+        if (_active && PendingUrl != null) { var u = PendingUrl; PendingUrl = null; Navigate(u); }
+        else if (!_active) SetActive(false); // quitté pendant le chargement : minuteurs de veille
+    }
+
+    /// <summary>
+    /// Décharge l'onglet caché : son moteur web est fermé, toute sa mémoire est rendue. Le titre et
+    /// l'icône restent affichés ; la page se recharge quand on rouvre l'onglet (l'historique
+    /// précédent/suivant de l'onglet est perdu, comme dans Chrome).
+    /// </summary>
+    public void Unload()
+    {
+        if (_active || !IsReady || IsPrivate) return;
+        var url = RawUrl;
+        if (url == "" || url == "about:blank") return;
+
+        _suspendTimer.Stop();
+        _unloadTimer.Stop();
+        _savedZoom = Math.Abs(WebView.ZoomFactor - 1) > 0.001 ? WebView.ZoomFactor : null;
+
+        // Nouvelle vue vide à la même place : la page d'origine part avec l'ancienne
+        var old = WebView;
+        var parent = old.Parent as Panel;
+        int index = parent?.Children.IndexOf(old) ?? -1;
+        parent?.Children.Remove(old);
+        old.Dispose();
+        WebView = new WebView2 { Visibility = Visibility.Collapsed };
+        ApplyTheme();
+        if (parent != null) parent.Children.Insert(index, WebView);
+
+        _loadTask = null;
+        _youTubeScriptId = null;
+        _upgradedFrom = _upgradedTo = null;
+        _upgradeNavId = 0;
+        IsLoading = false;
+        BlockedCount = 0;
+        BlockedPopups = 0;
+        _pendingUrl = url; // sans toucher au titre de la page
+        UpdateIcon();
+        UpdateHeader();
+        Changed?.Invoke(this);
     }
 
     public async Task InitAsync(CoreWebView2Environment env)
@@ -520,14 +598,22 @@ public class BrowserTab
 
     public void Navigate(string url)
     {
+        // Moteur web pas encore prêt : l'adresse attend (ne jamais passer par WebView.Source, qui
+        // créerait un moteur avec un autre environnement que celui de Plume)
+        if (WebView.CoreWebView2 == null)
+        {
+            PendingUrl = url;
+            if (_active) _ = EnsureLoadedAsync();
+            return;
+        }
         _plumeNavigating = IsInternalUrl(url);
-        if (WebView.CoreWebView2 != null) WebView.CoreWebView2.Navigate(url);
-        else WebView.Source = new Uri(url);
+        WebView.CoreWebView2.Navigate(url);
     }
 
     public void Dispose()
     {
         _suspendTimer.Stop();
+        _unloadTimer.Stop();
         _spin.BeginAnimation(RotateTransform.AngleProperty, null);
         WebView.Dispose();
     }

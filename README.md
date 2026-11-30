@@ -77,7 +77,7 @@ Comme sur Brave : la barre d'outils et la barre des favoris occupent toute la la
 
 ### Onglets et favoris
 Les **onglets** sont à gauche et fonctionnent comme ceux de Brave :
-- la barre n'affiche que leurs icônes ; quand la souris s'en approche, la liste complète (titres, bouton fermer, « Nouvel onglet ») se déploie par-dessus la page, puis se replie quand la souris s'en va ;
+- la barre n'affiche que leurs icônes ; quand la souris s'en approche, la liste complète (titres, bouton fermer, « Nouvel onglet ») se déploie par-dessus la page, puis se replie en glissant quand la souris s'en va. « Nouvel onglet » est juste sous le dernier onglet ;
 - le bouton en haut de la barre (ou **Paramètres → Apparence → Toujours ouverte**) garde la liste déployée, et la replie. Déployée, elle s'élargit ou se rétrécit en tirant son bord droit ;
 - **glisser-déposer** un onglet change sa place dans la liste ;
 - **clic droit** sur un onglet : nouvel onglet en dessous, actualiser, dupliquer, épingler, couper le son, fermer, fermer les autres, fermer ceux du dessous ;

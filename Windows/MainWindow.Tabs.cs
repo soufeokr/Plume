@@ -50,7 +50,7 @@ public partial class MainWindow
         {
             _tabCloseTimer.Stop();
             if (_dragging) { _tabCloseTimer.Start(); return; }
-            if (!TabPopupCard.IsMouseOver) CloseTabPopup();
+            if (!TabPopupCard.IsMouseOver) CloseTabPopup(animate: true);
         };
         // La fenêtre surgissante ne suit pas la fenêtre : on la referme dès que celle-ci bouge
         Deactivated += (_, _) => CloseTabPopup();
@@ -95,7 +95,7 @@ public partial class MainWindow
 
         NewTabButton.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
         NewTabButton.HorizontalContentAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
-        NewTabButton.Margin = compact ? new Thickness(0, 4, 0, 8) : new Thickness(6, 4, 6, 8);
+        NewTabButton.Margin = compact ? new Thickness(0, 2, 0, 8) : new Thickness(6, 2, 6, 8);
         NewTabLabel.Visibility = NewTabShortcut.Visibility = expanded;
 
         MusicButton.HorizontalAlignment = NewTabButton.HorizontalAlignment;
@@ -139,13 +139,31 @@ public partial class MainWindow
 
     void TabArea_MouseLeave(object sender, MouseEventArgs e) => _tabOpenTimer.Stop();
 
-    void TabPopup_MouseEnter(object sender, MouseEventArgs e) => _tabCloseTimer.Stop();
+    void TabPopup_MouseEnter(object sender, MouseEventArgs e)
+    {
+        _tabCloseTimer.Stop();
+        // Retour de la souris pendant la fermeture : la liste revient
+        if (_tabClosing) { _tabClosing = false; SlideTabPopup(show: true); }
+    }
 
     void TabPopup_MouseLeave(object sender, MouseEventArgs e) => _tabCloseTimer.Start();
 
+    const double TabSlideMs = 140, TabSlideDistance = 40;
+
+    // Fermeture animée en cours (la liste glisse vers la gauche en s'effaçant)
+    bool _tabClosing;
+
     void OpenTabPopup()
     {
-        if (TabPopup.IsOpen || App.Settings.TabsPinned || _fullscreen || !IsActive) return;
+        if (App.Settings.TabsPinned || _fullscreen || !IsActive) return;
+        // La souris revient pendant la fermeture : la liste repart de là où elle en est
+        if (_tabClosing)
+        {
+            _tabClosing = false;
+            SlideTabPopup(show: true);
+            return;
+        }
+        if (TabPopup.IsOpen) return;
 
         // Exactement par-dessus la barre des onglets, sur toute sa hauteur
         TabPopup.HorizontalOffset = 0;
@@ -157,20 +175,53 @@ public partial class MainWindow
         TabPopup.IsOpen = true;
         SetTabsCompact(false);
 
-        var duration = TimeSpan.FromMilliseconds(140);
-        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        TabPopupSlide.BeginAnimation(TranslateTransform.XProperty,
-            new DoubleAnimation(-40, 0, duration) { EasingFunction = ease });
-        TabPopupCard.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, duration));
+        TabPopupSlide.X = -TabSlideDistance;
+        TabPopupCard.Opacity = 0;
+        SlideTabPopup(show: true);
         Dispatcher.BeginInvoke(() => _active?.Header.BringIntoView(), DispatcherPriority.Loaded);
     }
 
-    void CloseTabPopup()
+    /// <summary>
+    /// Ouverture : la liste glisse de la gauche en apparaissant. Fermeture : le même mouvement à
+    /// l'envers. Chaque animation part de la position actuelle (pas de saut si on change d'avis).
+    /// </summary>
+    void SlideTabPopup(bool show, Action? done = null)
+    {
+        var duration = TimeSpan.FromMilliseconds(TabSlideMs);
+        var ease = new CubicEase { EasingMode = show ? EasingMode.EaseOut : EasingMode.EaseIn };
+        var slide = new DoubleAnimation(show ? 0 : -TabSlideDistance, duration) { EasingFunction = ease };
+        var fade = new DoubleAnimation(show ? 1 : 0, duration);
+        if (done != null) fade.Completed += (_, _) => done();
+        TabPopupSlide.BeginAnimation(TranslateTransform.XProperty, slide);
+        TabPopupCard.BeginAnimation(OpacityProperty, fade);
+    }
+
+    /// <summary>
+    /// Replie la liste. Animée quand la souris s'en va ; immédiate quand la fenêtre bouge, change
+    /// de taille ou passe en plein écran (la fenêtre surgissante ne la suivrait pas).
+    /// </summary>
+    void CloseTabPopup(bool animate = false)
     {
         _tabOpenTimer.Stop();
         _tabCloseTimer.Stop();
         if (!TabPopup.IsOpen) return;
         EndTabDrag();
+        if (animate)
+        {
+            if (_tabClosing) return;
+            _tabClosing = true;
+            SlideTabPopup(show: false, done: () => { if (_tabClosing) FinishCloseTabPopup(); });
+            return;
+        }
+        FinishCloseTabPopup();
+    }
+
+    void FinishCloseTabPopup()
+    {
+        _tabClosing = false;
+        TabPopupSlide.BeginAnimation(TranslateTransform.XProperty, null);
+        TabPopupCard.BeginAnimation(OpacityProperty, null);
+        if (!TabPopup.IsOpen) return;
         TabPopup.IsOpen = false;
         MoveTabPanel(TabAreaHost);
         SetTabsCompact(true);

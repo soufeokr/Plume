@@ -213,23 +213,26 @@
                             <WrapPanel x:Name="PinnedStrip" DockPanel.Dock="Top" Margin="4,0,4,0"/>
                             <Border x:Name="PinnedSeparator" DockPanel.Dock="Top" Height="1" Margin="10,4,10,2"
                                     Background="{DynamicResource Border}" Visibility="Collapsed"/>
-                            <Button x:Name="NewTabButton" DockPanel.Dock="Bottom" Style="{StaticResource TextButton}"
-                                    Margin="6,4,6,8" Height="36" HorizontalContentAlignment="Stretch"
-                                    ToolTip="Nouvel onglet (Ctrl+T)" Click="NewTabButton_Click">
-                                <DockPanel>
-                                    <TextBlock Text="&#xE710;" FontFamily="{StaticResource IconFont}" FontSize="13"
-                                               VerticalAlignment="Center" Foreground="{DynamicResource TextDim}"/>
-                                    <TextBlock x:Name="NewTabShortcut" DockPanel.Dock="Right" Text="Ctrl T"
-                                               FontSize="12" VerticalAlignment="Center" Margin="10,0,2,0"
-                                               Foreground="{DynamicResource TextDim}"/>
-                                    <TextBlock x:Name="NewTabLabel" Text="Nouvel onglet" Margin="11,0,0,0"
-                                               FontSize="13" VerticalAlignment="Center"
-                                               Foreground="{DynamicResource TextMain}"/>
-                                </DockPanel>
-                            </Button>
                             <ScrollViewer x:Name="TabScroll" VerticalScrollBarVisibility="Hidden"
                                           HorizontalScrollBarVisibility="Disabled">
-                                <StackPanel x:Name="TabStrip" Margin="0,2,0,2"/>
+                                <!-- « Nouvel onglet » juste sous le dernier onglet, comme sur Brave -->
+                                <StackPanel>
+                                    <StackPanel x:Name="TabStrip" Margin="0,2,0,2"/>
+                                    <Button x:Name="NewTabButton" Style="{StaticResource TextButton}"
+                                            Margin="6,2,6,8" Height="36" HorizontalContentAlignment="Stretch"
+                                            ToolTip="Nouvel onglet (Ctrl+T)" Click="NewTabButton_Click">
+                                        <DockPanel>
+                                            <TextBlock Text="&#xE710;" FontFamily="{StaticResource IconFont}" FontSize="13"
+                                                       VerticalAlignment="Center" Foreground="{DynamicResource TextDim}"/>
+                                            <TextBlock x:Name="NewTabShortcut" DockPanel.Dock="Right" Text="Ctrl T"
+                                                       FontSize="12" VerticalAlignment="Center" Margin="10,0,2,0"
+                                                       Foreground="{DynamicResource TextDim}"/>
+                                            <TextBlock x:Name="NewTabLabel" Text="Nouvel onglet" Margin="11,0,0,0"
+                                                       FontSize="13" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource TextMain}"/>
+                                        </DockPanel>
+                                    </Button>
+                                </StackPanel>
                             </ScrollViewer>
                         </DockPanel>
                     </Border>

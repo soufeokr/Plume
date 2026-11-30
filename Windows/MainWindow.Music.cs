@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
@@ -124,7 +125,8 @@ public partial class MainWindow
             Uri.TryCreate(pageUrl, UriKind.Absolute, out var page) && page.Host == uri.Host)
             return false;
 
-        if (App.Settings.AdBlock && AdBlocker.IsBlocked(uri.Host)) return true;
+        if (App.Settings.AdBlock &&
+            AdBlocker.ShouldBlock(e.Request.Uri, uri.Host, TryHostOf(pageUrl), e.ResourceContext)) return true;
 
         // Mode Éco : pas de pochettes ni de miniatures (le son, lui, passe toujours)
         if (App.Settings.MusicDataSaver && e.ResourceContext == CoreWebView2WebResourceContext.Image) return true;
@@ -206,7 +208,10 @@ public partial class MainWindow
     {
         bool playing = _music?.CoreWebView2?.IsDocumentPlayingAudio == true;
         // Barre d'accent sur l'icône : panneau ouvert ou musique en cours
-        MusicButton.Tag = _musicOpen || playing ? "on" : null;
+        MusicIcon.SetResourceReference(TextBlock.ForegroundProperty, _musicOpen || playing ? "Accent" : "TextDim");
+        MusicLabel.Text = playing ? "Musique en cours" : "Musique";
         MusicButton.ToolTip = playing ? "Musique en cours (Ctrl+Maj+M)" : "Musique (Ctrl+Maj+M)";
     }
+
+    static string? TryHostOf(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.Host : null;
 }

@@ -28,6 +28,23 @@ public static class Storage
     public static List<string> LoadSession() => Read<List<string>>(SessionFile) ?? new();
     public static void SaveSession(List<string> urls) => Write(SessionFile, urls);
 
+    // Nombre d'onglets épinglés (les premiers de la session)
+    static string PinnedFile => Path.Combine(Settings.Folder, "session-pinned.json");
+    public static int LoadPinnedCount() => Read<int>(PinnedFile);
+    public static void SavePinnedCount(int count) => Write(PinnedFile, count);
+
+    /// <summary>Icône d'un site, gardée pour les onglets pas encore ouverts (effacée avec les données de navigation).</summary>
+    public static string SiteIconPath(string host)
+    {
+        var hash = Convert.ToHexString(SHA1.HashData(Encoding.UTF8.GetBytes(host.ToLowerInvariant())))[..16];
+        return Path.Combine(IconFolder, "site-" + hash + ".png");
+    }
+
+    public static void ClearSiteIcons()
+    {
+        try { foreach (var f in Directory.EnumerateFiles(IconFolder, "site-*.png")) File.Delete(f); } catch { }
+    }
+
     public static string IconPathFor(string url)
     {
         Directory.CreateDirectory(IconFolder);

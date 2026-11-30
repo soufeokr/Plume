@@ -108,7 +108,12 @@ public partial class MainWindow : Window
         }
         else
         {
-            foreach (var url in session) await NewTab(url, activate: _tabs.Count == 0);
+            int pinned = Storage.LoadPinnedCount();
+            foreach (var url in session)
+            {
+                var tab = await NewTab(url, activate: _tabs.Count == 0);
+                if (_tabs.Count <= pinned) PinTab(tab, true);
+            }
             if (startArg != null) await NewTab(ToUrl(startArg));
         }
     }
@@ -117,8 +122,13 @@ public partial class MainWindow : Window
     {
         // Les onglets privés ne sont jamais enregistrés, ni aucun onglet si tout est effacé à la fermeture
         if (!_dataClearedOnExit)
-            Storage.SaveSession(App.Settings.ClearDataOnExit ? new List<string>() :
-                _tabs.Where(t => !t.IsPrivate).Select(t => t.Url).Where(u => u.StartsWith("http")).ToList());
+        {
+            var saved = App.Settings.ClearDataOnExit ? new List<BrowserTab>() :
+                _tabs.Where(t => !t.IsPrivate && t.Url.StartsWith("http")).ToList();
+            Storage.SaveSession(saved.Select(t => t.Url).ToList());
+            // Les onglets épinglés sont toujours en tête : on en garde le nombre
+            Storage.SavePinnedCount(saved.TakeWhile(t => t.IsPinned).Count());
+        }
         if (ClearDataBeforeClosing()) e.Cancel = true;
     }
 
@@ -127,7 +137,7 @@ public partial class MainWindow : Window
 
     // ───────────────────────── Onglets ─────────────────────────
 
-    async Task<BrowserTab> NewTab(string? url, bool activate = true, bool isPrivate = false)
+    async Task<BrowserTab> NewTab(string? url, bool activate = true, bool isPrivate = false, int? index = null)
     {
         var tab = new BrowserTab(isPrivate);
         tab.Changed += t => { if (t == _active) UpdateToolbar(); };
@@ -140,9 +150,11 @@ public partial class MainWindow : Window
         // Onglet en arrière-plan : son moteur web n'est créé que lorsqu'on l'ouvre (mémoire et réseau)
         if (url != null) tab.PendingUrl = url;
 
-        _tabs.Add(tab);
+        // À la fin de la liste, ou à la place demandée (« Nouvel onglet en dessous », « Dupliquer »)
+        _tabs.Insert(Math.Clamp(index ?? _tabs.Count, PinnedCount, _tabs.Count), tab);
         tab.SetCompact(TabsCompact);
-        TabStrip.Children.Add(tab.Header);
+        HookTabHeader(tab);
+        SyncTabStrips();
         WebHost.Children.Add(tab.WebView);
         tab.SetActive(false);
         if (activate) Select(tab);
@@ -156,6 +168,8 @@ public partial class MainWindow : Window
     /// <summary>Crée le moteur web d'un onglet (à son ouverture, ou quand il revient après un déchargement).</summary>
     async Task LoadTab(BrowserTab tab)
     {
+        // Listes de filtres prêtes avant la première page (attente courte au démarrage seulement)
+        await Task.WhenAny(AdBlocker.Ready, Task.Delay(3000));
         try
         {
             await tab.InitAsync(_env!);
@@ -201,7 +215,7 @@ public partial class MainWindow : Window
         }
 
         _tabs.RemoveAt(index);
-        TabStrip.Children.Remove(tab.Header);
+        SyncTabStrips();
         WebHost.Children.Remove(tab.WebView);
         tab.Dispose();
 
@@ -475,7 +489,7 @@ public partial class MainWindow : Window
         menu.Items.Add(new Separator());
         menu.Items.Add(new MenuItem
         {
-            Header = $"{AdBlocker.Count:N0} domaines dans la liste", IsEnabled = false,
+            Header = $"{AdBlocker.Count:N0} filtres actifs", IsEnabled = false,
         });
 
         menu.PlacementTarget = ShieldButton;
@@ -687,8 +701,12 @@ public partial class MainWindow : Window
         else if (ctrl && key == Key.W) { if (_active != null) CloseTab(_active); }
         else if ((ctrl && key == Key.L) || key == Key.F6) { AddressBar.Focus(); AddressBar.SelectAll(); }
         else if (ctrl && key == Key.Tab) CycleTab(shift ? -1 : 1);
+        else if (ctrl && !shift && key is Key.PageUp or Key.PageDown) CycleTab(key == Key.PageUp ? -1 : 1);
+        else if (ctrl && shift && key is Key.PageUp or Key.PageDown) MoveActiveTab(key == Key.PageUp ? -1 : 1);
+        else if (ctrl && !shift && key >= Key.D1 && key <= Key.D9) SelectTabByNumber(key - Key.D0);
+        else if (ctrl && !shift && key >= Key.NumPad1 && key <= Key.NumPad9) SelectTabByNumber(key - Key.NumPad0);
         else if (ctrl && key == Key.D) await ToggleFavorite();
-        else if (key == Key.F5 || (ctrl && key == Key.R)) _active?.WebView.CoreWebView2?.Reload();
+        else if (key == Key.F5 || (ctrl && key == Key.R)) _active?.Reload();
         else if (alt && key == Key.Left) _active?.WebView.CoreWebView2?.GoBack();
         else if (alt && key == Key.Right) _active?.WebView.CoreWebView2?.GoForward();
         else if (key == Key.Escape && _fullscreen) _ = _active?.WebView.CoreWebView2?.ExecuteScriptAsync("document.exitFullscreen()");

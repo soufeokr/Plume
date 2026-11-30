@@ -224,6 +224,7 @@ public partial class MainWindow
         {
             if (period == null) await profile.ClearBrowsingDataAsync(BrowsingData);
             else await profile.ClearBrowsingDataAsync(BrowsingData, DateTime.Now - period.Value, DateTime.Now);
+            Storage.ClearSiteIcons();
             _closedUrls.Clear();
             _active?.WebView.CoreWebView2?.Reload();
         }
@@ -248,6 +249,7 @@ public partial class MainWindow
         {
             try
             {
+                Storage.ClearSiteIcons();
                 var clear = profile.ClearBrowsingDataAsync(BrowsingData);
                 await Task.WhenAny(clear, Task.Delay(5000));
             }

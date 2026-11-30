@@ -13,7 +13,7 @@ using Microsoft.Web.WebView2.Wpf;
 namespace Plume;
 
 /// <summary>Un onglet : sa vue web, son en-tête dans la barre d'onglets et son compteur de blocage.</summary>
-public class BrowserTab
+public partial class BrowserTab
 {
     public const string StartHost = "plume.local";
 
@@ -74,6 +74,7 @@ public class BrowserTab
             {
                 _title.Text = host.StartsWith("www.") ? host[4..] : host;
                 Header.ToolTip = value;
+                if (Favicon == null) LoadCachedFavicon(host);
             }
             UpdateIcon();
         }
@@ -143,6 +144,17 @@ public class BrowserTab
         TextTrimming = TextTrimming.CharacterEllipsis,
     };
     readonly Button _close = new() { Content = "", FontSize = 9, Width = 20, Height = 20, ToolTip = "Fermer l'onglet (Ctrl+W)" };
+    readonly TextBlock _audio = new()
+    {
+        FontSize = 13, Width = 22, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+        Visibility = Visibility.Collapsed, Cursor = Cursors.Hand,
+    };
+    readonly Border _audioBadge = new()
+    {
+        Width = 12, Height = 12, CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 0, -7, -6),
+        HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
+        Visibility = Visibility.Collapsed,
+    };
     readonly Grid _row;
     readonly Grid _iconBox;
     bool _compact;
@@ -181,15 +193,31 @@ public class BrowserTab
         _iconBox.Children.Add(_pageIcon);
         _iconBox.Children.Add(_privateIcon);
         _iconBox.Children.Add(_spinner);
+        // Liste réduite : petit haut-parleur sur l'icône quand l'onglet joue du son
+        _audioBadge.SetResourceReference(Border.BackgroundProperty, "BgPanel");
+        _audioBadge.Child = new TextBlock
+        {
+            Text = "", FontSize = 8, FontFamily = _privateIcon.FontFamily,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+        };
+        _iconBox.Children.Add(_audioBadge);
+
+        // Son : haut-parleur cliquable (couper / rétablir), comme sur Brave
+        _audio.FontFamily = _privateIcon.FontFamily;
+        _audio.SetResourceReference(TextBlock.ForegroundProperty, "TextDim");
+        _audio.MouseLeftButtonDown += (_, e) => { ToggleMute(); e.Handled = true; };
 
         var grid = _row = new Grid { Margin = new Thickness(11, 0, 4, 0) };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(_title, 1);
-        Grid.SetColumn(_close, 2);
+        Grid.SetColumn(_audio, 2);
+        Grid.SetColumn(_close, 3);
         grid.Children.Add(_iconBox);
         grid.Children.Add(_title);
+        grid.Children.Add(_audio);
         grid.Children.Add(_close);
 
         // Comme sur Brave : l'onglet actif est un cadre arrondi plus clair que la barre
@@ -249,6 +277,8 @@ public class BrowserTab
     /// </summary>
     public void SetCompact(bool compact)
     {
+        // Onglet épinglé : toujours son icône seule
+        compact |= IsPinned;
         _compact = compact;
         Header.Width = compact ? 40 : double.NaN;
         Header.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
@@ -258,6 +288,45 @@ public class BrowserTab
         _title.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         UpdateHeader();
         UpdateIcon();
+        UpdateAudio();
+    }
+
+    // ───────── Épinglé, son, actualiser ─────────
+
+    /// <summary>Onglet épinglé : en haut de la liste, icône seule, gardé d'une session à l'autre.</summary>
+    public bool IsPinned { get; private set; }
+
+    public void SetPinned(bool pinned)
+    {
+        IsPinned = pinned;
+        SetCompact(_compact);
+    }
+
+    /// <summary>L'onglet joue du son en ce moment.</summary>
+    public bool IsPlayingAudio => WebView.CoreWebView2?.IsDocumentPlayingAudio == true;
+    public bool IsMuted => WebView.CoreWebView2?.IsMuted == true;
+
+    public void ToggleMute()
+    {
+        if (WebView.CoreWebView2 is { } core) core.IsMuted = !core.IsMuted;
+        UpdateAudio();
+    }
+
+    void UpdateAudio()
+    {
+        bool show = IsPlayingAudio || IsMuted;
+        _audio.Text = IsMuted ? "" : "";
+        _audio.ToolTip = IsMuted ? "Rétablir le son de l'onglet" : "Couper le son de l'onglet";
+        _audio.Visibility = show && !_compact ? Visibility.Visible : Visibility.Collapsed;
+        ((TextBlock)_audioBadge.Child).Text = _audio.Text;
+        _audioBadge.Visibility = show && _compact ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Recharge la page (ou la charge, si l'onglet a été déchargé).</summary>
+    public void Reload()
+    {
+        if (WebView.CoreWebView2 is { } core) core.Reload();
+        else if (_active) _ = EnsureLoadedAsync();
     }
 
     void UpdateIcon()
@@ -353,6 +422,7 @@ public class BrowserTab
         BlockedPopups = 0;
         _pendingUrl = url; // sans toucher au titre de la page
         UpdateIcon();
+        UpdateAudio();
         UpdateHeader();
         Changed?.Invoke(this);
     }
@@ -401,7 +471,7 @@ public class BrowserTab
             if (!InternalNavigationAllowed(core, e, fromPlume)) { e.Cancel = true; return; }
             if (HandleHttps(core, e)) return;
             if (_upgradedTo != null && e.Uri == _upgradedTo) { _upgradeNavId = e.NavigationId; _upgradedTo = null; }
-            if (!e.IsRedirected) { BlockedCount = 0; BlockedPopups = 0; }
+            if (!e.IsRedirected) { BlockedCount = 0; BlockedPopups = 0; _navigation++; }
             _pageHost = TryHost(e.Uri);
             IsLoading = true;
             UpdateIcon();
@@ -426,8 +496,12 @@ public class BrowserTab
             UpdateIcon();
             Changed?.Invoke(this);
         };
+        // Masque les emplacements de pub restés vides (BrowserTab.Cosmetic.cs)
+        core.DOMContentLoaded += (_, _) => _ = ApplyCosmeticAsync(core);
         core.SourceChanged += (_, _) => { _pageHost = TryHost(core.Source); UpdateIcon(); Changed?.Invoke(this); };
         core.HistoryChanged += (_, _) => Changed?.Invoke(this);
+        core.IsDocumentPlayingAudioChanged += (_, _) => UpdateAudio();
+        core.IsMutedChanged += (_, _) => UpdateAudio();
         core.DocumentTitleChanged += (_, _) =>
         {
             Title = string.IsNullOrWhiteSpace(core.DocumentTitle) ? "Sans titre" : core.DocumentTitle;
@@ -440,6 +514,14 @@ public class BrowserTab
         {
             // Pop-up ouverte par un script sans clic de l'utilisateur : bloquée
             if (!e.IsUserInitiated)
+            {
+                e.Handled = true;
+                BlockedPopups++;
+                Changed?.Invoke(this);
+                return;
+            }
+            // Pop-up ou pop-under vers une régie publicitaire, même après un clic
+            if (App.Settings.AdBlock && !AdBlocker.IsWhitelisted(_pageHost) && AdBlocker.ShouldBlockPopup(e.Uri, _pageHost))
             {
                 e.Handled = true;
                 BlockedPopups++;
@@ -543,11 +625,11 @@ public class BrowserTab
         if (!App.Settings.AdBlock) return;
         if (AdBlocker.IsWhitelisted(_pageHost)) return;
 
-        var host = TryHost(e.Request.Uri);
+        var url = e.Request.Uri;
+        var host = TryHost(url);
         if (host == null) return;
-        // On ne bloque jamais la page que l'utilisateur a demandée, seulement ce qu'elle charge
-        if (e.ResourceContext == CoreWebView2WebResourceContext.Document && host == _pageHost) return;
-        if (!AdBlocker.IsBlocked(host)) return;
+        // La page demandée elle-même n'est jamais bloquée, seulement ce qu'elle charge
+        if (!AdBlocker.ShouldBlock(url, host, _pageHost, e.ResourceContext)) return;
 
         e.Response = env.CreateWebResourceResponse(null, 403, "Blocked", "");
         BlockedCount++;
@@ -566,6 +648,14 @@ public class BrowserTab
                 // et échoue (0x80072EE4). On le copie d'abord en mémoire.
                 var memory = new MemoryStream();
                 await stream.CopyToAsync(memory);
+                // Gardée sur le disque pour afficher l'icône des onglets pas encore ouverts
+                if (!IsPrivate && _pageHost is { Length: > 0 } site)
+                    try
+                    {
+                        Directory.CreateDirectory(Storage.IconFolder);
+                        await File.WriteAllBytesAsync(Storage.SiteIconPath(site), memory.ToArray());
+                    }
+                    catch { }
                 memory.Position = 0;
                 var bmp = new BitmapImage();
                 bmp.BeginInit();
@@ -580,6 +670,26 @@ public class BrowserTab
         _icon.Source = Favicon;
         UpdateIcon();
         Changed?.Invoke(this);
+    }
+
+    void LoadCachedFavicon(string host)
+    {
+        if (IsPrivate) return;
+        try
+        {
+            var path = Storage.SiteIconPath(host);
+            if (!File.Exists(path)) return;
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.UriSource = new Uri(path);
+            bmp.DecodePixelWidth = 32;
+            bmp.EndInit();
+            bmp.Freeze();
+            Favicon = bmp;
+            _icon.Source = bmp;
+        }
+        catch { }
     }
 
     /// <summary>Enregistre l'icône actuelle en PNG (pour les favoris).</summary>

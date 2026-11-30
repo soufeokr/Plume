@@ -112,8 +112,6 @@
 
                         <Border Width="1" Height="20" Margin="5,0" Background="{DynamicResource Border}"/>
 
-                        <Button x:Name="MusicButton" Style="{StaticResource ToolButton}" Content="&#xE8D6;"
-                                ToolTip="Musique (Ctrl+Maj+M)" Click="MusicButton_Click"/>
                         <Button x:Name="DarkButton" Style="{StaticResource ToolButton}" Content="&#xE708;"
                                 Click="DarkButton_Click">
                             <Button.ContextMenu>
@@ -187,6 +185,7 @@
                      au survol ; ou liste toujours ouverte -->
                 <Border x:Name="TabBar" Background="{DynamicResource BgPanel}"
                         BorderBrush="{DynamicResource Border}" BorderThickness="0,0,1,0">
+                    <Grid>
                     <Border x:Name="TabAreaHost" Background="Transparent"
                             MouseEnter="TabArea_MouseEnter" MouseLeave="TabArea_MouseLeave">
                         <DockPanel x:Name="TabPanel">
@@ -194,6 +193,26 @@
                             <Button x:Name="PinTabsButton" DockPanel.Dock="Top" Style="{StaticResource FlatButton}"
                                     Width="34" Height="32" Margin="7,6,7,2" FontSize="15"
                                     HorizontalAlignment="Left" Content="&#xE8A0;" Click="PinTabsButton_Click"/>
+                            <!-- Lecteur de musique (MainWindow.Music.cs) -->
+                            <Button x:Name="MusicButton" DockPanel.Dock="Top" Style="{StaticResource TextButton}"
+                                    Margin="6,0,6,0" Height="36" HorizontalContentAlignment="Stretch"
+                                    ToolTip="Musique (Ctrl+Maj+M)" Click="MusicButton_Click">
+                                <DockPanel>
+                                    <TextBlock x:Name="MusicIcon" Text="&#xE8D6;" FontFamily="{StaticResource IconFont}"
+                                               FontSize="15" VerticalAlignment="Center" Foreground="{DynamicResource TextDim}"/>
+                                    <TextBlock x:Name="MusicShortcut" DockPanel.Dock="Right" Text="Ctrl Maj M"
+                                               FontSize="12" VerticalAlignment="Center" Margin="10,0,2,0"
+                                               Foreground="{DynamicResource TextDim}"/>
+                                    <TextBlock x:Name="MusicLabel" Text="Musique" Margin="10,0,0,0"
+                                               FontSize="13" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource TextMain}"/>
+                                </DockPanel>
+                            </Button>
+                            <Border DockPanel.Dock="Top" Height="1" Margin="10,6,10,4" Background="{DynamicResource Border}"/>
+                            <!-- Onglets épinglés : icônes en haut, comme sur Brave -->
+                            <WrapPanel x:Name="PinnedStrip" DockPanel.Dock="Top" Margin="4,0,4,0"/>
+                            <Border x:Name="PinnedSeparator" DockPanel.Dock="Top" Height="1" Margin="10,4,10,2"
+                                    Background="{DynamicResource Border}" Visibility="Collapsed"/>
                             <Button x:Name="NewTabButton" DockPanel.Dock="Bottom" Style="{StaticResource TextButton}"
                                     Margin="6,4,6,8" Height="36" HorizontalContentAlignment="Stretch"
                                     ToolTip="Nouvel onglet (Ctrl+T)" Click="NewTabButton_Click">
@@ -214,6 +233,14 @@
                             </ScrollViewer>
                         </DockPanel>
                     </Border>
+                    <!-- Bord droit : élargir ou rétrécir la liste ouverte -->
+                    <Thumb x:Name="TabResizer" Width="5" HorizontalAlignment="Right" Cursor="SizeWE"
+                           Visibility="Collapsed" DragDelta="TabResizer_DragDelta" DragCompleted="TabResizer_DragCompleted">
+                        <Thumb.Template>
+                            <ControlTemplate TargetType="Thumb"><Border Background="Transparent"/></ControlTemplate>
+                        </Thumb.Template>
+                    </Thumb>
+                    </Grid>
                 </Border>
 
                 <!-- Liste des onglets déployée au survol. Une fenêtre surgissante passe au-dessus de la

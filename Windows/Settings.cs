@@ -51,9 +51,11 @@ public class Settings
     /// <summary>Efface l'historique, les cookies et le cache à la fermeture de Plume.</summary>
     public bool ClearDataOnExit { get; set; } = false;
 
-    /// <summary>Liste de blocage au format hosts, mise à jour automatiquement chaque semaine.</summary>
-    public string BlocklistUrl { get; set; } =
-        "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext";
+    /// <summary>
+    /// Listes de filtres du bloqueur (format Adblock Plus / uBlock Origin, ou hosts), mises à jour
+    /// chaque semaine. Adresses en https seulement.
+    /// </summary>
+    public List<string> FilterLists { get; set; } = new(AdBlocker.DefaultLists);
 
     /// <summary>Domaines à bloquer en plus (ex. "exemple-pub.com").</summary>
     public List<string> ExtraBlockedDomains { get; set; } = new();
@@ -74,6 +76,9 @@ public class Settings
     /// et la liste se déploie quand la souris passe dessus.
     /// </summary>
     public bool TabsPinned { get; set; } = false;
+
+    /// <summary>Largeur de la liste des onglets déployée (réglable en tirant son bord droit).</summary>
+    public double TabsWidth { get; set; } = 250;
 
     /// <summary>Dossier pour lequel le paquet d'identité a été enregistré (géré par Plume).</summary>
     public string IdentityFolder { get; set; } = "";

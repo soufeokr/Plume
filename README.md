@@ -14,11 +14,11 @@ Plume utilise le moteur web déjà installé sur l'appareil (Edge WebView2 sur W
 | HTTPS automatique | Sites ouverts en HTTPS, avertissement si impossible | – |
 | Onglets inactifs | Mis en veille après 5 min, déchargés de la mémoire après 15 min | Mis en pause |
 | Session | Onglets rouverts au démarrage, sans moteur web tant qu'on ne les ouvre pas | Pareil |
-| Bloqueur de pubs | Bouclier avec compteur, désactivable par site | Pareil |
+| Bloqueur de pubs | Listes EasyList, EasyPrivacy et Liste FR (filtres d'adresse et d'apparence, comme uBlock Origin), désactivable par site | Par domaine, désactivable par site |
 | Protection anti-pistage | Mode « Strict » d'Edge en plus | – |
 | Favoris | Barre des favoris sous la barre d'adresse : logos des sites | Panneau qui glisse depuis la gauche |
 | Mode sombre | Thème sombre des sites, avec option pour tout assombrir | Option « Assombrir tous les sites » |
-| Pop-ups | Bloquées sauf si tu as cliqué | Pareil |
+| Pop-ups | Bloquées sauf si tu as cliqué ; pop-ups publicitaires bloquées même après un clic | Bloquées sauf si tu as cliqué |
 | Sites dangereux | Protection SmartScreen de Microsoft | Navigation sécurisée de Google |
 | Plein écran vidéo | ✓ | ✓ |
 | Téléchargements | ✓ | ✓ (dossier Téléchargements) |
@@ -56,7 +56,9 @@ Le fichier `Plume.exe` se trouve dans `bin/Release/net8.0-windows/win-x64/publis
 | Ctrl+Maj+Suppr | Effacer les données de navigation |
 | Ctrl+F | Rechercher dans la page |
 | Ctrl+ + / Ctrl+ − / Ctrl+0 | Zoomer / dézoomer / revenir à 100 % |
-| Ctrl+Tab / Ctrl+Maj+Tab | Onglet suivant / précédent |
+| Ctrl+Tab / Ctrl+Maj+Tab (ou Ctrl+PgSuiv / Ctrl+PgPréc) | Onglet suivant / précédent |
+| Ctrl+1 … Ctrl+8, Ctrl+9 | Aller à l'onglet n°1 … 8, au dernier |
+| Ctrl+Maj+PgPréc / PgSuiv | Monter / descendre l'onglet dans la liste |
 | Ctrl+L ou F6 | Barre d'adresse |
 | Ctrl+D | Ajouter ou retirer des favoris |
 | F5 ou Ctrl+R | Actualiser |
@@ -71,10 +73,19 @@ Le fichier `Plume.exe` se trouve dans `bin/Release/net8.0-windows/win-x64/publis
 ### Disposition
 Comme sur Brave : la barre d'outils et la barre des favoris occupent toute la largeur en haut, les onglets sont à gauche en dessous, la page à droite.
 
-À droite de la barre d'outils : le bouclier (pubs bloquées), l'étoile (favori), les extensions, puis **♪** (musique), la **lune** (mode sombre des sites) et le **menu ≡** : nouvel onglet (privé), thèmes, effacement des données, Plume sur Android, barre des favoris, Paramètres.
+À droite de la barre d'outils : le bouclier (pubs bloquées), l'étoile (favori), les extensions, puis la **lune** (mode sombre des sites) et le **menu ≡** : nouvel onglet (privé), thèmes, effacement des données, Plume sur Android, barre des favoris, Paramètres.
 
 ### Onglets et favoris
-Les **onglets** sont à gauche. La barre n'affiche que leurs icônes ; quand la souris s'en approche, la liste complète (titres, bouton fermer, « Nouvel onglet ») se déploie par-dessus la page, puis se replie quand la souris s'en va. Le bouton en haut de la barre (ou **Paramètres → Apparence → Toujours ouverte**) garde la liste déployée ; il la replie aussi.
+Les **onglets** sont à gauche et fonctionnent comme ceux de Brave :
+- la barre n'affiche que leurs icônes ; quand la souris s'en approche, la liste complète (titres, bouton fermer, « Nouvel onglet ») se déploie par-dessus la page, puis se replie quand la souris s'en va ;
+- le bouton en haut de la barre (ou **Paramètres → Apparence → Toujours ouverte**) garde la liste déployée, et la replie. Déployée, elle s'élargit ou se rétrécit en tirant son bord droit ;
+- **glisser-déposer** un onglet change sa place dans la liste ;
+- **clic droit** sur un onglet : nouvel onglet en dessous, actualiser, dupliquer, épingler, couper le son, fermer, fermer les autres, fermer ceux du dessous ;
+- les onglets **épinglés** restent en haut, en icônes seules, et reviennent à chaque lancement ;
+- un **haut-parleur** apparaît sur l'onglet qui joue du son : un clic le coupe ou le rétablit ;
+- un onglet pas encore ouvert garde l'icône de son site.
+
+Le **lecteur de musique** (♪, **Ctrl+Maj+M**) est en haut de la barre des onglets, et son panneau s'ouvre à gauche, à côté de la liste.
 
 Les **favoris** sont dans la barre sous l'adresse, en grands logos sans nom (étoile ou Ctrl+D pour en ajouter). Le nom et l'adresse s'affichent au survol. Ceux qui ne tiennent pas sont dans le menu **›** au bout de la barre. Clic droit sur un favori : l'ouvrir dans un onglet (privé), le renommer, le déplacer ou le supprimer. Ctrl+Maj+B masque ou affiche la barre.
 
@@ -117,7 +128,7 @@ Si tu refuses l'autorisation, Plume ne la redemande plus et fonctionne normaleme
 Pour tout retirer : désinstaller « Plume » depuis le menu Démarrer, puis supprimer le certificat « Plume – identité Windows » dans `certlm.msc` → Personnes autorisées → Certificats.
 
 ### Panneau Musique
-L'icône **♪** de la barre d'outils (ou **Ctrl+Maj+M**) ouvre un panneau avec YouTube Music, Deezer ou Spotify, comme le lecteur d'Opera.
+L'icône **♪** en haut de la barre des onglets (ou **Ctrl+Maj+M**) ouvre un panneau avec YouTube Music, Deezer ou Spotify, comme le lecteur d'Opera.
 - La musique **continue quand tu masques le panneau**. L'icône ♪ prend la couleur du thème tant que le son joue.
 - **Éco** (activé par défaut) : les pochettes et miniatures ne sont pas chargées. Il ne reste que le son.
 - **⏻** ferme complètement le lecteur pour libérer la mémoire. Le lecteur n'est créé qu'à la première ouverture.
@@ -141,6 +152,8 @@ Les Paramètres couvrent l'essentiel. Le fichier `%AppData%\Plume\settings.json`
 - `SuspendTabsAfterMinutes` : délai de mise en veille des onglets (0 = jamais)
 - `UnloadTabsAfterMinutes` : délai de déchargement des onglets (0 = jamais)
 - `ExtraBlockedDomains` : domaines à bloquer en plus
+- `FilterLists` : adresses des listes de filtres du bloqueur (https)
+- `TabsWidth` : largeur de la liste des onglets déployée
 - `RestoreSession` : rouvrir les onglets au démarrage
 - `MusicService` : `youtube`, `deezer` ou `spotify`
 - `MusicDataSaver` : mode Éco du lecteur (`true` ou `false`)
@@ -208,12 +221,20 @@ Ce que l'on obtient :
 
 ## Le bloqueur de pubs
 
-Il bloque les requêtes vers les domaines des régies publicitaires et des traqueurs. Il utilise :
-1. une liste de base intégrée (`blocklist-base.txt`),
-2. la liste de Peter Lowe (environ 3 500 domaines), téléchargée automatiquement chaque semaine,
-3. sur Windows, ta liste perso dans `%AppData%\Plume\blocklist-perso.txt` (un domaine par ligne).
+**Windows.** Plume lit les mêmes listes de filtres qu'Adblock Plus et uBlock Origin, téléchargées au premier lancement puis mises à jour chaque semaine (dans `%AppData%\Plume\filtres`) :
+- **EasyList** (pubs), **EasyPrivacy** (pisteurs), **Liste FR** (sites français) et la liste de Peter Lowe : environ 160 000 filtres ;
+- une liste de base intégrée (`blocklist-base.txt`), en attendant le premier téléchargement ;
+- ta liste perso dans `%AppData%\Plume\blocklist-perso.txt`, au même format (`||pub.exemple.com^`, `##.bandeau-pub`…) ou un domaine par ligne.
 
-**Limite :** ce blocage par domaine est très léger, mais moins complet que celui de Brave. Les pubs servies par le site lui-même passent encore.
+Deux sortes de filtres sont appliquées :
+1. **filtres d'adresse** : la requête n'est pas envoyée (régie, script, image, cadre…), avec les options des listes (tiers seulement, type de ressource, sites concernés) et leurs exceptions (`@@`). Les pop-ups vers une régie sont bloquées même après un clic ;
+2. **filtres d'apparence** : une fois la page chargée, Plume masque les emplacements de pub restés vides. Comme uBlock Origin, il n'envoie à la page que les règles utiles à ses éléments, pour ne pas l'alourdir.
+
+Pour rester léger, les domaines bloqués sont gardés sous forme d'empreintes : l'ensemble occupe environ 15 Mo de mémoire et se charge en moins d'une seconde, sans ralentir le démarrage. Sur [adblock-tester.com](https://adblock-tester.com/), Plume obtient 100/100.
+
+Les filtres à script (`+js(…)`), les redirections (`$redirect`) et les syntaxes étendues (`#?#`, `:has-text`) d'uBlock Origin ne sont pas pris en charge : ces filtres-là sont ignorés.
+
+**Android.** Le blocage se fait par domaine (liste de base et liste de Peter Lowe).
 
 ### Pubs YouTube (Windows)
 YouTube sert ses pubs depuis ses propres serveurs : le blocage par domaine ne les voit pas. Plume injecte donc un petit script (`Windows/youtube-adblock.js`) dans les pages YouTube, YouTube Music et les vidéos intégrées à d'autres sites :
@@ -235,7 +256,7 @@ logo/
   make-package-assets.ps1  logos du paquet d'identité, dans toutes les tailles
 Windows/
   MainWindow.xaml(.cs)   interface, onglets, raccourcis
-  MainWindow.Tabs.cs     onglets à gauche, liste déployée au survol
+  MainWindow.Tabs.cs     onglets à gauche (survol, épinglés, glisser-déposer, clic droit)
   MainWindow.Favorites.cs  barre des favoris
   MainWindow.Menu.cs     menu principal (≡)
   SettingsWindow.cs      fenêtre Paramètres
@@ -252,7 +273,8 @@ Windows/
   identity-priconfig.xml index des logos (resources.pri, copié avec Assets\ à côté de Plume.exe)
   app.manifest           relie Plume.exe à son paquet d'identité
   BrowserTab.cs          un onglet : vue web, bloqueur, icône, mise en veille
-  AdBlocker.cs           listes de blocage
+  AdBlocker.cs           bloqueur : listes de filtres (adresse et apparence)
+  BrowserTab.Cosmetic.cs filtres d'apparence appliqués à la page
   Settings.cs            réglages (settings.json)
   Favorites.cs           favoris et session
   App.xaml               styles (boutons, menus, info-bulles)

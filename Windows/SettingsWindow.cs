@@ -186,7 +186,7 @@ public class SettingsWindow : Window
         {
             Row("HTTPS automatique", "Ouvre les sites en HTTPS. S'ils ne le permettent pas, Plume affiche un avertissement avant de passer en HTTP.",
                 Switch(s.HttpsOnly, on => { s.HttpsOnly = on; s.Save(); })),
-            Row("Bloqueur de pubs et de pisteurs", $"{AdBlocker.Count:N0} domaines bloqués, liste mise à jour chaque semaine. Bloque aussi les pubs YouTube.",
+            Row("Bloqueur de pubs et de pisteurs", $"{AdBlocker.Count:N0} filtres (EasyList, EasyPrivacy, Liste FR), mis à jour chaque semaine. Bloque les pubs, les pisteurs, les pop-ups publicitaires, masque les emplacements vides, et bloque les pubs YouTube.",
                 Switch(s.AdBlock, async on =>
                 {
                     s.AdBlock = on;

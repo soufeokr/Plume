@@ -1,0 +1,44 @@
+# Compilation de la version GX (dossier gx-version/) sur les serveurs de GitHub.
+# À chaque push sur la branche version-gx-windows, ou à la demande (Actions → « Run workflow »).
+# Le Plume.exe est téléchargeable en bas de la page du build (« Artifacts »).
+
+name: Build GX
+
+on:
+  push:
+    branches: [version-gx-windows]
+    paths: ['gx-version/**', '.github/workflows/build-gx.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows (GX)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 8.0.x
+
+      # Un seul Plume.exe qui fonctionne sans installer .NET, avec le dossier start/
+      - name: Compilation
+        shell: pwsh
+        run: >
+          dotnet publish gx-version/Windows/Plume.csproj -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true -p:DebugType=none
+          -p:Version=0.0.${{ github.run_number }} -o publish
+
+      - name: Nettoyage
+        shell: pwsh
+        run: Remove-Item publish/*.xml -ErrorAction SilentlyContinue
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Plume-GX-windows
+          path: publish/
+          if-no-files-found: error

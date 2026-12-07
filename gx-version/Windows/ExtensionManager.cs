@@ -7,16 +7,23 @@ using Microsoft.Web.WebView2.Core;
 namespace Plume;
 
 /// <summary>
-/// Installe uBlock Origin Lite (la version « Manifest V3 » de uBlock Origin, seule acceptée
-/// par le moteur d'Edge) dans le profil de Plume, en la téléchargeant depuis GitHub au premier
-/// lancement. Elle est ensuite conservée et vérifiée une fois par semaine.
+/// Installe uBlock Origin dans le profil de Plume, en le téléchargeant depuis GitHub au premier
+/// lancement, puis le vérifie une fois par semaine. Edge retire peu à peu les extensions
+/// « Manifest V2 » : si le moteur installé les refuse, l'état affiché dans le menu du bouclier
+/// donne l'erreur, et le réglage UBlockEdition = "lite" bascule sur uBlock Origin Lite.
 /// </summary>
 public static class ExtensionManager
 {
-    const string ReleaseApi = "https://api.github.com/repos/uBlockOrigin/uBOL-home/releases/latest";
+    // uBlock Origin complet (Manifest V2) par défaut ; "lite" = uBlock Origin Lite (Manifest V3)
+    static bool Lite => App.Settings.UBlockEdition.Equals("lite", StringComparison.OrdinalIgnoreCase);
+    static string ReleaseApi => Lite
+        ? "https://api.github.com/repos/uBlockOrigin/uBOL-home/releases/latest"
+        : "https://api.github.com/repos/gorhill/uBlock/releases/latest";
+    static string AssetSuffix => Lite ? ".chromium.mv3.zip" : ".chromium.zip";
+    static string Slug => Lite ? "ubol" : "ubo";
 
-    static string Folder => Path.Combine(Settings.Folder, "extensions", "ubol");
-    static string VersionFile => Path.Combine(Settings.Folder, "extensions", "ubol-version.txt");
+    static string Folder => Path.Combine(Settings.Folder, "extensions", Slug);
+    static string VersionFile => Path.Combine(Settings.Folder, "extensions", Slug + "-version.txt");
 
     /// <summary>Message affiché dans le menu du bouclier.</summary>
     public static string Status { get; private set; } = "pas encore installé";
@@ -53,7 +60,7 @@ public static class ExtensionManager
             }
 
             IsInstalled = true;
-            Status = "actif (uBlock Origin Lite)";
+            Status = Lite ? "actif (uBlock Origin Lite)" : "actif (uBlock Origin)";
         }
         catch (Exception ex)
         {
@@ -101,7 +108,7 @@ public static class ExtensionManager
             foreach (var asset in doc.RootElement.GetProperty("assets").EnumerateArray())
             {
                 var name = asset.GetProperty("name").GetString() ?? "";
-                if (name.EndsWith(".chromium.mv3.zip", StringComparison.OrdinalIgnoreCase))
+                if (name.EndsWith(AssetSuffix, StringComparison.OrdinalIgnoreCase) && !name.Contains("mv3", StringComparison.OrdinalIgnoreCase))
                 {
                     url = asset.GetProperty("browser_download_url").GetString();
                     break;

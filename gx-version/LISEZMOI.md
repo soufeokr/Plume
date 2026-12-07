@@ -9,7 +9,7 @@ Plume utilise le moteur web déjà installé sur l'appareil (Edge WebView2 sur W
 | Onglets | Barre d'onglets en haut, épinglage, couper le son, rouvrir l'onglet fermé | Bouton avec le nombre d'onglets |
 | Onglets inactifs | Mis en veille après 5 min | Mis en pause |
 | Session | Onglets rouverts au démarrage, chargés seulement quand on les ouvre | Pareil |
-| Bloqueur de pubs | Bouclier avec compteur + **uBlock Origin Lite** installé automatiquement | Bloqueur par domaine, désactivable par site |
+| Bloqueur de pubs | Bouclier avec compteur + **uBlock Origin** installé automatiquement | Bloqueur par domaine, désactivable par site |
 | Protection anti-pistage | Mode « Strict » d'Edge en plus | – |
 | Favoris | Barre latérale à gauche (style Opera GX) | Panneau qui glisse depuis la gauche |
 | Mode sombre | Thème sombre des sites, avec option pour tout assombrir | Option « Assombrir tous les sites » |
@@ -93,10 +93,10 @@ Supprime le cache, l'historique, les cookies, les données de sites et les formu
 - **Onglets les plus gourmands** : mémoire de chaque onglet, avec boutons pour le décharger ou le fermer. Deux onglets d'un même site peuvent partager un processus, donc afficher la même valeur.
 - Les mesures ne tournent que lorsque la fenêtre est ouverte, ou toutes les 5 secondes si un limiteur est actif.
 
-### uBlock Origin Lite
-Au premier lancement, Plume télécharge **uBlock Origin Lite** depuis GitHub et l'installe dans son profil (il faut une connexion). Il est ensuite vérifié une fois par semaine. Son statut est visible dans le menu du bouclier, où tu peux aussi le désactiver.
+### uBlock Origin
+Au premier lancement, Plume télécharge **uBlock Origin** (la version complète, depuis GitHub) et l'installe dans son profil. Il faut une connexion. Il est ensuite vérifié une fois par semaine. Son statut est visible dans le menu du bouclier, où tu peux aussi le désactiver.
 
-**Pourquoi « Lite » et pas uBlock Origin complet ?** Le moteur d'Edge (WebView2) n'accepte plus les extensions de l'ancienne génération (Manifest V2), dont fait partie uBlock Origin classique. uBlock Origin Lite est la version officielle pour la nouvelle génération : elle bloque moins finement, mais elle fonctionne. Les pubs vidéo de YouTube passent encore en partie.
+**À savoir :** uBlock Origin complet est une extension de l'ancienne génération (Manifest V2), que Microsoft retire d'Edge. Plume demande à Edge de la tolérer, mais selon la version de WebView2 installée sur ton PC, elle peut être refusée. Dans ce cas le menu du bouclier affiche l'erreur. Mets alors `"UBlockEdition": "lite"` dans `settings.json` pour utiliser uBlock Origin Lite, qui fonctionne toujours mais bloque moins finement.
 
 ### Réglages avancés
 L'engrenage en bas de la barre latérale ouvre `%AppData%\Plume\settings.json` :
@@ -108,7 +108,8 @@ L'engrenage en bas de la barre latérale ouvre `%AppData%\Plume\settings.json` :
 - `RestoreSession` : rouvrir les onglets au démarrage
 - `MusicService` : `youtube` ou `deezer`
 - `MusicDataSaver` : mode Éco du lecteur (`true` ou `false`)
-- `UBlockExtension` : installer uBlock Origin Lite (`true` ou `false`)
+- `UBlockExtension` : installer uBlock Origin (`true` ou `false`)
+- `UBlockEdition` : `full` (par défaut) ou `lite`
 - `RamLimiter` / `RamLimitMb`, `CpuLimiter` / `CpuLimitPercent`, `NetworkLimiter` / `NetworkLimitKBps` : réglages de GX Control
 - `LowMemoryBackgroundTabs` : mode économe des onglets cachés
 - `CleanCacheOnExit` : vider le cache à la fermeture

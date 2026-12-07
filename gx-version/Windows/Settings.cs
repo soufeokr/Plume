@@ -31,8 +31,11 @@ public class Settings
     /// <summary>Bloqueur intégré (par domaine).</summary>
     public bool AdBlock { get; set; } = true;
 
-    /// <summary>uBlock Origin Lite, installé automatiquement comme extension.</summary>
+    /// <summary>uBlock Origin, installé automatiquement comme extension.</summary>
     public bool UBlockExtension { get; set; } = true;
+
+    /// <summary>"full" = uBlock Origin complet ; "lite" = uBlock Origin Lite (si le complet est refusé par Edge).</summary>
+    public string UBlockEdition { get; set; } = "full";
 
     /// <summary>Liste de blocage au format hosts, mise à jour automatiquement chaque semaine.</summary>
     public string BlocklistUrl { get; set; } =

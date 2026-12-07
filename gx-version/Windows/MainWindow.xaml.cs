@@ -48,7 +48,10 @@ public partial class MainWindow : Window
 
         try
         {
-            var args = App.Settings.ForceDarkAllSites ? "--enable-features=WebContentsForceDark" : "";
+            var args = App.Settings.ForceDarkAllSites ? "--enable-features=WebContentsForceDark " : "";
+            // uBlock Origin complet est une extension « Manifest V2 » : on demande à Edge de la tolérer
+            if (App.Settings.UBlockExtension && App.Settings.UBlockEdition != "lite")
+                args += "--disable-features=ExtensionManifestV2Unsupported,ExtensionManifestV2Disabled";
             var options = new CoreWebView2EnvironmentOptions(args)
             {
                 EnableTrackingPrevention = true,
@@ -441,7 +444,7 @@ public partial class MainWindow : Window
         };
         menu.Items.Add(global);
 
-        var ubo = new MenuItem { Header = "uBlock Origin Lite", IsCheckable = true, IsChecked = App.Settings.UBlockExtension };
+        var ubo = new MenuItem { Header = "uBlock Origin", IsCheckable = true, IsChecked = App.Settings.UBlockExtension };
         ubo.Click += async (_, _) =>
         {
             App.Settings.UBlockExtension = ubo.IsChecked;
@@ -452,8 +455,8 @@ public partial class MainWindow : Window
             else await ExtensionManager.RemoveAsync(profile);
             MessageBox.Show(
                 ubo.IsChecked
-                    ? "uBlock Origin Lite est installé. Redémarre Plume pour qu'il soit actif partout."
-                    : "uBlock Origin Lite est retiré.", "Plume");
+                    ? "uBlock Origin est installé. Redémarre Plume pour qu'il soit actif partout."
+                    : "uBlock Origin est retiré.", "Plume");
         };
         menu.Items.Add(ubo);
 
@@ -477,7 +480,7 @@ public partial class MainWindow : Window
 
         menu.Items.Add(new Separator());
         menu.Items.Add(new MenuItem { Header = $"{AdBlocker.Count:N0} domaines dans la liste", IsEnabled = false });
-        menu.Items.Add(new MenuItem { Header = "uBlock Origin Lite : " + ExtensionManager.Status, IsEnabled = false });
+        menu.Items.Add(new MenuItem { Header = "uBlock Origin : " + ExtensionManager.Status, IsEnabled = false });
 
         menu.PlacementTarget = ShieldButton;
         menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;

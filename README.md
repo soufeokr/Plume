@@ -68,7 +68,10 @@ Le fichier `Plume.exe` se trouve dans `bin/Release/net8.0-windows/win-x64/publis
 | Ctrl+Maj+B | Afficher ou masquer la barre des favoris |
 | Ctrl+, | Paramètres |
 | Clic droit sur la lune | Assombrir tous les sites |
-| Ctrl+Maj+M | Ouvrir ou masquer le panneau Musique |
+| Ctrl+Maj+M | Ouvrir ou ranger le lecteur de musique |
+| Ctrl+J | Téléchargements |
+| Ctrl+Maj+K | GX Cleaner |
+| Ctrl+Maj+G | GX Control |
 
 ### Disposition
 Comme sur Brave : la barre d'outils et la barre des favoris occupent toute la largeur en haut, les onglets sont à gauche en dessous, la page à droite.
@@ -85,7 +88,7 @@ Les **onglets** sont à gauche et fonctionnent comme ceux de Brave :
 - un **haut-parleur** apparaît sur l'onglet qui joue du son : un clic le coupe ou le rétablit ;
 - un onglet pas encore ouvert garde l'icône de son site.
 
-Le **lecteur de musique** (♪, **Ctrl+Maj+M**) est en haut de la barre des onglets, et son panneau s'ouvre à gauche, à côté de la liste.
+Le **lecteur de musique** (♪, **Ctrl+Maj+M**) est en haut de la barre des onglets, et s'ouvre dans une fenêtre flottante, au-dessus de la page. En dessous : **Téléchargements**, **GX Cleaner** et **GX Control**, qui s'ouvrent de la même façon.
 
 Les **favoris** sont dans la barre sous l'adresse, en grands logos sans nom (étoile ou Ctrl+D pour en ajouter). Le nom et l'adresse s'affichent au survol. Ceux qui ne tiennent pas sont dans le menu **›** au bout de la barre. Clic droit sur un favori : l'ouvrir dans un onglet (privé), le renommer, le déplacer ou le supprimer. Ctrl+Maj+B masque ou affiche la barre.
 
@@ -128,7 +131,7 @@ Si tu refuses l'autorisation, Plume ne la redemande plus et fonctionne normaleme
 Pour tout retirer : désinstaller « Plume » depuis le menu Démarrer, puis supprimer le certificat « Plume – identité Windows » dans `certlm.msc` → Personnes autorisées → Certificats.
 
 ### Panneau Musique
-L'icône **♪** en haut de la barre des onglets (ou **Ctrl+Maj+M**) ouvre un panneau avec YouTube Music, Deezer ou Spotify, comme le lecteur d'Opera.
+L'icône **♪** en haut de la barre des onglets (ou **Ctrl+Maj+M**) ouvre une fenêtre flottante avec YouTube Music, Deezer ou Spotify, comme le lecteur d'Opera.
 - La musique **continue quand tu masques le panneau**. L'icône ♪ prend la couleur du thème tant que le son joue.
 - **Éco** (activé par défaut) : les pochettes et miniatures ne sont pas chargées. Il ne reste que le son.
 - **⏻** ferme complètement le lecteur pour libérer la mémoire. Le lecteur n'est créé qu'à la première ouverture.
@@ -140,6 +143,28 @@ L'icône **♪** en haut de la barre des onglets (ou **Ctrl+Maj+M**) ouvre un pa
 - **Deezer** : dans Paramètres → Audio, choisis la qualité la plus basse.
 - **Spotify** : le lecteur web propose peu de réglages de qualité. Avec un compte gratuit, ses pubs audio ne sont pas bloquées.
 - À titre indicatif, une heure de musique en qualité standard consomme environ **60 Mo**. Le mode Éco évite en plus les images.
+
+### Fonctions Opera GX
+**Fenêtres flottantes.** Musique, Téléchargements, GX Cleaner et GX Control s'ouvrent **au-dessus de la page, sans la pousser**. Elles se rangent quand tu cliques ailleurs (la musique continue). L'épingle de leur en-tête les garde ouvertes, et on les déplace par leur titre.
+
+**Style.** Police Bahnschrift (livrée avec Windows, proche de la police anguleuse d'Opera GX) et icônes vectorielles pour la barre d'outils, la barre des onglets et les menus GX.
+
+**Téléchargements.** Une petite fenêtre s'affiche quand un téléchargement démarre : progression, vitesse, temps restant, pause, reprise, annulation, ouverture du fichier ou du dossier. Un fichier qui existe déjà devient « nom (1) ». Dans `settings.json` : `DownloadFolder` (vide = dossier Téléchargements de Windows) et `AskWhereToSave`.
+
+**GX Cleaner.** Efface au choix le cache, l'historique, les cookies, les données des sites et les formulaires, et peut décharger les onglets cachés. Option « Nettoyer le cache à la fermeture » (garde l'historique et les connexions, contrairement à « Tout effacer à la fermeture »).
+
+**GX Control.**
+- **Limiteur de RAM** : au-delà de la limite, Plume décharge l'onglet caché le moins récemment utilisé (jamais un onglet qui joue du son, épinglé ou privé).
+- **Limiteur de processeur** : plafonne le processeur du navigateur. Si Windows refuse pour certains processus, la fenêtre l'indique.
+- **Limiteur de réseau** : limite le débit des pages (les gros téléchargements peuvent y échapper).
+- **Onglets en arrière-plan** : mode économe (moins de mémoire) et délai de mise en veille.
+- **Onglets les plus gourmands** : mémoire de chaque onglet, avec boutons pour le décharger ou le fermer.
+Les mesures ne tournent que quand la fenêtre est ouverte, ou toutes les 5 secondes si un limiteur est actif.
+
+### uBlock Origin
+Au premier lancement, Plume télécharge **uBlock Origin** depuis sa page GitHub officielle et l'installe comme extension (dans `%AppData%\Plume\Extensions\uBlock0`), puis le met à jour chaque semaine. Il s'ajoute au bloqueur intégré. Son état est affiché dans le menu du bouclier, où on peut aussi le désactiver. Son panneau s'ouvre depuis le bouton Extensions.
+
+**À savoir :** uBlock Origin complet est une extension de l'ancienne génération (Manifest V2), que Microsoft retire d'Edge. Plume demande au moteur de la tolérer, mais selon la version de WebView2 installée, elle peut être refusée : le menu du bouclier affiche alors « refusé par Edge ». Dans ce cas, mets `"UBlockEdition": "lite"` dans `settings.json` pour utiliser uBlock Origin Lite, qui bloque un peu moins finement.
 
 ### Réglages avancés
 Les Paramètres couvrent l'essentiel. Le fichier `%AppData%\Plume\settings.json` (bouton **Ouvrir settings.json** dans Paramètres → À propos) contient aussi :
@@ -260,7 +285,15 @@ Windows/
   MainWindow.Favorites.cs  barre des favoris
   MainWindow.Menu.cs     menu principal (≡)
   SettingsWindow.cs      fenêtre Paramètres
-  MainWindow.Music.cs    panneau Musique
+  MainWindow.Music.cs    lecteur de musique
+  MainWindow.Gx.cs       fenêtres flottantes, téléchargements, GX Cleaner, GX Control
+  FlyoutWindow.cs        fenêtre flottante
+  DownloadManager.cs     téléchargements (+ DownloadsPanel.cs)
+  CleanerPanel.cs        GX Cleaner
+  GxEngine.cs            mesures et limiteurs (+ ControlPanel.cs)
+  UBlock.cs              téléchargement de uBlock Origin
+  Icons.xaml, GxStyles.xaml  icônes vectorielles et styles GX
+  Native.cs, Ui.cs       appels Windows, petits outils d'interface
   MainWindow.Theme.cs    choix du thème
   MainWindow.Security.cs cadenas, onglets privés, effacement des données
   Theme.cs               les 8 thèmes et leur application

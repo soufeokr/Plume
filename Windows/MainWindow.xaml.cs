@@ -81,7 +81,10 @@ public partial class MainWindow : Window
 
         try
         {
-            var args = App.Settings.ForceDarkAllSites ? "--enable-features=WebContentsForceDark" : "";
+            var args = App.Settings.ForceDarkAllSites ? "--enable-features=WebContentsForceDark " : "";
+            // uBlock Origin complet est une extension « Manifest V2 », qu'Edge retire peu à peu : on lui demande de la tolérer
+            if (App.Settings.UBlockOrigin && !App.Settings.UBlockEdition.Equals("lite", StringComparison.OrdinalIgnoreCase))
+                args += "--disable-features=ExtensionManifestV2Unsupported,ExtensionManifestV2Disabled";
             var options = new CoreWebView2EnvironmentOptions(args)
             {
                 EnableTrackingPrevention = true,
@@ -98,6 +101,8 @@ public partial class MainWindow : Window
             Close();
             return;
         }
+
+        InitGx();
 
         var session = App.Settings.RestoreSession ? Storage.LoadSession() : new List<string>();
         var startArg = Environment.GetCommandLineArgs().Skip(1).FirstOrDefault();
@@ -129,7 +134,8 @@ public partial class MainWindow : Window
             // Les onglets épinglés sont toujours en tête : on en garde le nombre
             Storage.SavePinnedCount(saved.TakeWhile(t => t.IsPinned).Count());
         }
-        if (ClearDataBeforeClosing()) e.Cancel = true;
+        if (ClearDataBeforeClosing() || CleanCacheBeforeClosing()) { e.Cancel = true; return; }
+        foreach (var fly in _flyouts.Values) fly.Close();
     }
 
     static string HomeUrl(bool isPrivate = false) =>
@@ -186,7 +192,16 @@ public partial class MainWindow : Window
         tab.WebView.ZoomFactorChanged += (_, _) => { if (tab == _active) UpdateToolbar(); };
         // Les extensions doivent être prêtes avant le premier chargement de page
         // (pas d'extensions en navigation privée : elles pourraient garder une trace)
-        if (!tab.IsPrivate) await Extensions.LoadAsync(core.Profile);
+        if (!tab.IsPrivate)
+        {
+            // uBlock Origin : téléchargé au premier lancement (attente limitée si la connexion est lente)
+            await Task.WhenAny(UBlock.EnsureAsync(), Task.Delay(20000));
+            await Extensions.LoadAsync(core.Profile);
+        }
+        // Téléchargements, mode économe et limiteur réseau (GX Control)
+        _downloads.Hook(core);
+        tab.ApplyBackgroundMode();
+        if (App.Settings.NetworkLimiter) _ = tab.ApplyNetworkLimitAsync();
         core.ContainsFullScreenElementChanged += (_, _) => SetFullscreen(core.ContainsFullScreenElement);
         if (tab == _active) UpdateToolbar();
     }
@@ -264,7 +279,7 @@ public partial class MainWindow : Window
         if (!AddressBar.IsKeyboardFocused) AddressBar.Text = tab.Url;
         BackButton.IsEnabled = core?.CanGoBack == true;
         ForwardButton.IsEnabled = core?.CanGoForward == true;
-        ReloadButton.Content = tab.IsLoading ? "" : "";
+        ReloadIcon.SetResourceReference(System.Windows.Shapes.Path.DataProperty, tab.IsLoading ? "I_Close" : "I_Reload");
         ReloadButton.ToolTip = tab.IsLoading ? "Arrêter" : "Actualiser (F5)";
 
         bool whitelisted = AdBlocker.IsWhitelisted(HostOf(tab.Url));
@@ -273,7 +288,8 @@ public partial class MainWindow : Window
         ShieldIcon.Opacity = shieldOn ? 1 : 0.35;
 
         bool isFav = _favs.Any(f => f.Url == tab.Url);
-        StarButton.Content = isFav ? "" : "";
+        StarIcon.SetResourceReference(StyleProperty, isFav ? "IcoFill" : "Ico");
+        StarButton.SetResourceReference(ForegroundProperty, isFav ? "Accent" : "TextMain");
         StarButton.ToolTip = isFav ? "Retirer des favoris (Ctrl+D)" : "Ajouter aux favoris (Ctrl+D)";
         StarButton.IsEnabled = tab.Url != "";
 
@@ -486,11 +502,23 @@ public partial class MainWindow : Window
             menu.Items.Add(off);
         }
 
+        var ubo = new MenuItem { Header = "uBlock Origin", IsCheckable = true, IsChecked = App.Settings.UBlockOrigin };
+        ubo.Click += (_, _) =>
+        {
+            App.Settings.UBlockOrigin = ubo.IsChecked;
+            App.Settings.Save();
+            MessageBox.Show(ubo.IsChecked
+                ? "uBlock Origin sera téléchargé et installé au prochain démarrage de Plume."
+                : "uBlock Origin sera retiré au prochain démarrage de Plume.", "Plume");
+        };
+        menu.Items.Add(ubo);
+
         menu.Items.Add(new Separator());
         menu.Items.Add(new MenuItem
         {
             Header = $"{AdBlocker.Count:N0} filtres actifs", IsEnabled = false,
         });
+        menu.Items.Add(new MenuItem { Header = "uBlock Origin : " + UBlock.Status, IsEnabled = false });
 
         menu.PlacementTarget = ShieldButton;
         menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
@@ -577,7 +605,7 @@ public partial class MainWindow : Window
         // Une fenêtre sans bordure "déborde" de l'écran quand elle est agrandie : on compense
         // Pas de bordure quand la fenêtre occupe tout l'écran
         RootBorder.BorderThickness = WindowState == WindowState.Maximized || _fullscreen ? new Thickness(0) : new Thickness(1);
-        MaxButton.Content = WindowState == WindowState.Maximized ? "" : "";
+        MaxIcon.SetResourceReference(System.Windows.Shapes.Path.DataProperty, WindowState == WindowState.Maximized ? "I_Restore" : "I_Max");
     }
 
     void SetFullscreen(bool on)
@@ -586,14 +614,8 @@ public partial class MainWindow : Window
         _fullscreen = on;
 
         var chrome = on ? Visibility.Collapsed : Visibility.Visible;
-        // Le panneau Musique s'efface aussi pendant la vidéo plein écran (la musique continue)
-        if (_musicOpen)
-        {
-            MusicPanel.Visibility = chrome;
-            MusicSplitter.Visibility = chrome;
-            MusicCol.MinWidth = on ? 0 : MusicMinWidth;
-            MusicCol.Width = new GridLength(on ? 0 : Math.Max(MusicMinWidth, App.Settings.MusicPanelWidth));
-        }
+        // Les fenêtres flottantes (musique…) se rangent pendant la vidéo plein écran (la musique continue)
+        if (on) HideAllFlyouts();
         ToolRow.Height = new GridLength(on ? 0 : 46);
         if (on) CloseTabPopup();
         ApplyTabLayout();
@@ -688,6 +710,9 @@ public partial class MainWindow : Window
 
         bool handled = true;
         if (ctrl && shift && key == Key.M) await ToggleMusicPanel();
+        else if (ctrl && shift && key == Key.G) ToggleFlyout("control");
+        else if (ctrl && shift && key == Key.K) ToggleFlyout("cleaner");
+        else if (ctrl && !shift && key == Key.J) ToggleFlyout("downloads");
         else if (ctrl && shift && key == Key.N) await NewPrivateTab();
         else if (ctrl && shift && key == Key.Delete) ShowClearDataMenu();
         else if (ctrl && shift && key == Key.T) await ReopenClosedTab();

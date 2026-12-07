@@ -89,6 +89,40 @@ public class Settings
     /// <summary>L'autorisation administrateur pour l'identité Windows a été refusée : ne plus la demander.</summary>
     public bool IdentityDeclined { get; set; } = false;
 
+    /// <summary>uBlock Origin, téléchargé et installé automatiquement comme extension.</summary>
+    public bool UBlockOrigin { get; set; } = true;
+
+    /// <summary>"full" = uBlock Origin complet ; "lite" = uBlock Origin Lite (si Edge refuse le complet).</summary>
+    public string UBlockEdition { get; set; } = "full";
+
+    // ───── Téléchargements ─────
+
+    /// <summary>Vide = dossier Téléchargements de Windows.</summary>
+    public string DownloadFolder { get; set; } = "";
+
+    /// <summary>Demande où enregistrer chaque fichier.</summary>
+    public bool AskWhereToSave { get; set; } = false;
+
+    // ───── GX Control ─────
+
+    public bool RamLimiter { get; set; } = false;
+    public int RamLimitMb { get; set; } = 2048;
+
+    public bool CpuLimiter { get; set; } = false;
+    /// <summary>Part maximale du processeur (en %) que le navigateur peut utiliser.</summary>
+    public int CpuLimitPercent { get; set; } = 70;
+
+    public bool NetworkLimiter { get; set; } = false;
+    public int NetworkLimitKBps { get; set; } = 1000;
+
+    /// <summary>Les onglets cachés utilisent moins de mémoire.</summary>
+    public bool LowMemoryBackgroundTabs { get; set; } = true;
+
+    // ───── GX Cleaner ─────
+
+    /// <summary>Vide seulement le cache à la fermeture (garde historique et connexions).</summary>
+    public bool CleanCacheOnExit { get; set; } = false;
+
     /// <summary>Sites sur lesquels le bloqueur est désactivé.</summary>
     public List<string> AdBlockWhitelist { get; set; } = new();
 

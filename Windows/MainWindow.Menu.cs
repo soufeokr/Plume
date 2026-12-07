@@ -45,12 +45,27 @@ public partial class MainWindow
         menu.Items.Add(MenuEntry("", "Effacer les données de navigation…", "Ctrl+Maj+Suppr", ShowClearDataMenu));
         menu.Items.Add(MenuEntry("", "Plume sur Android…", "", OpenAndroidPopup));
         menu.Items.Add(new Separator());
+        menu.Items.Add(GxEntry("I_Download", "Téléchargements", "Ctrl+J", () => ToggleFlyout("downloads")));
+        menu.Items.Add(GxEntry("I_Broom", "GX Cleaner", "Ctrl+Maj+K", () => ToggleFlyout("cleaner")));
+        menu.Items.Add(GxEntry("I_Gauge", "GX Control", "Ctrl+Maj+G", () => ToggleFlyout("control")));
+        var reopen = GxEntry("I_Undo", "Rouvrir l'onglet fermé", "Ctrl+Maj+T", async () => await ReopenClosedTab());
+        reopen.IsEnabled = _closedUrls.Count > 0;
+        menu.Items.Add(reopen);
+        menu.Items.Add(new Separator());
         var favBar = MenuEntry("", "Barre des favoris", "Ctrl+Maj+B", ToggleFavoritesBar);
         favBar.IsCheckable = true;
         favBar.IsChecked = App.Settings.ShowFavoritesBar;
         menu.Items.Add(favBar);
         menu.Items.Add(MenuEntry("", "Paramètres", "Ctrl+,", OpenSettings));
         menu.IsOpen = true;
+    }
+
+    /// <summary>Entrée de menu avec une icône vectorielle (Icons.xaml).</summary>
+    MenuItem GxEntry(string iconKey, string header, string shortcut, Action action)
+    {
+        var item = new MenuItem { Header = header, InputGestureText = shortcut, Icon = Ui.Icon(iconKey, "IcoSm") };
+        item.Click += (_, _) => action();
+        return item;
     }
 
     MenuItem MenuEntry(string glyph, string header, string shortcut, Action action)

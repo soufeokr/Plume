@@ -3,6 +3,12 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              StartupUri="MainWindow.xaml">
     <Application.Resources>
+      <ResourceDictionary>
+        <ResourceDictionary.MergedDictionaries>
+            <!-- Icônes vectorielles et styles des fenêtres flottantes (GX) -->
+            <ResourceDictionary Source="Icons.xaml"/>
+            <ResourceDictionary Source="GxStyles.xaml"/>
+        </ResourceDictionary.MergedDictionaries>
 
         <!-- Couleurs par défaut (thème Rubis). Remplacées au démarrage et à chaque changement
              de thème par ThemeManager (Theme.cs) : toujours les utiliser en DynamicResource. -->
@@ -19,7 +25,8 @@
         <SolidColorBrush x:Key="Warning" Color="#FFA04D"/>
         <Color x:Key="ShadowColor">#AA000000</Color>
 
-        <FontFamily x:Key="UiFont">Segoe UI Variable Text, Segoe UI</FontFamily>
+        <!-- Style Opera GX : Bahnschrift (livrée avec Windows), police étroite et anguleuse -->
+        <FontFamily x:Key="UiFont">Bahnschrift, Segoe UI Variable Text, Segoe UI</FontFamily>
         <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
 
         <!-- Bouton plat (barre d'outils, menus) -->
@@ -368,5 +375,6 @@
             </Setter>
         </Style>
 
+      </ResourceDictionary>
     </Application.Resources>
 </Application>

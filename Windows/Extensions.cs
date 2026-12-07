@@ -53,7 +53,8 @@ public static class Extensions
                     if (id == Refused) continue;
                     installed.TryGetValue(id, out ext);
                 }
-                else if (!AskToInstall(dir))
+                // uBlock Origin, installé par Plume lui-même : pas de confirmation
+                else if (!UBlock.IsOwnFolder(dir) && !AskToInstall(dir))
                 {
                     // Refusée : on ne redemande pas (supprimer le dossier puis le remettre pour redemander)
                     index[dir] = Refused;
@@ -62,7 +63,20 @@ public static class Extensions
                 if (ext == null)
                 {
                     try { ext = await profile.AddBrowserExtensionAsync(dir); }
-                    catch (Exception ex) { Debug.WriteLine($"Extension {dir} : {ex.Message}"); continue; }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine($"Extension {dir} : {ex.Message}");
+                        if (UBlock.IsOwnFolder(dir)) UBlock.Status = "refusé par Edge : " + ex.Message;
+                        continue;
+                    }
+                    index[dir] = ext.Id;
+                }
+                // uBlock Origin mis à jour par Plume : on réinstalle la nouvelle version
+                if (UBlock.IsOwnFolder(dir) && UBlockUpdated(dir, ext))
+                {
+                    await TryAsync(ext.RemoveAsync());
+                    try { ext = await profile.AddBrowserExtensionAsync(dir); }
+                    catch (Exception ex) { UBlock.Status = "refusé par Edge : " + ex.Message; index.Remove(dir); continue; }
                     index[dir] = ext.Id;
                 }
                 Loaded.Add(new Info(ext.Id, ext.Name, ReadPopupPage(dir)));
@@ -74,6 +88,23 @@ public static class Extensions
         {
             Debug.WriteLine(ex);
         }
+    }
+
+    /// <summary>La version de uBlock Origin dans le dossier n'est plus celle installée dans le profil.</summary>
+    static bool UBlockUpdated(string dir, CoreWebView2BrowserExtension ext)
+    {
+        try
+        {
+            var stamp = Path.Combine(dir, ".plume-version");
+            var installed = Path.Combine(Settings.Folder, "ublock-installed.txt");
+            var current = File.Exists(stamp) ? File.ReadAllText(stamp).Trim() + "|" + ext.Id : "";
+            var previous = File.Exists(installed) ? File.ReadAllText(installed).Trim() : "";
+            if (current == "" || current == previous) return false;
+            // Première installation par Plume : rien à remplacer, on note la version
+            File.WriteAllText(installed, File.ReadAllText(stamp).Trim() + "|" + ext.Id);
+            return previous != "";
+        }
+        catch { return false; }
     }
 
     /// <summary>Valeur de l'index pour une extension que l'utilisateur a refusé d'installer.</summary>

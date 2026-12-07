@@ -347,9 +347,59 @@ public partial class BrowserTab
         _pageIcon.Text = IsInternalPage && PendingUrl == null ? "" : "";
     }
 
+    /// <summary>Onglet affiché en ce moment.</summary>
+    public bool IsActive => _active;
+
+    /// <summary>Dernière fois que l'onglet a été quitté (le limiteur de RAM décharge le plus ancien).</summary>
+    public DateTime LastActive { get; private set; } = DateTime.UtcNow;
+
+    /// <summary>Les onglets cachés utilisent moins de mémoire (GX Control → mode économe).</summary>
+    public void ApplyBackgroundMode()
+    {
+        var core = WebView.CoreWebView2;
+        if (core == null) return;
+        try
+        {
+            core.MemoryUsageTargetLevel = !_active && App.Settings.LowMemoryBackgroundTabs
+                ? CoreWebView2MemoryUsageTargetLevel.Low
+                : CoreWebView2MemoryUsageTargetLevel.Normal;
+        }
+        catch { }
+    }
+
+    bool _netLimited;
+
+    /// <summary>Limite de débit du limiteur réseau (GX Control).</summary>
+    public async Task ApplyNetworkLimitAsync()
+    {
+        var core = WebView.CoreWebView2;
+        if (core == null) return;
+        try
+        {
+            if (App.Settings.NetworkLimiter)
+            {
+                long bytesPerSecond = Math.Max(1, App.Settings.NetworkLimitKBps) * 1024L;
+                await core.CallDevToolsProtocolMethodAsync("Network.enable", "{}");
+                await core.CallDevToolsProtocolMethodAsync("Network.emulateNetworkConditions",
+                    $"{{\"offline\":false,\"latency\":0,\"downloadThroughput\":{bytesPerSecond},\"uploadThroughput\":{bytesPerSecond}}}");
+                _netLimited = true;
+            }
+            else if (_netLimited)
+            {
+                await core.CallDevToolsProtocolMethodAsync("Network.emulateNetworkConditions",
+                    "{\"offline\":false,\"latency\":0,\"downloadThroughput\":-1,\"uploadThroughput\":-1}");
+                await core.CallDevToolsProtocolMethodAsync("Network.disable", "{}");
+                _netLimited = false;
+            }
+        }
+        catch { }
+    }
+
     public void SetActive(bool active)
     {
+        if (_active && !active) LastActive = DateTime.UtcNow;
         _active = active;
+        ApplyBackgroundMode();
         UpdateHeader();
         WebView.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
 
@@ -414,6 +464,7 @@ public partial class BrowserTab
         if (parent != null) parent.Children.Insert(index, WebView);
 
         _loadTask = null;
+        _netLimited = false;
         _youTubeScriptId = null;
         _upgradedFrom = _upgradedTo = null;
         _upgradeNavId = 0;

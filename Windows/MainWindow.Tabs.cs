@@ -103,6 +103,20 @@ public partial class MainWindow
         MusicButton.Margin = compact ? new Thickness(0) : new Thickness(6, 0, 6, 0);
         MusicLabel.Visibility = MusicShortcut.Visibility = expanded;
 
+        // Boutons GX sous la musique : même disposition
+        foreach (var (button, label, shortcut) in new[]
+                 {
+                     (DownloadsButton, DownloadsLabel, DownloadsShortcut),
+                     (CleanerButton, CleanerLabel, CleanerShortcut),
+                     (ControlButton, ControlLabel, ControlShortcut),
+                 })
+        {
+            button.HorizontalAlignment = MusicButton.HorizontalAlignment;
+            button.HorizontalContentAlignment = MusicButton.HorizontalContentAlignment;
+            button.Margin = MusicButton.Margin;
+            label.Visibility = shortcut.Visibility = expanded;
+        }
+
         PinnedStrip.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
         TabScroll.VerticalScrollBarVisibility = compact ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Auto;
 

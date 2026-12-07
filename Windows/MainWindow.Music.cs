@@ -19,8 +19,6 @@ public partial class MainWindow
         ["spotify"] = "https://open.spotify.com/",
     };
 
-    const double MusicMinWidth = 320;
-
     WebView2? _music;
     bool _musicOpen;
     string? _musicYouTubeScriptId;
@@ -31,17 +29,21 @@ public partial class MainWindow
 
     async Task ToggleMusicPanel()
     {
-        if (_musicOpen) HideMusicPanel();
-        else await ShowMusicPanel();
+        if (_flyouts.TryGetValue("music", out var fly))
+        {
+            if (fly.IsVisible) { HideMusicPanel(); return; }
+            // Le clic sur le bouton vient de ranger la fenêtre (elle a perdu le focus) : on ne la rouvre pas
+            if ((DateTime.UtcNow - fly.HiddenAt).TotalMilliseconds < 300) return;
+        }
+        await ShowMusicPanel();
     }
 
+    /// <summary>Le lecteur s'ouvre dans une fenêtre flottante, au-dessus de la page (sans la pousser).</summary>
     async Task ShowMusicPanel()
     {
+        if (_fullscreen) return;
         _musicOpen = true;
-        MusicPanel.Visibility = Visibility.Visible;
-        MusicSplitter.Visibility = Visibility.Visible;
-        MusicCol.MinWidth = MusicMinWidth;
-        MusicCol.Width = new GridLength(Math.Max(MusicMinWidth, App.Settings.MusicPanelWidth));
+        ShowFlyout("music");
         UpdateMusicHeader();
         UpdateMusicIndicator();
 
@@ -49,21 +51,12 @@ public partial class MainWindow
         if (_music == null) await StartMusic();
     }
 
-    /// <summary>Masque le panneau. La musique continue de jouer.</summary>
+    /// <summary>Range la fenêtre. La musique continue de jouer.</summary>
     void HideMusicPanel()
     {
         _musicOpen = false;
-        MusicPanel.Visibility = Visibility.Collapsed;
-        MusicSplitter.Visibility = Visibility.Collapsed;
-        MusicCol.MinWidth = 0;
-        MusicCol.Width = new GridLength(0);
+        if (_flyouts.TryGetValue("music", out var fly) && fly.IsVisible) fly.Hide();
         UpdateMusicIndicator();
-    }
-
-    void MusicSplitter_DragCompleted(object sender, DragCompletedEventArgs e)
-    {
-        App.Settings.MusicPanelWidth = MusicCol.ActualWidth;
-        App.Settings.Save();
     }
 
     // ───────── Lecteur ─────────

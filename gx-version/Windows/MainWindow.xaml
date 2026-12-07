@@ -1,0 +1,203 @@
+<Window x:Class="Plume.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Plume" Width="1280" Height="800" MinWidth="720" MinHeight="420"
+        WindowStartupLocation="CenterScreen"
+        WindowStyle="None" ResizeMode="CanResize"
+        Background="{DynamicResource BgDeep}"
+        FontFamily="{DynamicResource UIFont}"
+        Foreground="{DynamicResource TextMain}"
+        Loaded="Window_Loaded" Closing="Window_Closing"
+        StateChanged="Window_StateChanged" PreviewKeyDown="Window_PreviewKeyDown"
+        LocationChanged="Window_MovedOrResized" SizeChanged="Window_MovedOrResized">
+
+    <!-- Barre de titre personnalisée, comme Opera GX -->
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="38" ResizeBorderThickness="6" GlassFrameThickness="0"
+                      CornerRadius="0" UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
+
+    <Border x:Name="RootBorder">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="SideCol" Width="60"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- ===== Barre latérale (comme la barre d'Opera GX) ===== -->
+            <Border x:Name="Sidebar" Grid.Column="0" Background="{DynamicResource BgSide}"
+                    BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
+                <DockPanel LastChildFill="True">
+
+                    <!-- Logo -->
+                    <Border DockPanel.Dock="Top" Height="38">
+                        <Path Style="{StaticResource IcoLg}" Data="{StaticResource I_Logo}"
+                              TextElement.Foreground="{DynamicResource Accent}"
+                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+
+                    <!-- Outils : chacun ouvre une fenêtre flottante -->
+                    <StackPanel DockPanel.Dock="Top" Margin="0,6,0,0">
+                        <Button x:Name="MusicButton" Style="{StaticResource SideButton}"
+                                ToolTip="Musique (Ctrl+Maj+M)" Click="MusicButton_Click">
+                            <Grid>
+                                <Path Style="{StaticResource Ico}" Data="{StaticResource I_Music}"/>
+                                <Ellipse x:Name="MusicDot" Width="8" Height="8" Margin="0,-4,-6,0"
+                                         HorizontalAlignment="Right" VerticalAlignment="Top"
+                                         Fill="{DynamicResource Accent}" Visibility="Collapsed"/>
+                            </Grid>
+                        </Button>
+                        <Button x:Name="DownloadsButton" Style="{StaticResource SideButton}"
+                                ToolTip="Téléchargements (Ctrl+J)" Click="DownloadsButton_Click">
+                            <Grid>
+                                <Path Style="{StaticResource Ico}" Data="{StaticResource I_Download}"/>
+                                <Ellipse x:Name="DownloadDot" Width="8" Height="8" Margin="0,-4,-6,0"
+                                         HorizontalAlignment="Right" VerticalAlignment="Top"
+                                         Fill="{DynamicResource Accent}" Visibility="Collapsed"/>
+                            </Grid>
+                        </Button>
+                        <Button x:Name="CleanerButton" Style="{StaticResource SideButton}"
+                                ToolTip="GX Cleaner (Ctrl+Maj+Suppr)" Click="CleanerButton_Click">
+                            <Path Style="{StaticResource Ico}" Data="{StaticResource I_Broom}"/>
+                        </Button>
+                        <Button x:Name="ControlButton" Style="{StaticResource SideButton}"
+                                ToolTip="GX Control (Ctrl+Maj+G)" Click="ControlButton_Click">
+                            <Path Style="{StaticResource Ico}" Data="{StaticResource I_Gauge}"/>
+                        </Button>
+                        <Border Height="1" Margin="14,8" Background="{DynamicResource Line}"/>
+                    </StackPanel>
+
+                    <!-- Réglages en bas -->
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,0,0,8">
+                        <Button x:Name="DarkButton" Style="{StaticResource SideButton}" Click="DarkButton_Click">
+                            <Path Style="{StaticResource Ico}" Data="{StaticResource I_Moon}"/>
+                            <Button.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem x:Name="ForceDarkItem" Header="Assombrir tous les sites (redémarrage)"
+                                              IsCheckable="True" Click="ForceDarkItem_Click"/>
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                        </Button>
+                        <Button Style="{StaticResource SideButton}" ToolTip="Réglages avancés (settings.json)"
+                                Click="SettingsButton_Click">
+                            <Path Style="{StaticResource Ico}" Data="{StaticResource I_Sliders}"/>
+                        </Button>
+                    </StackPanel>
+
+                    <!-- Favoris -->
+                    <ScrollViewer VerticalScrollBarVisibility="Hidden">
+                        <StackPanel x:Name="FavPanel" Margin="0,2,0,6" HorizontalAlignment="Center"/>
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
+
+            <!-- ===== Zone principale ===== -->
+            <Grid Grid.Column="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition x:Name="TabRow" Height="38"/>
+                    <RowDefinition x:Name="ToolRow" Height="48"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <!-- Onglets + boutons de fenêtre -->
+                <Grid Grid.Row="0" Background="{DynamicResource BgDeep}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Orientation="Horizontal" Margin="8,0,0,0" HorizontalAlignment="Left">
+                        <ScrollViewer x:Name="TabScroll" HorizontalScrollBarVisibility="Hidden"
+                                      VerticalScrollBarVisibility="Disabled"
+                                      PreviewMouseWheel="TabScroll_PreviewMouseWheel">
+                            <StackPanel x:Name="TabStrip" Orientation="Horizontal"/>
+                        </ScrollViewer>
+                        <Button Style="{StaticResource FlatButton}" Width="30" Height="30" Margin="2,6,0,0"
+                                ToolTip="Nouvel onglet (Ctrl+T)" Click="NewTabButton_Click"
+                                WindowChrome.IsHitTestVisibleInChrome="True">
+                            <Path Style="{StaticResource IcoSm}" Data="{StaticResource I_Plus}"/>
+                        </Button>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                        <Button Style="{StaticResource CaptionButton}" Click="Minimize_Click"
+                                WindowChrome.IsHitTestVisibleInChrome="True">
+                            <Path Style="{StaticResource IcoSm}" Data="{StaticResource I_Min}"/>
+                        </Button>
+                        <Button Style="{StaticResource CaptionButton}" Click="Maximize_Click"
+                                WindowChrome.IsHitTestVisibleInChrome="True">
+                            <Path x:Name="MaxIcon" Style="{StaticResource IcoSm}" Data="{StaticResource I_Max}"/>
+                        </Button>
+                        <Button Style="{StaticResource CloseCaptionButton}" Click="Close_Click"
+                                WindowChrome.IsHitTestVisibleInChrome="True">
+                            <Path Style="{StaticResource IcoSm}" Data="{StaticResource I_Close}"/>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Barre d'outils -->
+                <Border Grid.Row="1" Background="{DynamicResource BgPanel}" Padding="8,0">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="BackButton" Style="{StaticResource FlatButton}"
+                                    ToolTip="Précédent (Alt+←)" Click="Back_Click">
+                                <Path Style="{StaticResource Ico}" Data="{StaticResource I_Back}"/>
+                            </Button>
+                            <Button x:Name="ForwardButton" Style="{StaticResource FlatButton}"
+                                    ToolTip="Suivant (Alt+→)" Click="Forward_Click">
+                                <Path Style="{StaticResource Ico}" Data="{StaticResource I_Forward}"/>
+                            </Button>
+                            <Button x:Name="ReloadButton" Style="{StaticResource FlatButton}"
+                                    ToolTip="Actualiser (F5)" Click="Reload_Click">
+                                <Path x:Name="ReloadIcon" Style="{StaticResource Ico}" Data="{StaticResource I_Reload}"/>
+                            </Button>
+                            <Button Style="{StaticResource FlatButton}" ToolTip="Accueil" Click="Home_Click">
+                                <Path Style="{StaticResource Ico}" Data="{StaticResource I_Home}"/>
+                            </Button>
+                        </StackPanel>
+
+                        <Grid Grid.Column="1" Margin="8,0">
+                            <TextBox x:Name="AddressBar" Style="{StaticResource AddressBox}" Height="34"
+                                     KeyDown="AddressBar_KeyDown"
+                                     GotKeyboardFocus="AddressBar_GotKeyboardFocus"
+                                     PreviewMouseLeftButtonDown="AddressBar_PreviewMouseLeftButtonDown"/>
+                            <Path x:Name="AddressIcon" Style="{StaticResource IcoSm}" Data="{StaticResource I_Globe}"
+                                  TextElement.Foreground="{DynamicResource TextDim}"
+                                  HorizontalAlignment="Left" Margin="8,0,0,0" IsHitTestVisible="False"/>
+                        </Grid>
+
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                            <!-- Bouclier : compteur de pubs bloquées -->
+                            <Button x:Name="ShieldButton" Style="{StaticResource FlatButton}" Width="Auto"
+                                    Click="ShieldButton_Click" ToolTip="Bloqueur de pubs">
+                                <StackPanel Orientation="Horizontal" Margin="8,0">
+                                    <Path x:Name="ShieldIcon" Style="{StaticResource Ico}" Data="{StaticResource I_Shield}"
+                                          TextElement.Foreground="{DynamicResource Accent}"/>
+                                    <TextBlock x:Name="ShieldCount" Text="0" FontSize="12" Margin="6,0,0,0"
+                                               VerticalAlignment="Center" Foreground="{DynamicResource TextDim}"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="StarButton" Style="{StaticResource FlatButton}"
+                                    ToolTip="Ajouter aux favoris (Ctrl+D)" Click="Star_Click">
+                                <Path x:Name="StarIcon" Style="{StaticResource Ico}" Data="{StaticResource I_Star}"/>
+                            </Button>
+                            <Button x:Name="MenuButton" Style="{StaticResource FlatButton}" ToolTip="Menu"
+                                    Click="MenuButton_Click">
+                                <Path Style="{StaticResource Ico}" Data="{StaticResource I_Menu}"/>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Pages web : une vue par onglet, seule l'active est visible -->
+                <Grid x:Name="WebHost" Grid.Row="2" Background="{DynamicResource BgDeep}"/>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

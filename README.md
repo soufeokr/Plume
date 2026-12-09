@@ -100,6 +100,9 @@ Plume est fait pour consommer peu de mémoire vive :
 
 Les deux délais se règlent dans **Paramètres → Performances**.
 
+### Mettre à jour Plume
+**Paramètres → Mises à jour → Rechercher une mise à jour** : Plume interroge lui-même la dernière Release du dépôt, télécharge le zip, remplace ses fichiers (Plume.exe devient Plume.exe.old, supprimé au démarrage suivant) puis redémarre. Rien à ouvrir sur GitHub. Si une étape échoue, les anciens fichiers sont remis en place. Chaque push sur `main` publie une Release (`v0.0.<n°>`), un tag `v1.2.3` publie cette version. Plume doit se trouver dans un dossier où tu peux écrire (pas `Program Files`) ; une copie lancée depuis Visual Studio ne se met pas à jour. Un jeton GitHub en lecture seule est facultatif (utile seulement si le dépôt devient privé).
+
 ### Paramètres
 Le **menu ≡** → **Paramètres** (ou **Ctrl+,**) ouvre les Paramètres : démarrage et page d'accueil, moteur de recherche, thème et apparence, confidentialité (HTTPS, bloqueur, effacement des données), mise en veille des onglets, musique, extensions. Chaque changement s'applique tout de suite.
 

@@ -2,6 +2,8 @@
 #
 # - À chaque push sur main (et à la demande, onglet Actions → « Run workflow ») :
 #   compile Windows et Android. Les fichiers sont téléchargeables en bas de la page du build (« Artifacts »).
+#   Sur main, le build est aussi publié en Release (v0.0.<numéro du build>) : c'est là que le bouton
+#   « Mettre à jour » de Plume (Paramètres → Mises à jour) va chercher la dernière version.
 # - À chaque tag de version (ex. : git tag v1.0.0 puis git push origin v1.0.0) :
 #   compile aussi, puis publie une version sur la page Releases du dépôt.
 #

@@ -312,8 +312,8 @@ public class SettingsWindow : Window
         Section("", "Mises à jour",
             Card(
                 Row("Mettre à jour Plume", null, Stack(updateStatus, updateButton!), stacked: true),
-                Row("Accès au dépôt privé (jeton GitHub)",
-                    "À créer une seule fois sur GitHub : Settings → Developer settings → Fine-grained tokens, limité au dépôt Plume, droit « Contents : Read-only ». Il est enregistré chiffré par Windows et n'est envoyé qu'à api.github.com. Inutile si le dépôt est public.",
+                Row("Jeton GitHub (facultatif)",
+                    "Inutile tant que le dépôt de Plume est public. S'il devient privé : sur GitHub, Settings → Developer settings → Fine-grained tokens, limité au dépôt Plume, droit « Contents : Read-only ». Enregistré chiffré par Windows, envoyé uniquement à api.github.com.",
                     tokenInput, stacked: true)));
 
         // ───────── À propos ─────────

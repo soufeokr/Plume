@@ -17,6 +17,13 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // Relancé par la mise à jour : on attend que l'ancien Plume soit bien fermé (son cache, ses données)
+        var after = Array.IndexOf(e.Args, "--after-update");
+        if (after >= 0 && after + 1 < e.Args.Length && int.TryParse(e.Args[after + 1], out var oldPid))
+        {
+            try { System.Diagnostics.Process.GetProcessById(oldPid).WaitForExit(20000); } catch { /* déjà fermé */ }
+        }
+
         Settings = Settings.Load();
         Task.Run(Updater.Cleanup); // fichiers laissés par la mise à jour précédente
 

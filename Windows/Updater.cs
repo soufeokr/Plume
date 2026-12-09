@@ -23,8 +23,9 @@ public sealed record UpdateInfo(Version Version, string Tag, long AssetId, long 
 /// (Plume.exe → Plume.exe.old) puis en posant le nouveau fichier à sa place. Les fichiers .old sont
 /// supprimés au démarrage suivant. Si une étape échoue, tout est remis comme avant.
 ///
-/// Le dépôt est privé : GitHub exige alors un jeton d'accès en lecture seule (Paramètres → Mises à jour),
-/// conservé chiffré par Windows (même coffre que Plume Music). Un dépôt public n'en demande pas.
+/// Le dépôt est public : aucun jeton n'est nécessaire. Un jeton d'accès en lecture seule reste possible
+/// (Paramètres → Mises à jour) si le dépôt devient privé ou si GitHub limite les requêtes ; il est conservé
+/// chiffré par Windows (même coffre que Plume Music) et n'est envoyé qu'à api.github.com.
 /// </summary>
 public static class Updater
 {
@@ -93,7 +94,7 @@ public static class Updater
         if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
             if (!HasToken)
-                throw new InvalidOperationException("Le dépôt de Plume est privé : colle un jeton d'accès GitHub en lecture seule dans le champ ci-dessous (une seule fois).");
+                throw new InvalidOperationException("Impossible d'accéder aux versions de Plume sur GitHub (dépôt privé ou introuvable). Colle un jeton d'accès en lecture seule dans le champ ci-dessous.");
             if (response.StatusCode == HttpStatusCode.Forbidden && response.Headers.TryGetValues("x-ratelimit-remaining", out var left) && left.FirstOrDefault() == "0")
                 throw new InvalidOperationException("GitHub limite les requêtes pour l'instant. Réessaie dans une heure.");
             throw new InvalidOperationException("GitHub refuse ce jeton : il est invalide, expiré ou n'a pas le droit « Contents : lecture » sur le dépôt Plume.");
@@ -219,14 +220,11 @@ public static class Updater
         try { Directory.Delete(UpdateFolder, true); } catch { }
     }
 
-    /// <summary>Ferme Plume puis le relance quelques secondes plus tard (le temps que cette fenêtre se ferme).</summary>
+    /// <summary>Lance la nouvelle version : elle attend elle-même que cette instance soit fermée avant de démarrer.</summary>
     public static void Restart()
     {
         var exe = Path.Combine(AppContext.BaseDirectory, "Plume.exe");
-        Process.Start(new ProcessStartInfo("cmd.exe", $"/c ping -n 4 127.0.0.1 >nul & start \"\" \"{exe}\"")
-        {
-            CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden,
-        });
+        Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false, ArgumentList = { "--after-update", Environment.ProcessId.ToString() } });
     }
 
     /// <summary>Au démarrage : supprime les fichiers laissés par la mise à jour précédente.</summary>

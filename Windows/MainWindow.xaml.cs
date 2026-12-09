@@ -105,7 +105,7 @@ public partial class MainWindow : Window
         InitGx();
 
         var session = App.Settings.RestoreSession ? Storage.LoadSession() : new List<string>();
-        var startArg = Environment.GetCommandLineArgs().Skip(1).FirstOrDefault();
+        var startArg = Environment.GetCommandLineArgs().Skip(1).FirstOrDefault(a => !a.StartsWith("--"));
 
         if (session.Count == 0 && startArg == null)
         {

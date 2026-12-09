@@ -24,7 +24,7 @@ try {
     Write-Host "Version installée : $current"
 
     # 2) Dernière Release
-    $releases = Invoke-RestMethod "https://api.github.com/repos/$repo/releases?per_page=20" -Headers @{ 'User-Agent' = 'Plume-Updater' }
+    $releases = Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/$repo/releases?per_page=20" -Headers @{ 'User-Agent' = 'Plume-Updater' }
     $best = $null
     foreach ($rel in $releases) {
         if ($rel.draft) { continue }
@@ -42,7 +42,7 @@ try {
     if (Test-Path $work) { Remove-Item $work -Recurse -Force }
     New-Item -ItemType Directory $work | Out-Null
     $zip = Join-Path $work 'Plume.zip'
-    Invoke-WebRequest $best.asset.browser_download_url -OutFile $zip -Headers @{ 'User-Agent' = 'Plume-Updater' }
+    Invoke-WebRequest -UseBasicParsing $best.asset.browser_download_url -OutFile $zip -Headers @{ 'User-Agent' = 'Plume-Updater' }
     if ($best.asset.digest -like 'sha256:*') {
         $expected = $best.asset.digest.Substring(7)
         $actual = (Get-FileHash $zip -Algorithm SHA256).Hash

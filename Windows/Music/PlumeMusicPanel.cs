@@ -39,26 +39,34 @@ public sealed class MusicRow : INotifyPropertyChanged
     public Visibility ThumbVisibility => ShowThumb ? Visibility.Visible : Visibility.Collapsed;
 
     ImageSource? _thumb;
-    bool _thumbTried;
+    bool _thumbStarted;
 
-    /// <summary>Petite vignette, créée seulement quand la ligne est affichée (liste virtualisée).</summary>
+    /// <summary>
+    /// Petite vignette, téléchargée seulement quand la ligne est affichée (liste virtualisée). Le téléchargement passe par
+    /// Plume (et non par WPF, dont le cache Internet peut être indisponible) ; la vignette apparaît dès qu'elle est prête.
+    /// </summary>
     public ImageSource? Thumb
     {
         get
         {
-            if (_thumbTried) return _thumb;
-            _thumbTried = true;
-            if (ShowThumb && Uri.TryCreate(ThumbUrl, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps)
+            if (!ShowThumb) return null;
+            if (_thumb != null) return _thumb;
+            if ((_thumb = MusicImages.TryGet(ThumbUrl)) != null) return _thumb;
+            if (!_thumbStarted)
             {
-                var image = new BitmapImage();
-                image.BeginInit();
-                image.UriSource = uri;
-                image.DecodePixelWidth = 80; // décodée en petit : quelques Ko en mémoire
-                image.EndInit();
-                _thumb = image;
+                _thumbStarted = true;
+                _ = LoadThumbAsync();
             }
-            return _thumb;
+            return null;
         }
+    }
+
+    async Task LoadThumbAsync()
+    {
+        var image = await MusicImages.LoadAsync(ThumbUrl, 80);
+        if (image == null) return;
+        _thumb = image;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Thumb)));
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -1012,26 +1020,21 @@ public sealed class PlumeMusicPanel : Grid
         PlayingChanged?.Invoke();
     }
 
-    void UpdateCover(MusicTrack? current)
+    async void UpdateCover(MusicTrack? current)
     {
         string url = current != null && !App.Settings.MusicDataSaver ? current.Cover : "";
         if (url == _coverUrl) return;
         _coverUrl = url;
-        if (url != "" && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps)
-        {
-            var image = new BitmapImage();
-            image.BeginInit();
-            image.UriSource = uri;
-            image.DecodePixelWidth = 108;
-            image.EndInit();
-            _cover.Source = image;
-            _coverBox.Visibility = Visibility.Visible;
-        }
-        else
+        if (url == "")
         {
             _cover.Source = null;
             _coverBox.Visibility = Visibility.Collapsed;
+            return;
         }
+        var image = await MusicImages.LoadAsync(url, 108);
+        if (_coverUrl != url) return; // un autre titre est passé entre-temps
+        _cover.Source = image;
+        _coverBox.Visibility = image != null ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // ───────── File d'attente ─────────

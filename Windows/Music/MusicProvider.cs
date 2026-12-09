@@ -1,3 +1,7 @@
+using System.IO;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
 namespace Plume;
 
 /// <summary>Un service de musique dont on importe la bibliothèque (playlists, titres likés, artistes).</summary>

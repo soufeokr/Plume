@@ -8,6 +8,7 @@
             <!-- Icônes vectorielles et styles des fenêtres flottantes (GX) -->
             <ResourceDictionary Source="Icons.xaml"/>
             <ResourceDictionary Source="GxStyles.xaml"/>
+            <ResourceDictionary Source="MusicStyles.xaml"/>
         </ResourceDictionary.MergedDictionaries>
 
         <!-- Couleurs par défaut (thème Rubis). Remplacées au démarrage et à chaque changement

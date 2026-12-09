@@ -22,7 +22,7 @@ Plume utilise le moteur web déjà installé sur l'appareil (Edge WebView2 sur W
 | Sites dangereux | Protection SmartScreen de Microsoft | Navigation sécurisée de Google |
 | Plein écran vidéo | ✓ | ✓ |
 | Téléchargements | ✓ | ✓ (dossier Téléchargements) |
-| Lecteur de musique | Panneau YouTube Music / Deezer / Spotify, mode Éco | – |
+| Plume Music | Bibliothèque YouTube Music / Spotify / Deezer importée (playlists, likes, artistes), lecteur léger, fenêtre agrandissable ; ancien lecteur web en option | – |
 | Moteur de recherche | Brave Search par défaut, choix dans les Paramètres | Choix dans le menu ⋮ |
 | Paramètres | Fenêtre Paramètres (menu ≡ ou Ctrl+,) | Menu ⋮ |
 | Installer sur le téléphone | Menu ≡ → Plume sur Android : copie l'appli sur le téléphone branché en USB | – |
@@ -130,19 +130,25 @@ Si tu refuses l'autorisation, Plume ne la redemande plus et fonctionne normaleme
 
 Pour tout retirer : désinstaller « Plume » depuis le menu Démarrer, puis supprimer le certificat « Plume – identité Windows » dans `certlm.msc` → Personnes autorisées → Certificats.
 
-### Panneau Musique
-L'icône **♪** en haut de la barre des onglets (ou **Ctrl+Maj+M**) ouvre une fenêtre flottante avec YouTube Music, Deezer ou Spotify, comme le lecteur d'Opera.
-- La musique **continue quand tu masques le panneau**. L'icône ♪ prend la couleur du thème tant que le son joue.
-- **Éco** (activé par défaut) : les pochettes et miniatures ne sont pas chargées. Il ne reste que le son.
-- **⏻** ferme complètement le lecteur pour libérer la mémoire. Le lecteur n'est créé qu'à la première ouverture.
-- Le panneau se redimensionne en faisant glisser son bord droit.
-- Tu restes connecté à ton compte d'une session à l'autre.
+### Plume Music
+L'icône **♪** en haut de la barre des onglets (ou **Ctrl+Maj+M**) ouvre **Plume Music**, une fenêtre flottante qui affiche ta bibliothèque YouTube Music, Spotify ou Deezer **sans charger les sites** : la liste de tes playlists, titres likés et artistes est dessinée par Plume (liste virtualisée, mise en cache dans `%AppData%\Plume\music`), et la lecture passe par **un seul** petit lecteur local de quelques Ko, créé à la première lecture et fermé par le bouton ✕ de la barre de lecture.
 
-**Pour consommer le moins de données possible :**
-- **YouTube Music** : choisis « **Titre** » plutôt que « Vidéo » en haut du lecteur. Une vidéo consomme beaucoup plus que le son seul.
-- **Deezer** : dans Paramètres → Audio, choisis la qualité la plus basse.
-- **Spotify** : le lecteur web propose peu de réglages de qualité. Avec un compte gratuit, ses pubs audio ne sont pas bloquées.
-- À titre indicatif, une heure de musique en qualité standard consomme environ **60 Mo**. Le mode Éco évite en plus les images.
+**La fenêtre** se redimensionne en tirant ses bords, s'**agrandit sur toute la page** avec le bouton d'agrandissement (ou un double-clic sur son titre) et revient à sa taille avec Échap. Une fois agrandie ou redimensionnée, elle reste ouverte (elle ne se range plus d'elle-même) ; la taille choisie est retenue.
+
+**Connexions** (un service à la fois, au choix) :
+
+| Service | Import | Lecture |
+|---|---|---|
+| **Spotify** | playlists que tu possèdes, titres likés, artistes suivis | complète, **compte Premium requis** (Web Playback SDK) |
+| **YouTube Music** | tes playlists, vidéos likées, abonnements | complète, **vidéo visible** (règle de l'API YouTube : le lecteur n'est jamais masqué ni réduit sous 200×200 px) |
+| **Deezer** | playlists, titres et artistes favoris **publics** | **extraits de 30 s** (Deezer ne propose pas de lecteur officiel) |
+
+Rien n'est livré avec Plume : chaque service demande **ta propre clé** (gratuite). Plume Music affiche les étapes dans le service concerné. Les clés et les jetons de connexion sont chiffrés avec ton compte Windows (`%AppData%\Plume\music\auth.dat`, jamais dans `settings.json`). La connexion se fait dans **ton navigateur habituel** (Plume ne voit jamais ton mot de passe).
+- **Spotify** (Premium obligatoire pour créer l'app) : developer.spotify.com/dashboard → créer une app, cocher « Web API » et « Web Playback SDK », ajouter l'adresse de redirection `http://127.0.0.1:53682/callback`, copier le *Client ID*. Spotify limite une app en mode développeur à 5 comptes et, depuis février 2026, ne livre plus le contenu des playlists que tu ne possèdes pas (elles sont listées mais grisées).
+- **YouTube** : console.cloud.google.com → nouveau projet → activer « YouTube Data API v3 » → écran de consentement (Externe, ton adresse en utilisateur test, portée `youtube.readonly`, puis « En production » pour ne pas te reconnecter chaque semaine) → Identifiants → ID client OAuth « Application de bureau » → copier l'ID et le code secret. L'API officielle ne donne pas les « titres enregistrés » ni les artistes de la bibliothèque YouTube Music : tu obtiens tes playlists, tes vidéos likées et tes abonnements.
+- **Deezer** : Deezer ne crée plus de clés d'API pour les particuliers (depuis octobre 2025). Colle l'adresse de ton profil (`…/profile/123456`), après avoir rendu playlists et favoris publics dans les réglages de confidentialité de Deezer.
+
+**Éco** (activé par défaut) : pas de pochettes, seulement du texte. **Lecteur web** : l'ancien lecteur (les sites complets YouTube Music, Deezer et Spotify dans la fenêtre, avec leurs réglages) reste disponible en un clic, il n'est chargé que si tu l'ouvres. Le son continue quand la fenêtre est rangée et l'icône ♪ prend la couleur du thème tant qu'il joue.
 
 ### Fonctions Opera GX
 **Fenêtres flottantes.** Musique, Téléchargements, GX Cleaner et GX Control s'ouvrent **au-dessus de la page, sans la pousser**. Elles se rangent quand tu cliques ailleurs (la musique continue). L'épingle de leur en-tête les garde ouvertes, et on les déplace par leur titre.
@@ -285,7 +291,9 @@ Windows/
   MainWindow.Favorites.cs  barre des favoris
   MainWindow.Menu.cs     menu principal (≡)
   SettingsWindow.cs      fenêtre Paramètres
-  MainWindow.Music.cs    lecteur de musique
+  MainWindow.Music.cs    ancien lecteur web (onglet « Lecteur web » de Plume Music)
+  Music/                 Plume Music : PlumeMusicPanel (fenêtre), MusicPlayer + music-player.html (lecture),
+                         SpotifyProvider, YouTubeProvider, DeezerProvider (import), OAuthTools, MusicHttp (jetons chiffrés)
   MainWindow.Gx.cs       fenêtres flottantes, téléchargements, GX Cleaner, GX Control
   FlyoutWindow.cs        fenêtre flottante
   DownloadManager.cs     téléchargements (+ DownloadsPanel.cs)

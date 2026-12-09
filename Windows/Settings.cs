@@ -68,6 +68,20 @@ public class Settings
 
     public double MusicPanelWidth { get; set; } = 380;
 
+    // ───── Plume Music ─────
+
+    /// <summary>"library" = bibliothèque Plume Music (légère) ; "web" = ancien lecteur web (sites complets).</summary>
+    public string MusicMode { get; set; } = "library";
+
+    /// <summary>Dernier service ouvert dans la bibliothèque : "youtube", "spotify" ou "deezer".</summary>
+    public string MusicLibService { get; set; } = "youtube";
+
+    public double MusicVolume { get; set; } = 0.8;
+
+    /// <summary>Taille de la fenêtre Plume Music (réglable en tirant ses bords).</summary>
+    public double MusicWinWidth { get; set; } = 460;
+    public double MusicWinHeight { get; set; } = 720;
+
     /// <summary>Barre des favoris sous la barre d'adresse.</summary>
     public bool ShowFavoritesBar { get; set; } = true;
 

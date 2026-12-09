@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<!-- YouTube exige un Referer : https://plume.music/ est l'adresse virtuelle de cette page (voir MusicPlayer.cs) -->
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Plume Music</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  #yt { position: absolute; left: 0; top: 0; width: 100%; height: 100%; border: 0; }
+</style>
+</head>
+<body>
+<div id="yt"></div>
+<audio id="au" preload="auto"></audio>
+<script>
+(function () {
+  'use strict';
+  var wv = window.chrome.webview;
+  function send(o) { wv.postMessage(JSON.stringify(o)); }
+
+  var eng = '';               // moteur actif : 'yt' (YouTube), 'au' (extrait Deezer), 'sp' (Spotify)
+  var vol = 0.8;
+  var au = document.getElementById('au');
+
+  // ───── YouTube (lecteur officiel IFrame) ─────
+  var yt = null, ytWant = '', ytLoading = false;
+
+  function ytMessage(code) {
+    switch (code) {
+      case 2: return 'YouTube : identifiant de vidéo invalide.';
+      case 5: return 'YouTube : erreur du lecteur.';
+      case 100: return 'YouTube : vidéo introuvable ou privée.';
+      case 101: case 150: return 'YouTube : le propriétaire interdit la lecture hors de YouTube.';
+      case 153: return 'YouTube : lecteur refusé (en-tête Referer manquant).';
+      default: return 'YouTube : erreur ' + code + '.';
+    }
+  }
+
+  function ytPlay(id) {
+    stopOthers('yt');
+    eng = 'yt';
+    if (yt && yt.loadVideoById) { yt.loadVideoById(id); yt.setVolume(vol * 100); return; }
+    ytWant = id;
+    if (ytLoading) return;
+    ytLoading = true;
+    window.onYouTubeIframeAPIReady = function () {
+      yt = new YT.Player('yt', {
+        width: '100%', height: '100%', videoId: ytWant,
+        playerVars: { autoplay: 1, playsinline: 1, rel: 0, controls: 1, modestbranding: 1, enablejsapi: 1, origin: location.origin },
+        events: {
+          onReady: function (e) { e.target.setVolume(vol * 100); e.target.playVideo(); },
+          onStateChange: function (e) {
+            if (e.data === 0) send({ ev: 'ended' });
+            else if (e.data === 1) send({ ev: 'state', playing: true });
+            else if (e.data === 2) send({ ev: 'state', playing: false });
+          },
+          onError: function (e) { send({ ev: 'error', code: e.data, msg: ytMessage(e.data) }); }
+        }
+      });
+    };
+    loadScript('https://www.youtube.com/iframe_api', 'YouTube : impossible de charger le lecteur (réseau ?).');
+  }
+
+  // ───── Spotify (Web Playback SDK, compte Premium) ─────
+  var sp = null, spCb = null, spDevice = '', spLoading = false;
+  var lastPlaying = false, lastPos = 0, lastDur = 0;
+
+  function spInit() {
+    if (sp) { if (spDevice) send({ ev: 'sp_ready', device: spDevice }); return; }
+    if (spLoading) return;
+    spLoading = true;
+    window.onSpotifyWebPlaybackSDKReady = function () {
+      sp = new Spotify.Player({
+        name: 'Plume Music',
+        volume: vol,
+        getOAuthToken: function (cb) { spCb = cb; send({ ev: 'token' }); }
+      });
+      sp.addListener('ready', function (d) { spDevice = d.device_id; send({ ev: 'sp_ready', device: spDevice }); });
+      sp.addListener('not_ready', function () { spDevice = ''; });
+      sp.addListener('initialization_error', function (e) { send({ ev: 'error', msg: 'Spotify : lecteur indisponible (' + e.message + ').' }); });
+      sp.addListener('authentication_error', function (e) { send({ ev: 'error', msg: 'Spotify : connexion refusée (' + e.message + ').' }); });
+      sp.addListener('account_error', function () { send({ ev: 'error', msg: 'Spotify : la lecture demande un compte Premium.' }); });
+      sp.addListener('playback_error', function (e) { send({ ev: 'error', msg: 'Spotify : erreur de lecture (' + e.message + ').' }); });
+      sp.addListener('player_state_changed', function (st) {
+        if (!st) return;
+        var cur = st.track_window && st.track_window.current_track;
+        send({ ev: 'state', playing: !st.paused, uri: cur ? cur.uri : '' });
+      });
+      sp.connect();
+    };
+    loadScript('https://sdk.scdn.co/spotify-player.js', 'Spotify : impossible de charger le lecteur (réseau ?).');
+  }
+
+  // ───── Extraits Deezer (30 s) ─────
+  au.addEventListener('ended', function () { send({ ev: 'ended' }); });
+  au.addEventListener('play', function () { if (eng === 'au') send({ ev: 'state', playing: true }); });
+  au.addEventListener('pause', function () { if (eng === 'au' && !au.ended) send({ ev: 'state', playing: false }); });
+  au.addEventListener('error', function () { if (eng === 'au') send({ ev: 'error', msg: 'Deezer : extrait illisible.' }); });
+
+  // ───── Commun ─────
+  function loadScript(src, failure) {
+    var s = document.createElement('script');
+    s.src = src;
+    s.async = true;
+    s.onerror = function () { send({ ev: 'error', msg: failure }); };
+    document.head.appendChild(s);
+  }
+
+  function stopOthers(keep) {
+    try { if (keep !== 'yt' && yt && yt.pauseVideo) yt.pauseVideo(); } catch (e) {}
+    try { if (keep !== 'au') au.pause(); } catch (e) {}
+    try { if (keep !== 'sp' && sp) sp.pause(); } catch (e) {}
+  }
+
+  function toggle() {
+    if (eng === 'yt' && yt) { if (yt.getPlayerState() === 1) yt.pauseVideo(); else yt.playVideo(); }
+    else if (eng === 'au') { if (au.paused) au.play(); else au.pause(); }
+    else if (eng === 'sp' && sp) sp.togglePlay();
+  }
+
+  function seek(sec) {
+    if (eng === 'yt' && yt) yt.seekTo(sec, true);
+    else if (eng === 'au') au.currentTime = sec;
+    else if (eng === 'sp' && sp) sp.seek(sec * 1000);
+  }
+
+  function setVolume(v) {
+    vol = v;
+    try { if (yt && yt.setVolume) yt.setVolume(v * 100); } catch (e) {}
+    try { au.volume = v; } catch (e) {}
+    try { if (sp) sp.setVolume(v); } catch (e) {}
+  }
+
+  function stopAll() {
+    stopOthers('');
+    eng = '';
+  }
+
+  // Position de lecture, deux fois par seconde (seulement pendant la lecture)
+  setInterval(function () {
+    if (eng === 'yt' && yt && yt.getPlayerState && yt.getPlayerState() === 1) {
+      send({ ev: 'time', pos: yt.getCurrentTime(), dur: yt.getDuration() || 0 });
+    } else if (eng === 'au' && !au.paused) {
+      send({ ev: 'time', pos: au.currentTime, dur: isFinite(au.duration) ? au.duration : 0 });
+    } else if (eng === 'sp' && sp) {
+      sp.getCurrentState().then(function (st) {
+        if (!st) return;
+        var playing = !st.paused;
+        // Fin de la liste envoyée à Spotify : la lecture s'arrête à 0:00 sur le dernier titre
+        if (lastPlaying && !playing && st.position === 0 && lastDur > 0 && lastPos > lastDur - 2500) send({ ev: 'ended' });
+        lastPlaying = playing; lastPos = st.position; lastDur = st.duration;
+        if (playing) send({ ev: 'time', pos: st.position / 1000, dur: st.duration / 1000 });
+      });
+    }
+  }, 500);
+
+  wv.addEventListener('message', function (ev) {
+    var m;
+    try { m = JSON.parse(ev.data); } catch (e) { return; }
+    if (typeof m.vol === 'number') vol = m.vol;
+    switch (m.cmd) {
+      case 'yt': ytPlay(m.id); break;
+      case 'audio':
+        stopOthers('au'); eng = 'au';
+        au.src = m.url; au.volume = vol;
+        au.play().catch(function (e) { send({ ev: 'error', msg: 'Deezer : lecture impossible (' + e.message + ').' }); });
+        break;
+      case 'sp_init': spInit(); break;
+      case 'sp_mode': stopOthers('sp'); eng = 'sp'; lastPlaying = false; break;
+      case 'token': if (spCb) { var cb = spCb; spCb = null; cb(m.token); } break;
+      case 'toggle': toggle(); break;
+      case 'seek': seek(m.sec); break;
+      case 'volume': setVolume(m.v); break;
+      case 'stop': stopAll(); break;
+    }
+  });
+
+  send({ ev: 'ready' });
+})();
+</script>
+</body>
+</html>

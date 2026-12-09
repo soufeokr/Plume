@@ -39,9 +39,14 @@ public partial class MainWindow
         switch (key)
         {
             case "music":
-                // Le lecteur (défini dans MainWindow.xaml) quitte sa place cachée pour la fenêtre
+                // L'ancien lecteur web (défini dans MainWindow.xaml) quitte sa place cachée : il devient
+                // l'onglet « Lecteur web » de Plume Music
                 MusicParking.Child = null;
-                fly = new FlyoutWindow(this, "Musique", "I_Music", MusicPanel, 420, 680);
+                _musicPanel = new PlumeMusicPanel(MusicPanel, url => _ = NewTab(url), () => _ = ShowMusicPanel());
+                _musicPanel.WebModeChanged += web => { if (web) _ = EnsureWebMusicAsync(); };
+                _musicPanel.PlayingChanged += UpdateMusicIndicator;
+                fly = new FlyoutWindow(this, "Plume Music", "I_Music", _musicPanel,
+                    Math.Max(380, App.Settings.MusicWinWidth), Math.Max(500, App.Settings.MusicWinHeight), resizable: true);
                 break;
             case "downloads":
                 fly = new FlyoutWindow(this, "Téléchargements", "I_Download", new DownloadsPanel(_downloads), 400, 520);
@@ -56,10 +61,24 @@ public partial class MainWindow
                 break;
         }
 
+        fly.Area = WebHost;
+
         // L'icône de la barre des onglets s'allume quand sa fenêtre est ouverte
         fly.VisibilityChangedTo += visible =>
         {
-            if (key == "music") { _musicOpen = visible; UpdateMusicIndicator(); return; }
+            if (key == "music")
+            {
+                _musicOpen = visible;
+                UpdateMusicIndicator();
+                // On retient la taille choisie en tirant les bords (pas celle de la fenêtre agrandie)
+                if (!visible && fly.UserLayout && !fly.IsExpanded && fly.ActualWidth > 0)
+                {
+                    App.Settings.MusicWinWidth = fly.ActualWidth;
+                    App.Settings.MusicWinHeight = fly.ActualHeight;
+                    App.Settings.Save();
+                }
+                return;
+            }
             var icon = key switch { "downloads" => DownloadsIcon, "cleaner" => CleanerIcon, _ => ControlIcon };
             icon.SetResourceReference(TextBlock.ForegroundProperty, visible ? "Accent" : "TextDim");
         };

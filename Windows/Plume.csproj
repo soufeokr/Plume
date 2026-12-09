@@ -24,6 +24,7 @@
   <ItemGroup>
     <EmbeddedResource Include="blocklist-base.txt" LogicalName="Plume.blocklist-base.txt" />
     <EmbeddedResource Include="youtube-adblock.js" LogicalName="Plume.youtube-adblock.js" />
+    <EmbeddedResource Include="Music\music-player.html" LogicalName="Plume.music-player.html" />
   </ItemGroup>
 
   <ItemGroup>

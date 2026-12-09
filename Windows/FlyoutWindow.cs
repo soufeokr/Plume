@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Shell;
 
 namespace Plume;
 
@@ -16,19 +17,46 @@ public class FlyoutWindow : Window
 {
     bool _pinned;
     readonly Button _pinButton;
+    readonly Button? _expandButton;
+    readonly bool _resizable;
+    bool _expanded, _internalChange, _userLayout, _pinnedBeforeExpand;
+    Rect _normalBounds;
+
+    /// <summary>La zone (la page web) que la fenêtre recouvre quand elle est agrandie.</summary>
+    public FrameworkElement? Area { get; set; }
 
     /// <summary>Moment où la fenêtre a été masquée (sert à ignorer le clic qui la referme).</summary>
     public DateTime HiddenAt { get; private set; } = DateTime.MinValue;
     public bool IsPinned => _pinned;
+    public bool IsExpanded => _expanded;
+
+    /// <summary>La fenêtre a été déplacée ou redimensionnée à la main : sa place n'est plus recalculée.</summary>
+    public bool UserLayout => _userLayout;
     public event Action<bool>? VisibilityChangedTo;
 
-    public FlyoutWindow(Window owner, string title, string iconKey, UIElement content, double width, double height)
+    public FlyoutWindow(Window owner, string title, string iconKey, UIElement content, double width, double height,
+                        bool resizable = false)
     {
         Owner = owner;
         Width = width;
         Height = height;
         WindowStyle = WindowStyle.None;
-        ResizeMode = ResizeMode.NoResize;
+        _resizable = resizable;
+        ResizeMode = resizable ? ResizeMode.CanResize : ResizeMode.NoResize;
+        if (resizable)
+        {
+            MinWidth = 360;
+            MinHeight = 480;
+            // Bords de 6 px pour tirer la fenêtre ; pas de barre de titre système (la nôtre est dessinée plus bas)
+            WindowChrome.SetWindowChrome(this, new WindowChrome
+            {
+                CaptionHeight = 0,
+                ResizeBorderThickness = new Thickness(6),
+                GlassFrameThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(0),
+                UseAeroCaptionButtons = false,
+            });
+        }
         ShowInTaskbar = false;
         WindowStartupLocation = WindowStartupLocation.Manual;
         SetResourceReference(BackgroundProperty, "BgPanel");
@@ -48,13 +76,24 @@ public class FlyoutWindow : Window
         left.Children.Add(titleText);
 
         var right = new StackPanel { Orientation = Orientation.Horizontal };
+        if (resizable)
+        {
+            _expandButton = Ui.IconButton("I_Max", "Agrandir (double-clic sur le titre)", (_, _) => ToggleExpanded(), 26);
+            right.Children.Add(_expandButton);
+        }
         right.Children.Add(_pinButton);
         right.Children.Add(closeButton);
 
         var header = new Grid { Height = 40, Margin = new Thickness(14, 0, 8, 0), Background = Brushes.Transparent };
         header.Children.Add(left);
         header.Children.Add(new ContentControl { Content = right, HorizontalAlignment = HorizontalAlignment.Right });
-        header.MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) { try { DragMove(); } catch { } } };
+        header.MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ButtonState != MouseButtonState.Pressed) return;
+            if (_resizable && e.ClickCount == 2) { ToggleExpanded(); return; }
+            if (_expanded) return; // agrandie : on ne la déplace pas
+            try { DragMove(); } catch { }
+        };
 
         var divider = new Border { Height = 1 };
         divider.SetResourceReference(Border.BackgroundProperty, "Border");
@@ -77,7 +116,73 @@ public class FlyoutWindow : Window
             if (!IsVisible) HiddenAt = DateTime.UtcNow;
             VisibilityChangedTo?.Invoke(IsVisible);
         };
-        KeyDown += (_, e) => { if (e.Key == Key.Escape && !_pinned) Hide(); };
+        KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape) return;
+            if (_expanded) ToggleExpanded();
+            else if (!_pinned) Hide();
+        };
+
+        if (resizable)
+        {
+            // Tirer un bord = choisir sa taille : la fenêtre ne se range plus d'elle-même et garde sa place
+            SizeChanged += (_, _) =>
+            {
+                // Seul un glissement à la souris compte (pas un recalcul de place par Plume)
+                if (_internalChange || !IsLoaded || !IsVisible || Mouse.LeftButton != MouseButtonState.Pressed) return;
+                _userLayout = true;
+                if (_expanded)
+                {
+                    _expanded = false;
+                    UpdateExpandButton();
+                }
+                SetPinned(true);
+            };
+            LocationChanged += (_, _) =>
+            {
+                if (_internalChange || !IsLoaded || !IsVisible || _expanded || Mouse.LeftButton != MouseButtonState.Pressed) return;
+                _userLayout = true;
+                SetPinned(true);
+            };
+        }
+    }
+
+    /// <summary>Agrandit la fenêtre sur toute la page (et la ramène à sa taille d'avant au second appel).</summary>
+    public void ToggleExpanded()
+    {
+        if (!_resizable) return;
+        _internalChange = true;
+        try
+        {
+            if (!_expanded)
+            {
+                _normalBounds = new Rect(Left, Top, Width, Height);
+                _pinnedBeforeExpand = _pinned;
+                _expanded = true;
+                SetPinned(true); // elle recouvre la page : elle reste ouverte jusqu'à ce qu'on la réduise
+                if (Area != null) PlaceOver(Area);
+            }
+            else
+            {
+                _expanded = false;
+                MaxWidth = double.PositiveInfinity;
+                MaxHeight = double.PositiveInfinity;
+                Left = _normalBounds.Left;
+                Top = _normalBounds.Top;
+                Width = _normalBounds.Width;
+                Height = _normalBounds.Height;
+                SetPinned(_userLayout || _pinnedBeforeExpand);
+            }
+            UpdateExpandButton();
+        }
+        finally { _internalChange = false; }
+    }
+
+    void UpdateExpandButton()
+    {
+        if (_expandButton == null) return;
+        _expandButton.Content = Ui.Icon(_expanded ? "I_Restore" : "I_Max", "IcoSm");
+        _expandButton.ToolTip = _expanded ? "Réduire (Échap)" : "Agrandir (double-clic sur le titre)";
     }
 
     void SetPinned(bool pinned)
@@ -86,14 +191,36 @@ public class FlyoutWindow : Window
         _pinButton.SetResourceReference(Control.ForegroundProperty, pinned ? "Accent" : "TextMain");
     }
 
-    /// <summary>La place en haut à gauche de la zone donnée (la page web), à côté de la barre latérale.</summary>
+    /// <summary>
+    /// La place en haut à gauche de la zone donnée (la page web), à côté de la barre latérale.
+    /// Agrandie, elle recouvre toute la zone. Déplacée ou redimensionnée à la main, elle garde sa place.
+    /// </summary>
     public void PlaceOver(FrameworkElement area, double margin = 10)
     {
         var source = PresentationSource.FromVisual(area);
         if (source?.CompositionTarget == null) return;
         var topLeft = source.CompositionTarget.TransformFromDevice.Transform(area.PointToScreen(new Point(0, 0)));
-        Left = topLeft.X + margin;
-        Top = topLeft.Y + margin;
-        MaxHeight = Math.Max(300, area.ActualHeight - margin * 2);
+
+        bool before = _internalChange;
+        _internalChange = true;
+        try
+        {
+            if (_expanded)
+            {
+                MaxWidth = double.PositiveInfinity;
+                MaxHeight = double.PositiveInfinity;
+                Left = topLeft.X + margin;
+                Top = topLeft.Y + margin;
+                Width = Math.Max(MinWidth, area.ActualWidth - margin * 2);
+                Height = Math.Max(MinHeight, area.ActualHeight - margin * 2);
+            }
+            else if (!_userLayout)
+            {
+                Left = topLeft.X + margin;
+                Top = topLeft.Y + margin;
+                MaxHeight = Math.Max(300, area.ActualHeight - margin * 2);
+            }
+        }
+        finally { _internalChange = before; }
     }
 }

@@ -20,6 +20,7 @@ public partial class MainWindow
     };
 
     WebView2? _music;
+    PlumeMusicPanel? _musicPanel;
     bool _musicOpen;
     string? _musicYouTubeScriptId;
 
@@ -47,7 +48,12 @@ public partial class MainWindow
         UpdateMusicHeader();
         UpdateMusicIndicator();
 
-        // Le lecteur n'est créé qu'à la première ouverture : aucune donnée consommée avant
+        // Le lecteur web n'est créé que si on l'ouvre : la bibliothèque Plume Music n'en a pas besoin
+        if (_musicPanel?.WebMode == true) await EnsureWebMusicAsync();
+    }
+
+    async Task EnsureWebMusicAsync()
+    {
         if (_music == null) await StartMusic();
     }
 
@@ -199,7 +205,7 @@ public partial class MainWindow
 
     void UpdateMusicIndicator()
     {
-        bool playing = _music?.CoreWebView2?.IsDocumentPlayingAudio == true;
+        bool playing = _music?.CoreWebView2?.IsDocumentPlayingAudio == true || _musicPanel?.IsPlaying == true;
         // Barre d'accent sur l'icône : panneau ouvert ou musique en cours
         MusicIcon.SetResourceReference(TextBlock.ForegroundProperty, _musicOpen || playing ? "Accent" : "TextDim");
         MusicLabel.Text = playing ? "Musique en cours" : "Musique";

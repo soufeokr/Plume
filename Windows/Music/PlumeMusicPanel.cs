@@ -121,6 +121,20 @@ public sealed class PlumeMusicPanel : Grid
     readonly Button _shuffleButton;
     bool _userSeeking;
 
+    // File d'attente (liste de lecture)
+    readonly Grid _queueView = new() { Visibility = Visibility.Collapsed };
+    readonly ListBox _queueList = new();
+    readonly TextBlock _queueTitle = Ui.Text("File d'attente", 13, "TextMain", weight: FontWeights.SemiBold);
+    readonly TextBlock _queueCount = Ui.Text("", 11.5, "TextDim");
+    List<MusicRow> _queueRows = new();
+    List<MusicTrack>? _queueSource;
+    Button _queueButton = null!;
+
+    // Pochette du titre en cours
+    readonly Border _coverBox = new() { Width = 54, Height = 54, CornerRadius = new CornerRadius(8), ClipToBounds = true, Margin = new Thickness(0, 0, 12, 0), Visibility = Visibility.Collapsed };
+    readonly Image _cover = new() { Stretch = Stretch.UniformToFill };
+    string _coverUrl = "";
+
     public bool WebMode { get; private set; }
     public bool IsPlaying => _player.Playing;
 
@@ -153,6 +167,8 @@ public sealed class PlumeMusicPanel : Grid
         var content = new Grid();
         content.Children.Add(_library);
         content.Children.Add(_webHost);
+        BuildQueueView();
+        content.Children.Add(_queueView);
         SetRow(content, 1);
 
         BuildNowPlaying();
@@ -228,6 +244,9 @@ public sealed class PlumeMusicPanel : Grid
         App.Settings.Save();
         UpdateEcoButton();
         ShowList();
+        _coverUrl = "\u0000"; // force le rechargement de la pochette
+        UpdateCover(_player.Current);
+        RefreshQueue(true);
     }
 
     void UpdateEcoButton()
@@ -332,10 +351,15 @@ public sealed class PlumeMusicPanel : Grid
         _subHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _subTitle.Margin = new Thickness(10, 0, 10, 0);
         SetColumn(_subTitle, 1);
-        SetColumn(playAll, 2);
+        var shuffleAll = Ui.TextButton("Aléatoire", "GhostButton", (_, _) => PlayAll(shuffle: true));
+        shuffleAll.Height = 26;
+        var playButtons = new StackPanel { Orientation = Orientation.Horizontal };
+        playButtons.Children.Add(playAll);
+        playButtons.Children.Add(shuffleAll);
+        SetColumn(playButtons, 2);
         _subHeader.Children.Add(_backButton);
         _subHeader.Children.Add(_subTitle);
-        _subHeader.Children.Add(playAll);
+        _subHeader.Children.Add(playButtons);
         DockPanel.SetDock(_subHeader, Dock.Top);
 
         // Liste virtualisée
@@ -548,9 +572,11 @@ public sealed class PlumeMusicPanel : Grid
         }
     }
 
-    void PlayAll()
+    void PlayAll(bool shuffle = false)
     {
-        if (_visibleTracks.Count > 0) _ = _player.PlayAsync(_visibleTracks, 0);
+        if (_visibleTracks.Count == 0) return;
+        if (shuffle != _player.Shuffle) { _player.Shuffle = shuffle; UpdateShuffleButton(); }
+        _ = _player.PlayAsync(_visibleTracks, shuffle ? Random.Shared.Next(_visibleTracks.Count) : 0);
     }
 
     async Task OpenPlaylistAsync(MusicPlaylist playlist)
@@ -844,16 +870,28 @@ public sealed class PlumeMusicPanel : Grid
         _nowPlaying.SetResourceReference(Border.BorderBrushProperty, "Border");
         _nowPlaying.SetResourceReference(Border.BackgroundProperty, "BgPanel");
 
-        // Titre en cours et bouton Arrêter
+        // Pochette, titre en cours, file d'attente et bouton Arrêter
         var stop = Ui.IconButton("I_Close", "Arrêter la lecture (libère la mémoire)", (_, _) => _player.Shutdown(), 26);
+        _queueButton = Ui.IconButton("I_Menu", "Liste de lecture", (_, _) => ToggleQueue(), 30);
+        _queueButton.Margin = new Thickness(0, 0, 4, 0);
+        _coverBox.Child = _cover;
+        _coverBox.SetResourceReference(Border.BackgroundProperty, "BgInput");
+        _title.TextTrimming = TextTrimming.CharacterEllipsis;
+        _artist.TextTrimming = TextTrimming.CharacterEllipsis;
         var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         titles.Children.Add(_title);
         titles.Children.Add(_artist);
-        var head = new Grid { Margin = new Thickness(12, 8, 8, 0) };
+        var head = new Grid { Margin = new Thickness(12, 10, 8, 0) };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.Children.Add(_coverBox);
+        SetColumn(titles, 1);
         head.Children.Add(titles);
-        SetColumn(stop, 1);
+        SetColumn(_queueButton, 2);
+        head.Children.Add(_queueButton);
+        SetColumn(stop, 3);
         head.Children.Add(stop);
 
         // Barre de progression
@@ -966,8 +1004,119 @@ public sealed class PlumeMusicPanel : Grid
             _seek.Maximum = Math.Max(1, _player.Duration);
             _timeRight.Text = Time(_player.Duration);
         }
+        UpdateCover(current);
+        if (current == null) _queueView.Visibility = Visibility.Collapsed;
+        RefreshQueue(false);
+        UpdateQueueButton();
         MarkPlaying();
         PlayingChanged?.Invoke();
+    }
+
+    void UpdateCover(MusicTrack? current)
+    {
+        string url = current != null && !App.Settings.MusicDataSaver ? current.Cover : "";
+        if (url == _coverUrl) return;
+        _coverUrl = url;
+        if (url != "" && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps)
+        {
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.UriSource = uri;
+            image.DecodePixelWidth = 108;
+            image.EndInit();
+            _cover.Source = image;
+            _coverBox.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _cover.Source = null;
+            _coverBox.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    // ───────── File d'attente ─────────
+
+    void BuildQueueView()
+    {
+        _queueView.SetResourceReference(Panel.BackgroundProperty, "BgDeep");
+
+        var close = Ui.TextButton("Fermer", "GhostButton", (_, _) => ToggleQueue());
+        close.Height = 26;
+        var titles = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        titles.Children.Add(_queueTitle);
+        _queueCount.Margin = new Thickness(8, 0, 0, 0);
+        _queueCount.VerticalAlignment = VerticalAlignment.Center;
+        titles.Children.Add(_queueCount);
+        var header = new Grid { Margin = new Thickness(12, 4, 12, 8) };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.Children.Add(titles);
+        SetColumn(close, 1);
+        header.Children.Add(close);
+
+        _queueList.SetResourceReference(StyleProperty, "MusicList");
+        _queueList.ItemTemplate = (DataTemplate)Application.Current.FindResource("MusicRowTemplate");
+        _queueList.Margin = new Thickness(6, 0, 6, 6);
+        _queueList.PreviewMouseLeftButtonUp += (_, e) =>
+        {
+            if (e.OriginalSource is not DependencyObject source) return;
+            if (ItemsControl.ContainerFromElement(_queueList, source) is not ListBoxItem item || item.DataContext is not MusicRow row) return;
+            int index = _queueRows.IndexOf(row);
+            if (index >= 0) _ = _player.JumpAsync(index);
+        };
+
+        var dock = new DockPanel();
+        DockPanel.SetDock(header, Dock.Top);
+        dock.Children.Add(header);
+        dock.Children.Add(_queueList);
+        _queueView.Children.Add(dock);
+    }
+
+    void ToggleQueue()
+    {
+        if (_queueView.Visibility == Visibility.Visible) _queueView.Visibility = Visibility.Collapsed;
+        else if (_player.Queue.Count > 0)
+        {
+            _queueView.Visibility = Visibility.Visible;
+            RefreshQueue(true);
+        }
+        UpdateQueueButton();
+    }
+
+    void UpdateQueueButton() =>
+        _queueButton.Opacity = _queueView.Visibility == Visibility.Visible ? 1 : 0.65;
+
+    void RefreshQueue(bool force)
+    {
+        if (_queueView.Visibility != Visibility.Visible) return;
+        var queue = _player.Queue;
+        int current = _player.Index;
+
+        if (force || !ReferenceEquals(_queueSource, queue))
+        {
+            _queueSource = queue;
+            _queueRows = queue.Select((t, i) => new MusicRow
+            {
+                Title = t.Title,
+                Sub = t.Artist,
+                ThumbUrl = t.Cover,
+                Right = t.DurationSec > 0 ? $"{t.DurationSec / 60}:{t.DurationSec % 60:00}" : "",
+                Tag = t,
+                Playing = i == current,
+            }).ToList();
+            _queueList.ItemsSource = _queueRows;
+        }
+        else
+        {
+            for (int i = 0; i < _queueRows.Count; i++) _queueRows[i].Playing = i == current;
+        }
+
+        _queueCount.Text = queue.Count == 0 ? "" : $"{current + 1} / {queue.Count}" + (_player.Shuffle ? " · aléatoire" : "");
+        if (current >= 0 && current < _queueRows.Count)
+        {
+            var row = _queueRows[current];
+            Dispatcher.BeginInvoke(new Action(() => _queueList.ScrollIntoView(row)), System.Windows.Threading.DispatcherPriority.Loaded);
+        }
     }
 
     void OnProgress()

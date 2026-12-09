@@ -86,6 +86,15 @@ public sealed class MusicPlayer
         await StartCurrentAsync();
     }
 
+    /// <summary>Saute à un titre de la file d'attente actuelle, sans la remélanger.</summary>
+    public async Task JumpAsync(int index)
+    {
+        if (index < 0 || index >= Queue.Count) return;
+        Index = index;
+        _errorsInRow = 0;
+        await StartCurrentAsync();
+    }
+
     public async Task NextAsync(bool automatic = false)
     {
         if (Queue.Count == 0) return;

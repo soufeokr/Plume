@@ -12,10 +12,13 @@ namespace Plume;
 /// Plume Music lit donc ton profil PUBLIC avec l'API ouverte (sans clé, sans mot de passe) : playlists,
 /// titres favoris et artistes favoris, à condition qu'ils soient publics. La lecture se limite aux
 /// extraits de 30 secondes que Deezer fournit : il n'existe pas de lecteur officiel pour les titres entiers.
+/// « Se connecter avec mon compte » évite seulement de coller l'adresse du profil.
 /// </summary>
 public sealed class DeezerProvider : MusicProvider
 {
     const string Api = "https://api.deezer.com/";
+
+    static readonly HttpClient LoginHttp = new(new HttpClientHandler { UseCookies = false }) { Timeout = TimeSpan.FromSeconds(30) };
 
     string UserId => MusicAuth.Get("deezer.user");
 
@@ -34,9 +37,46 @@ public sealed class DeezerProvider : MusicProvider
         return Regex.IsMatch(input, @"^\d+$") ? input : "";
     }
 
+    public override string? BrowserLoginUrl => "https://www.deezer.com/login";
+
+    public override async Task<bool> HasBrowserSessionAsync() =>
+        (await MusicCookies.GetAsync("https://www.deezer.com/")).Any(c => c.Name == "arl");
+
+    /// <summary>
+    /// Connexion directe : une fois connecté à Deezer dans Plume, on lit son numéro d'utilisateur (comme le fait
+    /// le site) pour ne pas avoir à coller l'adresse du profil. L'import reste celui de l'API ouverte : il ne
+    /// voit que ce qui est public.
+    /// </summary>
+    async Task<string> UserIdFromSessionAsync(CancellationToken ct)
+    {
+        var deadline = DateTime.UtcNow.AddMinutes(5);
+        IReadOnlyList<(string Name, string Value)> cookies;
+        while ((cookies = await MusicCookies.GetAsync("https://www.deezer.com/")).All(c => c.Name != "arl"))
+        {
+            if (DateTime.UtcNow > deadline)
+                throw new MusicException("Connexion non terminée : connecte-toi sur Deezer dans l'onglet ouvert, puis réessaie.");
+            await Task.Delay(2000, ct);
+        }
+
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            "https://www.deezer.com/ajax/gw-light.php?method=deezer.getUserData&input=3&api_version=1.0&api_token=");
+        request.Headers.TryAddWithoutValidation("Cookie", string.Join("; ", cookies.Select(c => c.Name + "=" + c.Value)));
+        request.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36");
+        using var response = await LoginHttp.SendAsync(request, ct);
+        var text = await response.Content.ReadAsStringAsync(ct);
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            var id = doc.RootElement.S("results", "USER", "USER_ID");
+            if (id != "" && id != "0") return id;
+        }
+        catch (JsonException) { }
+        throw new MusicException("Deezer n'a pas donné ton numéro d'utilisateur : connexion non terminée ou interface modifiée. Utilise « Avancé » pour coller l'adresse de ton profil.");
+    }
+
     public override async Task ConnectAsync(string? input, CancellationToken ct)
     {
-        var id = ParseUserId(input ?? "");
+        var id = input == "login" ? await UserIdFromSessionAsync(ct) : ParseUserId(input ?? "");
         if (id == "")
             throw new MusicException("Colle l'adresse de ton profil Deezer (…/profile/123456) ou ton numéro d'utilisateur.");
 

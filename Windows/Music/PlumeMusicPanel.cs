@@ -710,16 +710,16 @@ public sealed class PlumeMusicPanel : Grid
             stack.Children.Add(login);
             stack.Children.Add(Para(provider.Key == "youtube"
                 ? "Un onglet de Plume s'ouvre sur YouTube Music : connecte-toi (si tu l'es déjà, c'est immédiat). Aucune clé à créer. Méthode non officielle : elle peut cesser de fonctionner si YouTube change son site."
-                : "Un onglet de Plume s'ouvre sur Deezer : connecte-toi (si tu l'es déjà, c'est immédiat). Aucune clé à créer, et tes playlists privées sont incluses. Méthode non officielle.", dim: true));
+                : "Un onglet de Plume s'ouvre sur Deezer : connecte-toi (si tu l'es déjà, c'est immédiat). Aucune clé à créer, et plus besoin de coller l'adresse de ton profil. L'import ne voit que ce qui est public : rends tes playlists et favoris publics dans les réglages de confidentialité de Deezer. Méthode non officielle.", dim: true));
 
             var advanced = new StackPanel { Visibility = Visibility.Collapsed };
-            var toggle = Ui.TextButton("Avancé : méthode officielle ▾", "GhostButton", (_, _) => { });
+            var toggle = Ui.TextButton("Avancé ▾", "GhostButton", (_, _) => { });
             toggle.HorizontalAlignment = HorizontalAlignment.Left;
             toggle.Click += (_, _) =>
             {
                 bool open = advanced.Visibility != Visibility.Visible;
                 advanced.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-                toggle.Content = open ? "Avancé : méthode officielle ▴" : "Avancé : méthode officielle ▾";
+                toggle.Content = open ? "Avancé ▴" : "Avancé ▾";
             };
             stack.Children.Add(toggle);
             stack.Children.Add(advanced);

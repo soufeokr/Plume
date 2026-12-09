@@ -138,7 +138,9 @@ L'icône **♪** en haut de la barre des onglets (ou **Ctrl+Maj+M**) ouvre **Plu
 
 **La fenêtre** se redimensionne en tirant ses bords, s'**agrandit sur toute la page** avec le bouton d'agrandissement (ou un double-clic sur son titre) et revient à sa taille avec Échap. Une fois agrandie ou redimensionnée, elle reste ouverte (elle ne se range plus d'elle-même) ; la taille choisie est retenue.
 
-**Connexions** (un service à la fois, au choix) :
+**Connexion directe (sans clé) : YouTube Music et Deezer.** « Se connecter avec mon compte » ouvre le site dans un onglet de Plume ; une fois connecté (ou si tu l'es déjà), Plume lit les cookies de cette session au moment de la synchronisation (jamais copiés sur le disque) et importe ta bibliothèque. Pour YouTube Music, c'est la vraie bibliothèque (playlists, titres likés et enregistrés, artistes) lue comme le fait le site, avec une méthode **non officielle** qui peut cesser de fonctionner si YouTube change son site (une copie de la réponse brute est alors gardée dans `%AppData%\Plume\music\debug-ytm-*.json`). Pour Deezer, la connexion sert seulement à retrouver ton numéro d'utilisateur : l'import ne voit que ce qui est public. Si Google refuse la connexion dans Plume, connecte-toi depuis l'onglet « Lecteur web » (même session). Si Plume efface tes données à la fermeture, il faudra te reconnecter. **Spotify n'a pas de connexion sans clé** : il garde son Client ID, ou passe par « Lecteur web ».
+
+**Connexions par clés** (méthode officielle, sous « Avancé » ; un service à la fois, au choix) :
 
 | Service | Import | Lecture |
 |---|---|---|

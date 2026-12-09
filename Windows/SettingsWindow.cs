@@ -6,6 +6,8 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shell;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Plume;
 
@@ -257,6 +259,62 @@ public class SettingsWindow : Window
                         Directory.CreateDirectory(Extensions.Folder);
                         OpenInExplorer(Extensions.Folder);
                     }))));
+
+        // ───────── Mises à jour ─────────
+        var updateStatus = Dim(Updater.CannotUpdateReason() ?? $"Version installée : {Updater.Current}. Plume récupère lui-même la dernière version publiée, sans ouvrir GitHub.");
+        Button? updateButton = null;
+        UpdateInfo? pending = null;
+        bool updateBusy = false;
+        updateButton = Action("Rechercher une mise à jour", async () =>
+        {
+            if (updateBusy) return;
+            if (Updater.CannotUpdateReason() is { } reason) { updateStatus.Text = reason; return; }
+            updateBusy = true;
+            updateButton!.IsEnabled = false;
+            try
+            {
+                if (pending == null)
+                {
+                    updateStatus.Text = "Recherche…";
+                    var latest = await Updater.LatestAsync(CancellationToken.None);
+                    if (latest == null) updateStatus.Text = "Aucune version publiée pour l'instant.";
+                    else if (latest.Version <= Updater.Current) updateStatus.Text = $"Plume est à jour (version {Updater.Current}).";
+                    else
+                    {
+                        pending = latest;
+                        updateStatus.Text = $"La version {latest.Version} est disponible (tu as la {Updater.Current}).";
+                        updateButton.Content = $"Installer la {latest.Version}";
+                    }
+                }
+                else
+                {
+                    var progress = new Progress<double>(p => updateStatus.Text = $"Téléchargement… {p:P0}");
+                    updateStatus.Text = "Téléchargement…";
+                    var staging = await Task.Run(() => Updater.DownloadAsync(pending, progress, CancellationToken.None));
+                    updateStatus.Text = "Installation…";
+                    await Task.Run(() => Updater.Install(staging));
+                    updateStatus.Text = "Mise à jour installée : Plume redémarre…";
+                    Updater.Restart();
+                    _main.Close(); // enregistre les onglets, puis ferme
+                    return;
+                }
+            }
+            catch (Exception ex) { updateStatus.Text = ex is UnauthorizedAccessException
+                ? "Plume ne peut pas écrire dans son dossier (protégé par Windows). Déplace Plume dans un dossier à toi, par exemple Documents, puis réessaie."
+                : ex.Message; }
+            finally { updateBusy = false; updateButton!.IsEnabled = true; }
+        });
+        var tokenInput = Input("", Updater.HasToken ? "Jeton enregistré. Colle-en un autre pour le remplacer" : "github_pat_…", text =>
+        {
+            Updater.SetToken(text);
+            return null;
+        });
+        Section("", "Mises à jour",
+            Card(
+                Row("Mettre à jour Plume", null, Stack(updateStatus, updateButton!), stacked: true),
+                Row("Accès au dépôt privé (jeton GitHub)",
+                    "À créer une seule fois sur GitHub : Settings → Developer settings → Fine-grained tokens, limité au dépôt Plume, droit « Contents : Read-only ». Il est enregistré chiffré par Windows et n'est envoyé qu'à api.github.com. Inutile si le dépôt est public.",
+                    tokenInput, stacked: true)));
 
         // ───────── À propos ─────────
         var version = typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "?";

@@ -18,6 +18,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         Settings = Settings.Load();
+        Task.Run(Updater.Cleanup); // fichiers laissés par la mise à jour précédente
 
         // Couleurs du thème choisi (et couleur d'accent forcée dans settings.json, s'il y en a une)
         ThemeManager.Apply(Theme.Find(Settings.Theme));

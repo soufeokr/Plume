@@ -12,7 +12,7 @@ namespace Plume;
 /// YouTube Data v3 en lecture seule. Import : tes playlists, les vidéos que tu as likées et tes abonnements.
 /// Les « titres enregistrés » et « artistes de la bibliothèque » de YouTube Music n'existent pas dans l'API officielle.
 /// </summary>
-public sealed class YouTubeProvider : MusicProvider
+public sealed partial class YouTubeProvider : MusicProvider
 {
     const string Scope = "https://www.googleapis.com/auth/youtube.readonly";
     const string Api = "https://www.googleapis.com/youtube/v3/";
@@ -25,8 +25,8 @@ public sealed class YouTubeProvider : MusicProvider
     public override string Key => "youtube";
     public override string Name => "YouTube Music";
     public override bool HasKeys => ClientId != "" && ClientSecret != "";
-    public override bool IsConnected => MusicAuth.Get("google.refresh") != "";
-    public override string Account => MusicAuth.Get("google.account");
+    public override bool IsConnected => LoginMode || MusicAuth.Get("google.refresh") != "";
+    public override string Account => LoginMode ? MusicAuth.Get("youtube.account") : MusicAuth.Get("google.account");
 
     public override void SaveKeys(IReadOnlyDictionary<string, string> values)
     {
@@ -36,6 +36,7 @@ public sealed class YouTubeProvider : MusicProvider
 
     public override async Task ConnectAsync(string? input, CancellationToken ct)
     {
+        if (input == "login") { await ConnectWithBrowserAsync(ct); return; }
         if (!HasKeys) throw new MusicException("Colle d'abord l'ID client et le code secret de ton projet Google Cloud.");
 
         var (verifier, challenge) = OAuthTools.Pkce();
@@ -86,12 +87,14 @@ public sealed class YouTubeProvider : MusicProvider
             using var channel = await ApiGetAsync(Api + "channels?part=snippet&mine=true", ct);
             var title = channel.RootElement.Items("items").Select(c => c.S("snippet", "title")).FirstOrDefault() ?? "";
             MusicAuth.Set("google.account", title != "" ? title : "Compte Google");
+            MusicAuth.Remove("youtube."); // la connexion par clés remplace la connexion par le navigateur
         }
         catch (MusicApiException e) { throw Friendly(e); }
     }
 
     public override void Disconnect()
     {
+        MusicAuth.Remove("youtube.");
         MusicAuth.Remove("google.", "google.clientId", "google.clientSecret");
         MusicLibrary.Delete("youtube");
     }
@@ -158,6 +161,7 @@ public sealed class YouTubeProvider : MusicProvider
 
     public override async Task<MusicLibrary> SyncAsync(IProgress<string> progress, CancellationToken ct)
     {
+        if (LoginMode) return await SyncFromBrowserAsync(progress, ct);
         try { return await SyncCoreAsync(progress, ct); }
         catch (MusicApiException e) { throw Friendly(e); }
     }
@@ -235,6 +239,7 @@ public sealed class YouTubeProvider : MusicProvider
 
     public override async Task<List<MusicTrack>> PlaylistTracksAsync(MusicPlaylist playlist, CancellationToken ct)
     {
+        if (LoginMode) return await PlaylistTracksFromBrowserAsync(playlist, ct);
         var tracks = new List<MusicTrack>();
         try
         {

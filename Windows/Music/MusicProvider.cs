@@ -35,6 +35,12 @@ public abstract class MusicProvider
     public virtual Task<List<MusicTrack>> ArtistTracksAsync(MusicArtist artist, CancellationToken ct) =>
         Task.FromResult(new List<MusicTrack>());
 
+    /// <summary>Page où se connecter dans le navigateur de Plume (connexion directe, sans clé), ou null si le service n'en propose pas.</summary>
+    public virtual string? BrowserLoginUrl => null;
+
+    /// <summary>La session web de Plume est-elle déjà connectée à ce service ?</summary>
+    public virtual Task<bool> HasBrowserSessionAsync() => Task.FromResult(false);
+
     protected static string FirstNonEmpty(params string[] values) => values.FirstOrDefault(v => v != "") ?? "";
 }
 

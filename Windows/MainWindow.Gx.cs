@@ -42,6 +42,15 @@ public partial class MainWindow
                 // L'ancien lecteur web (défini dans MainWindow.xaml) quitte sa place cachée : il devient
                 // l'onglet « Lecteur web » de Plume Music
                 MusicParking.Child = null;
+                // Cookies de la session web de Plume (celle où tu es connecté aux sites de musique), lus à la demande
+                MusicCookies.Source = url => Dispatcher.InvokeAsync(async () =>
+                {
+                    var core = _music?.CoreWebView2
+                        ?? _tabs.Where(t => !t.IsPrivate).Select(t => t.WebView.CoreWebView2).FirstOrDefault(c => c != null);
+                    if (core == null) return (IReadOnlyList<(string Name, string Value)>)Array.Empty<(string Name, string Value)>();
+                    var cookies = await core.CookieManager.GetCookiesAsync(url);
+                    return (IReadOnlyList<(string Name, string Value)>)cookies.Select(c => (c.Name, c.Value)).ToList();
+                }).Task.Unwrap();
                 _musicPanel = new PlumeMusicPanel(MusicPanel, url => _ = NewTab(url), () => _ = ShowMusicPanel());
                 _musicPanel.WebModeChanged += web => { if (web) _ = EnsureWebMusicAsync(); };
                 _musicPanel.PlayingChanged += UpdateMusicIndicator;

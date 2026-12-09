@@ -649,7 +649,8 @@ public sealed class PlumeMusicPanel : Grid
     async Task ConnectAsync(MusicProvider provider, Dictionary<string, string> values, string? input)
     {
         if (_busy) return;
-        var ct = BeginBusy(provider.Key == "deezer" ? "Vérification du profil…" : "Connexion : termine dans ton navigateur…");
+        var ct = BeginBusy(input == "login" ? "Connecte-toi dans l'onglet qui vient de s'ouvrir : Plume continue tout seul ensuite…"
+            : provider.Key == "deezer" ? "Vérification du profil…" : "Connexion : termine dans ton navigateur…");
         try
         {
             provider.SaveKeys(values);
@@ -688,48 +689,78 @@ public sealed class PlumeMusicPanel : Grid
         stack.Children.Add(Para(provider.Key switch
         {
             "spotify" => "Lecture complète avec un compte Spotify Premium. Spotify demande de créer ta propre « app » (gratuit, 2 minutes) : Plume Music ne contient aucune clé partagée.",
-            "youtube" => "Importe tes playlists, vidéos likées et abonnements YouTube. Lecture complète, avec la vidéo visible (règle de l'API YouTube). Il faut créer ton propre projet Google (gratuit, 5 minutes).",
+            "youtube" => "Importe ta bibliothèque YouTube Music (playlists, titres likés ou enregistrés, artistes). Lecture complète, avec la vidéo visible (règle de YouTube).",
             _ => "Deezer ne crée plus de nouvelles clés d'API pour les particuliers (depuis octobre 2025) : Plume Music lit ton profil public, sans mot de passe. Lecture limitée aux extraits de 30 secondes que Deezer fournit.",
         }, dim: false));
 
         var inputs = new Dictionary<string, TextBox>();
         string? existing;
 
+        // Connexion directe (sans clé) : on se connecte au site dans un onglet de Plume, et Plume lit la bibliothèque avec cette session
+        Panel target = stack;
+        if (provider.BrowserLoginUrl is { } loginUrl)
+        {
+            var login = Ui.TextButton("Se connecter avec mon compte", "AccentButton", async (_, _) =>
+            {
+                if (_busy) return;
+                if (!await provider.HasBrowserSessionAsync()) _openUrl(loginUrl);
+                await ConnectAsync(provider, new Dictionary<string, string>(), "login");
+            });
+            login.Margin = new Thickness(0, 2, 0, 6);
+            stack.Children.Add(login);
+            stack.Children.Add(Para(provider.Key == "youtube"
+                ? "Un onglet de Plume s'ouvre sur YouTube Music : connecte-toi (si tu l'es déjà, c'est immédiat). Aucune clé à créer. Méthode non officielle : elle peut cesser de fonctionner si YouTube change son site."
+                : "Un onglet de Plume s'ouvre sur Deezer : connecte-toi (si tu l'es déjà, c'est immédiat). Aucune clé à créer, et tes playlists privées sont incluses. Méthode non officielle.", dim: true));
+
+            var advanced = new StackPanel { Visibility = Visibility.Collapsed };
+            var toggle = Ui.TextButton("Avancé : méthode officielle ▾", "GhostButton", (_, _) => { });
+            toggle.HorizontalAlignment = HorizontalAlignment.Left;
+            toggle.Click += (_, _) =>
+            {
+                bool open = advanced.Visibility != Visibility.Visible;
+                advanced.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+                toggle.Content = open ? "Avancé : méthode officielle ▴" : "Avancé : méthode officielle ▾";
+            };
+            stack.Children.Add(toggle);
+            stack.Children.Add(advanced);
+            target = advanced;
+        }
+
         switch (provider.Key)
         {
             case "spotify":
-                stack.Children.Add(Steps(
+                target.Children.Add(Steps(
                     "1. Ouvre le tableau de bord développeur Spotify et crée une app (compte Premium requis par Spotify, 5 comptes maximum).",
                     "2. Coche « Web API » et « Web Playback SDK ».",
                     "3. Dans « Redirect URIs », ajoute exactement l'adresse ci-dessous.",
                     "4. Copie le « Client ID » de l'app et colle-le ici."));
-                stack.Children.Add(Ui.TextButton("Ouvrir le tableau de bord Spotify", "GhostButton",
+                target.Children.Add(Ui.TextButton("Ouvrir le tableau de bord Spotify", "GhostButton",
                     (_, _) => _openUrl("https://developer.spotify.com/dashboard")));
-                stack.Children.Add(Spaced(Para("Adresse de redirection à copier :", dim: true)));
-                stack.Children.Add(CopyField(SpotifyProvider.RedirectUri));
-                inputs["clientId"] = AddField(stack, "Client ID", MusicAuth.Get("spotify.clientId"));
+                target.Children.Add(Spaced(Para("Adresse de redirection à copier :", dim: true)));
+                target.Children.Add(CopyField(SpotifyProvider.RedirectUri));
+                inputs["clientId"] = AddField(target, "Client ID", MusicAuth.Get("spotify.clientId"));
                 break;
 
             case "youtube":
-                stack.Children.Add(Steps(
+                target.Children.Add(Steps(
                     "1. Ouvre la console Google Cloud et crée un projet.",
                     "2. « API et services » › Bibliothèque : active « YouTube Data API v3 ».",
                     "3. Écran de consentement OAuth : type « Externe », ajoute ton adresse Gmail comme utilisateur test, et ajoute la portée « youtube.readonly ». Pour ne pas te reconnecter chaque semaine, passe l'application « En production ».",
                     "4. Identifiants › Créer des identifiants › ID client OAuth › type « Application de bureau ». Colle l'ID client et le code secret ici."));
-                stack.Children.Add(Ui.TextButton("Ouvrir la console Google Cloud", "GhostButton",
+                target.Children.Add(Ui.TextButton("Ouvrir la console Google Cloud", "GhostButton",
                     (_, _) => _openUrl("https://console.cloud.google.com/apis/credentials")));
-                inputs["clientId"] = AddField(stack, "ID client", MusicAuth.Get("google.clientId"));
-                inputs["clientSecret"] = AddField(stack, "Code secret du client", MusicAuth.Get("google.clientSecret"));
+                inputs["clientId"] = AddField(target, "ID client", MusicAuth.Get("google.clientId"));
+                inputs["clientSecret"] = AddField(target, "Code secret du client", MusicAuth.Get("google.clientSecret"));
                 break;
 
             default:
-                stack.Children.Add(Steps(
+                target.Children.Add(Steps(
                     "1. Ouvre Deezer, va sur ton profil et copie son adresse (elle finit par …/profile/123456).",
                     "2. Dans les réglages de confidentialité de Deezer, rends visibles tes playlists, tes titres et artistes favoris.",
                     "3. Colle l'adresse du profil (ou juste le numéro) ici."));
-                stack.Children.Add(Ui.TextButton("Ouvrir Deezer", "GhostButton", (_, _) => _openUrl("https://www.deezer.com/")));
+                target.Children.Add(Ui.TextButton("Ouvrir Deezer", "GhostButton", (_, _) => _openUrl("https://www.deezer.com/")));
                 existing = MusicAuth.Get("deezer.user");
-                inputs["profile"] = AddField(stack, "Adresse du profil Deezer", existing);
+                inputs["profile"] = AddField(target, "Adresse du profil Deezer", existing);
                 break;
         }
 
@@ -740,7 +771,7 @@ public sealed class PlumeMusicPanel : Grid
             _ = ConnectAsync(provider, values, profile);
         });
         connect.Margin = new Thickness(0, 14, 0, 0);
-        stack.Children.Add(connect);
+        target.Children.Add(connect);
 
         return new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = stack };
     }

@@ -25,6 +25,7 @@ public partial class MainWindow
         if (existing != null)
         {
             RemoveFavorite(existing);
+            ShowToast("Retiré des favoris", 2000);
             return;
         }
 
@@ -36,6 +37,7 @@ public partial class MainWindow
         Storage.SaveFavorites(_favs);
         RenderFavorites();
         UpdateToolbar();
+        ShowToast("Ajouté aux favoris", 2000);
     }
 
     void RemoveFavorite(Favorite fav)

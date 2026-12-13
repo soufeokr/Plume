@@ -56,6 +56,13 @@ public sealed partial class PlumeMusicPanel
     List<MusicTrack> _recent = new();
     string _lastRecentKey = "";
 
+    // ═════════════════ Touches multimédia ═════════════════
+
+    public bool HasTrack => _player.Current != null;
+    public void MediaPlayPause() => _player.TogglePause();
+    public void MediaNext() => _ = _player.NextAsync();
+    public void MediaPrevious() => _ = _player.PreviousAsync();
+
     // ═════════════════ Mise en page ═════════════════
 
     UIElement BuildTopBar()

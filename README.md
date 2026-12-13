@@ -72,6 +72,9 @@ Le fichier `Plume.exe` se trouve dans `bin/Release/net8.0-windows/win-x64/publis
 | Ctrl+J | Téléchargements |
 | Ctrl+Maj+K | GX Cleaner |
 | Ctrl+Maj+G | GX Control |
+| Ctrl+Maj+E | Extensions (page de gestion) |
+| Touches multimédia ⏯ ⏭ ⏮ | Plume Music (pendant qu'un titre est chargé) |
+| Espace (dans Plume Music) | Lecture / pause |
 
 ### Disposition
 Comme sur Brave : la barre d'outils et la barre des favoris occupent toute la largeur en haut, les onglets sont à gauche en dessous, la page à droite.
@@ -99,6 +102,9 @@ Plume est fait pour consommer peu de mémoire vive :
 - après 15 minutes, il est **déchargé** : sa page est fermée et toute sa mémoire rendue. Il garde son titre et son icône, et se recharge (avec son zoom) quand on l'ouvre. Son historique précédent/suivant est perdu, comme dans Chrome. Les onglets privés et ceux qui jouent du son ne sont jamais déchargés.
 
 Les deux délais se règlent dans **Paramètres → Performances**.
+
+### Extensions (Opera addons, Chrome Web Store, Edge Add-ons)
+Ouvre une extension sur **addons.opera.com**, le **Chrome Web Store** ou **Edge Add-ons** : un bouton **« Ajouter à Plume »** apparaît à côté de la barre d'adresse. Plume télécharge le paquet officiel de la boutique, affiche les autorisations demandées, puis l'installe après ton accord. **Ctrl+Maj+E** (ou menu ≡ → Extensions) ouvre la page de gestion : une carte par extension, avec interrupteur, Options et Supprimer. Les extensions tournent dans le moteur Edge WebView2 : certaines (surtout les anciennes « Manifest V2 ») peuvent refuser de s'installer.
 
 ### Mettre à jour Plume
 **Paramètres → Mises à jour → Rechercher une mise à jour** : Plume interroge lui-même la dernière Release du dépôt, télécharge le zip, remplace ses fichiers (Plume.exe devient Plume.exe.old, supprimé au démarrage suivant) puis redémarre. Rien à ouvrir sur GitHub. Si une étape échoue, les anciens fichiers sont remis en place. Chaque push sur `main` publie une Release (`v0.0.<n°>`), un tag `v1.2.3` publie cette version. Plume doit se trouver dans un dossier où tu peux écrire (pas `Program Files`) ; une copie lancée depuis Visual Studio ne se met pas à jour. Un jeton GitHub en lecture seule est facultatif (utile seulement si le dépôt devient privé).

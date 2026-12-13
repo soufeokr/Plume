@@ -54,6 +54,7 @@ public partial class MainWindow
                 _musicPanel = new PlumeMusicPanel(MusicPanel, url => _ = NewTab(url), () => _ = ShowMusicPanel());
                 _musicPanel.WebModeChanged += web => { if (web) _ = EnsureWebMusicAsync(); };
                 _musicPanel.PlayingChanged += UpdateMusicIndicator;
+                _musicPanel.PlayingChanged += UpdateMediaKeys;
                 fly = new FlyoutWindow(this, "Plume Music", "I_Music", _musicPanel,
                     Math.Max(380, App.Settings.MusicWinWidth), Math.Max(500, App.Settings.MusicWinHeight), resizable: true);
                 break;

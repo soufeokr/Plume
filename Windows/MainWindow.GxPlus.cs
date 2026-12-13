@@ -32,11 +32,12 @@ public partial class MainWindow
         EventManager.RegisterClassHandler(typeof(ButtonBase), MouseEnterEvent, new MouseEventHandler(OnAnyHover), true);
 
         // Clavier : sons et Panic Button, même quand une page a le focus
-        KeyboardHook.Typed = kind =>
+        // (le son est joué juste après : le crochet clavier doit rendre la main tout de suite)
+        KeyboardHook.Typed = kind => Dispatcher.BeginInvoke(new Action(() =>
         {
             GxSounds.Key(kind);
             BackgroundMusic.Bump(0.035);
-        };
+        }));
         KeyboardHook.PanicKey = vk =>
         {
             if (vk != 0x7B || !App.Settings.PanicButton) return false; // F12
@@ -80,6 +81,7 @@ public partial class MainWindow
 
     void OnAnyClick(object sender, RoutedEventArgs e)
     {
+        if (sender is RepeatButton) return; // flèches et pistes des barres de défilement
         if (sender is RadioButton) GxSounds.Play("SWITCH_TOGGLE");
         else if (sender is ToggleButton toggle) GxSounds.Play(toggle.IsChecked == true ? "FEATURE_SWITCH_ON" : "FEATURE_SWITCH_OFF");
         else if (sender is FrameworkElement fe && fe.Style != null && fe.Style == TryFindResource("AccentButton")) GxSounds.Play("IMPORTANT_CLICK");
@@ -89,7 +91,7 @@ public partial class MainWindow
 
     void OnAnyHover(object sender, MouseEventArgs e)
     {
-        if (sender is ButtonBase { IsEnabled: true } && e.LeftButton == MouseButtonState.Released) GxSounds.Play("HOVER");
+        if (sender is ButtonBase { IsEnabled: true } and not RepeatButton && e.LeftButton == MouseButtonState.Released) GxSounds.Play("HOVER");
     }
 
     // ───────── Easy Setup ─────────

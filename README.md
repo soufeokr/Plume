@@ -108,6 +108,8 @@ Les deux délais se règlent dans **Paramètres → Performances**.
 ### Moteur Chromium
 Plume embarque Chromium (CEF), comme Opera GX. Tous ses processus (pages, GPU, réseau…) sont `Plume.exe` lui-même : le Gestionnaire des tâches les range sous **Plume**. Ses données sont dans `%AppData%\Plume\Chromium`.
 
+En passant de l'ancienne version (Edge WebView2) à celle-ci, Plume retire tout seul le paquet d'identité que l'ancienne version avait enregistré (entrée « Plume » du menu Démarrer) : épingle à nouveau Plume depuis sa fenêtre si tu veux. Le certificat « Plume – identité Windows » qu'elle avait créé peut être supprimé dans `certlm.msc` → Personnes autorisées → Certificats.
+
 Pas d'extensions : CefSharp (affichage dans une fenêtre WPF) ne fait pas tourner les extensions Chrome. Le bloqueur intégré, le bloqueur de pubs YouTube et le masquage des emplacements de pub les remplacent.
 
 ### Mettre à jour Plume

@@ -146,7 +146,8 @@ public class GxEngine
                     long freed = usages.FirstOrDefault(u => u.Tab == victim)?.Memory ?? 0;
                     _free(victim);
                     excess -= freed;
-                    if (!hard || excess <= 0) break;
+                    // Un onglet par mesure : la mémoire des pages n'est qu'estimée, la suivante dira s'il en faut un autre
+                    break;
                 }
             }
 

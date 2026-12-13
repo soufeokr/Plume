@@ -44,10 +44,18 @@ public partial class App : Application
         StartPage.Prepare();
         if (!Engine.Init())
         {
-            MessageBox.Show("Le moteur Chromium de Plume n'a pas pu démarrer.", "Plume", MessageBoxButton.OK, MessageBoxImage.Error);
-            Shutdown(1);
+            // Un Plume tourne déjà avec ce profil : il ouvre lui-même la fenêtre ou le lien demandé (Engine.cs)
+            bool otherPlume = System.Diagnostics.Process.GetProcessesByName("Plume").Any(p => p.Id != Environment.ProcessId);
+            bool trial = System.Diagnostics.Process.GetProcessesByName("PlumeChromium").Length > 0;
+            if (trial)
+                MessageBox.Show("L'ancienne version d'essai « Plume Chromium » est ouverte et utilise le même profil.\n\n" +
+                                "Ferme-la, puis relance Plume.", "Plume", MessageBoxButton.OK, MessageBoxImage.Information);
+            else if (!otherPlume)
+                MessageBox.Show("Le moteur Chromium de Plume n'a pas pu démarrer.", "Plume", MessageBoxButton.OK, MessageBoxImage.Error);
+            Shutdown(otherPlume ? 0 : 1);
             return;
         }
+        Task.Run(LegacyIdentity.RemoveOnce); // ancienne version WebView2 : paquet d'identité retiré une fois
 
         base.OnStartup(e);
     }

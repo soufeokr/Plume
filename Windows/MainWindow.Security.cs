@@ -195,9 +195,9 @@ public partial class MainWindow
 
     internal async Task ClearBrowsingData(TimeSpan? period, string periodText)
     {
-        var what = period == null ? "tout l'historique, tous les cookies et tout le cache" : $"l'historique, les cookies et le cache {periodText}";
-        if (MessageBox.Show($"Effacer {what} ?\n\nTu seras déconnecté des sites concernés (y compris du lecteur de musique). " +
-                            "Les favoris et les extensions sont conservés.",
+        var what = period == null ? "tout l'historique, tous les cookies et tout le cache" : $"l'historique {periodText} et le cache (tes connexions sont gardées)";
+        var note = period == null ? "Tu seras déconnecté des sites (y compris du lecteur de musique). " : "";
+        if (MessageBox.Show($"Effacer {what} ?\n\n{note}Les favoris et les réglages sont conservés.",
                             "Plume", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
         try
         {

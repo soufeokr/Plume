@@ -171,6 +171,9 @@ public class Settings
     /// <summary>Empreinte du paquet d'identité enregistré (géré par Plume).</summary>
     public string IdentityHash { get; set; } = "";
 
+    /// <summary>Le paquet d'identité de l'ancienne version (WebView2) a été retiré.</summary>
+    public bool IdentityRemoved { get; set; } = false;
+
     /// <summary>L'autorisation administrateur pour l'identité Windows a été refusée : ne plus la demander.</summary>
     public bool IdentityDeclined { get; set; } = false;
 

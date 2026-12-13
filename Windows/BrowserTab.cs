@@ -185,7 +185,7 @@ public partial class BrowserTab
     volatile string? _upgradedFrom;
     volatile string? _upgradedTo;
     // Son : mesuré régulièrement par la fenêtre (le moteur ne le signale pas)
-    bool _playing, _muted;
+    bool _playing, _muted, _frozen;
 
     public BrowserTab(bool isPrivate = false)
     {
@@ -260,7 +260,14 @@ public partial class BrowserTab
             _suspendTimer.Stop();
             // Met l'onglet caché en veille pour libérer de la mémoire et du processeur.
             // Échoue sans risque si l'onglet joue du son ou n'est pas encore chargé.
-            try { if (Browser != null && !_active && !_playing) await DevToolsAsync("Page.setWebLifecycleState", new() { ["state"] = "frozen" }); }
+            try
+            {
+                if (Browser != null && !_active && !_playing)
+                {
+                    _frozen = true;
+                    await DevToolsAsync("Page.setWebLifecycleState", new() { ["state"] = "frozen" });
+                }
+            }
             catch { }
         };
         _unloadTimer.Tick += (_, _) =>
@@ -344,7 +351,9 @@ public partial class BrowserTab
     /// <summary>Vérifie si la page joue du son (appelé régulièrement par la fenêtre).</summary>
     public async Task RefreshAudioAsync()
     {
-        bool playing = Browser?.IsBrowserInitialized == true && await ExecuteScriptAsync(AudioProbe) == "true";
+        // Une page gelée (onglet en veille) n'exécute plus rien : elle ne joue pas de son
+        if (_frozen) return;
+        bool playing = Browser?.IsBrowserInitialized == true && await Engine.EvalJsonAsync(Browser, AudioProbe, TimeSpan.FromSeconds(1.5)) == "true";
         if (playing == _playing) return;
         _playing = playing;
         UpdateAudio();
@@ -446,7 +455,8 @@ public partial class BrowserTab
         {
             if (!IsReady) { _ = EnsureLoadedAsync(); return; }
             if (PendingUrl != null) { var u = PendingUrl; PendingUrl = null; Navigate(u); }
-            if (Browser?.IsBrowserInitialized == true) _ = DevToolsAsync("Page.setWebLifecycleState", new() { ["state"] = "active" });
+            if (_frozen && Browser?.IsBrowserInitialized == true) _ = DevToolsAsync("Page.setWebLifecycleState", new() { ["state"] = "active" });
+            _frozen = false;
             return;
         }
         if (!IsReady) return;
@@ -505,6 +515,7 @@ public partial class BrowserTab
         _youTubeScriptId = null;
         _upgradedFrom = _upgradedTo = null;
         _playing = false;
+        _frozen = false;
         IsLoading = false;
         BlockedCount = 0;
         BlockedPopups = 0;

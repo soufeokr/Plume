@@ -13,9 +13,14 @@ public partial class MainWindow
     /// <summary>Le moteur ne signale pas le son des pages : on le vérifie toutes les 2 secondes.</summary>
     void StartAudioWatch()
     {
+        bool busy = false;
         _audioWatch = new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Background, async (_, _) =>
         {
-            foreach (var tab in _tabs.Where(t => t.IsReady).ToList()) await tab.RefreshAudioAsync();
+            if (busy) return; // la vérification précédente n'est pas finie
+            busy = true;
+            try { await Task.WhenAll(_tabs.Where(t => t.IsReady).ToList().Select(t => t.RefreshAudioAsync())); }
+            catch { }
+            finally { busy = false; }
         }, Dispatcher);
         _audioWatch.Start();
     }
@@ -25,8 +30,8 @@ public partial class MainWindow
         readonly MainWindow _window;
         public PageMenuHandler(MainWindow window) => _window = window;
 
-        public void OnBeforeContextMenu(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IContextMenuParams parameters, IMenuModel model)
-            => model.Clear(); // pas de menu natif : Plume affiche le sien
+        // Le modèle est gardé (vidé, le moteur n'afficherait aucun menu) : RunContextMenu le remplace par celui de Plume
+        public void OnBeforeContextMenu(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IContextMenuParams parameters, IMenuModel model) { }
 
         public bool OnContextMenuCommand(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IContextMenuParams parameters,
             CefMenuCommand commandId, CefEventFlags eventFlags) => false;

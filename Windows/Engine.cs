@@ -61,16 +61,14 @@ public static class Engine
         {
             SchemeName = "https",
             DomainName = BrowserTab.StartHost,
-            SchemeHandlerFactory = new FolderSchemeHandlerFactory(StartPage.Folder, hostName: BrowserTab.StartHost, defaultPage: "start.html"),
+            SchemeHandlerFactory = StartPageFactory(),
         });
         // Vie privée : pas d'adresse IP locale révélée par WebRTC (les appels vidéo marchent toujours)
         if (s.WebRtcProtection) cef.CefCommandLineArgs["force-webrtc-ip-handling-policy"] = "default_public_interface_only";
         var features = "ParallelDownloading";
         if (s.ForceDarkAllSites) features += ",WebContentsForceDark";
         cef.CefCommandLineArgs["enable-features"] = features;
-        // Lecture automatique des vidéos (comme Chrome) et image dans l'image
-        cef.CefCommandLineArgs["autoplay-policy"] = "no-user-gesture-required";
-        return Cef.Initialize(cef, performDependencyCheck: true, browserProcessHandler: null);
+        return Cef.Initialize(cef, performDependencyCheck: true, browserProcessHandler: new PlumeProcessHandler());
     }
 
     public static void Shutdown()
@@ -79,8 +77,20 @@ public static class Engine
     }
 
     /// <summary>Contexte des onglets privés : rien n'est écrit sur le disque, tout disparaît à la fermeture.</summary>
-    public static IRequestContext PrivateContext =>
-        _private ??= new RequestContext(new RequestContextSettings { CachePath = "", PersistSessionCookies = false });
+    public static IRequestContext PrivateContext
+    {
+        get
+        {
+            if (_private != null) return _private;
+            var context = new RequestContext(new RequestContextSettings { CachePath = "", PersistSessionCookies = false });
+            // Les pages internes (nouvel onglet, avertissement HTTPS) existent aussi en navigation privée
+            context.RegisterSchemeHandlerFactory("https", BrowserTab.StartHost, StartPageFactory());
+            return _private = context;
+        }
+    }
+
+    static ISchemeHandlerFactory StartPageFactory() =>
+        new FolderSchemeHandlerFactory(StartPage.Folder, hostName: BrowserTab.StartHost, defaultPage: "start.html");
 
     /// <summary>Le dernier onglet privé est fermé : sa session (cookies, cache) est oubliée.</summary>
     public static void ForgetPrivate()
@@ -97,7 +107,8 @@ public static class Engine
     {
         try
         {
-            if (kinds.HasFlag(BrowsingData.Cookies))
+            // Sur une période (dernière heure, 24 h), les connexions sont gardées : seuls l'historique et le cache partent
+            if (kinds.HasFlag(BrowsingData.Cookies) && since == null)
             {
                 var manager = Cef.GetGlobalCookieManager();
                 if (manager != null) await manager.DeleteCookiesAsync("", "");
@@ -107,7 +118,7 @@ public static class Engine
                 using var client = anyPage.GetDevToolsClient();
                 if (kinds.HasFlag(BrowsingData.Cache))
                     await client.ExecuteDevToolsMethodAsync("Network.clearBrowserCache");
-                if (kinds.HasFlag(BrowsingData.Cookies))
+                if (kinds.HasFlag(BrowsingData.Cookies) && since == null)
                     await client.ExecuteDevToolsMethodAsync("Network.clearBrowserCookies");
             }
             if (kinds.HasFlag(BrowsingData.History)) HistoryStore.Clear(since);
@@ -166,13 +177,13 @@ public static class Engine
     }
 
     /// <summary>Évalue une expression JavaScript et renvoie son résultat en JSON (comme WebView2), ou "" en cas d'échec.</summary>
-    public static async Task<string> EvalJsonAsync(ChromiumWebBrowser? browser, string expression)
+    public static async Task<string> EvalJsonAsync(ChromiumWebBrowser? browser, string expression, TimeSpan? timeout = null)
     {
         if (browser?.IsBrowserInitialized != true) return "";
         try
         {
             var expr = expression.Trim().TrimEnd(';');
-            var r = await browser.EvaluateScriptAsync("JSON.stringify(" + expr + ")", TimeSpan.FromSeconds(10));
+            var r = await browser.EvaluateScriptAsync("JSON.stringify(" + expr + ")", timeout ?? TimeSpan.FromSeconds(10));
             return r.Success && r.Result is string s ? s : "";
         }
         catch { return ""; }
@@ -206,6 +217,22 @@ public static class Engine
         ResourceType.Ping => CoreWebView2WebResourceContext.Ping,
         _ => CoreWebView2WebResourceContext.Other,
     };
+}
+
+/// <summary>Plume est relancé alors qu'il tourne déjà (lien ouvert depuis une autre application) : la fenêtre ouverte s'en charge.</summary>
+public sealed class PlumeProcessHandler : BrowserProcessHandler
+{
+    /// <summary>Adresse demandée par le second lancement (ou null) — appelée sur le fil de l'interface.</summary>
+    public static Action<string?>? Relaunched;
+
+    protected override bool OnAlreadyRunningAppRelaunch(IReadOnlyDictionary<string, string> commandLine, string currentDirectory)
+    {
+        // Une adresse web passée en argument (les clés sans valeur sont les arguments libres)
+        string? url = commandLine.Keys.FirstOrDefault(k =>
+            k.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || k.StartsWith("https://", StringComparison.OrdinalIgnoreCase));
+        Engine.OnUi(() => Relaunched?.Invoke(url));
+        return true;
+    }
 }
 
 /// <summary>
@@ -337,14 +364,18 @@ public sealed class PlumeDownloadHandler : DownloadHandler
         long total = item.TotalBytes;
         var app = Application.Current;
         if (app == null) return false;
-        string? path = null;
-        // Le choix du dossier se fait sur le fil de l'interface (boîte « Enregistrer sous »)
-        app.Dispatcher.Invoke(() => path = Starting?.Invoke(id, url, name, total));
-        using (callback)
+        // Le choix du dossier se fait sur le fil de l'interface (boîte « Enregistrer sous ») sans bloquer le moteur ;
+        // sans réponse (annulé), le téléchargement n'a simplement pas lieu
+        app.Dispatcher.BeginInvoke(() =>
         {
-            if (path == null) return false;
-            callback.Continue(path, showDialog: false);
-        }
+            try
+            {
+                var path = Starting?.Invoke(id, url, name, total);
+                if (path != null && !callback.IsDisposed) callback.Continue(path, showDialog: false);
+            }
+            catch { }
+            finally { callback.Dispose(); }
+        });
         return true;
     }
 

@@ -85,6 +85,13 @@ public partial class MainWindow : Window
 
         // Moteur Chromium : démarré par App avant la fenêtre (Engine.cs). Téléchargements et sons des pages.
         _downloads.Attach();
+        // Plume relancé alors qu'il tourne déjà (lien ouvert depuis une autre application)
+        PlumeProcessHandler.Relaunched = url =>
+        {
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            Activate();
+            if (url != null) _ = NewTab(url);
+        };
         BrowserTab.PageMenu = new PageMenuHandler(this);
         StartAudioWatch();
 

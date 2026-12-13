@@ -27,6 +27,7 @@ public class FlyoutWindow : Window
 
     /// <summary>Moment où la fenêtre a été masquée (sert à ignorer le clic qui la referme).</summary>
     public DateTime HiddenAt { get; private set; } = DateTime.MinValue;
+    DateTime _shownAt = DateTime.MinValue;
     public bool IsPinned => _pinned;
     public bool IsExpanded => _expanded;
 
@@ -110,9 +111,21 @@ public class FlyoutWindow : Window
         Content = frame;
 
         SourceInitialized += (_, _) => Native.RoundCorners(this);
-        Deactivated += (_, _) => { if (!_pinned && IsVisible) Hide(); };
+        Deactivated += (_, _) =>
+        {
+            if (_pinned || !IsVisible) return;
+            // Juste après l'ouverture, Windows rend parfois le focus à la fenêtre principale (une autre fenêtre
+            // flottante vient de se fermer) : on ne range pas celle-ci pour autant, on reprend le focus.
+            if ((DateTime.UtcNow - _shownAt).TotalMilliseconds < 600)
+            {
+                Dispatcher.BeginInvoke(new Action(() => { if (IsVisible) Activate(); }), System.Windows.Threading.DispatcherPriority.Input);
+                return;
+            }
+            Hide();
+        };
         IsVisibleChanged += (_, _) =>
         {
+            if (IsVisible) _shownAt = DateTime.UtcNow;
             if (!IsVisible) HiddenAt = DateTime.UtcNow;
             VisibilityChangedTo?.Invoke(IsVisible);
         };

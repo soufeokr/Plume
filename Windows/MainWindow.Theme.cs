@@ -20,11 +20,8 @@ public partial class MainWindow
         ApplyThemeVisuals();
         foreach (var tab in _tabs) tab.ApplyTheme();
         RefreshStartPages();
-        if (_music != null)
-        {
-            var bg = Theme.Parse(ThemeManager.Current.BgDeep);
-            _music.DefaultBackgroundColor = System.Drawing.Color.FromArgb(bg.R, bg.G, bg.B);
-        }
+        _player?.ApplyTheme();
+        foreach (var panel in _sitePanels.Values) panel.ApplyTheme();
         if (ThemePopup.IsOpen) BuildThemeList();
         UpdateToolbar();
     }

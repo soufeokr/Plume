@@ -231,14 +231,32 @@ public class SettingsWindow : Window
                 Chips(new[] { ("0", "Jamais"), ("5", "5 min"), ("15", "15 min"), ("30", "30 min"), ("60", "1 heure"), ("240", "4 heures") },
                     s.UnloadTabsAfterMinutes.ToString(), key => { s.UnloadTabsAfterMinutes = int.Parse(key); s.Save(); }), stacked: true)));
 
-        // ───────── Musique ─────────
-        Section("", "Musique",
+        // ───────── Music Player et barre latérale ─────────
+        var services = GxPlayerPanel.Services.Select(x => (x.Key, x.Name)).ToArray();
+        var messengers = new WrapPanel();
+        foreach (var panel in MainWindow.SitePanels)
+        {
+            var key = panel.Key;
+            var box = new CheckBox { IsChecked = s.SidebarPanels.Contains(key), Margin = new Thickness(0, 4, 18, 4),
+                Content = new TextBlock { Text = panel.Name, Margin = new Thickness(0, 0, 0, 0) } };
+            box.SetResourceReference(StyleProperty, "GxToggle");
+            box.Click += (_, _) =>
+            {
+                s.SidebarPanels.Remove(key);
+                if (box.IsChecked == true) s.SidebarPanels.Add(key);
+                s.Save();
+                _main.RenderSidebarPanels();
+            };
+            messengers.Children.Add(box);
+        }
+        Section("", "Barre latérale",
             Card(
-                Row("Service du panneau Musique", "Panneau ouvert par l'icône ♪ (Ctrl+Maj+M). Tu restes connecté d'une session à l'autre.",
-                    Chips(new[] { ("youtube", "YouTube Music"), ("deezer", "Deezer"), ("spotify", "Spotify") },
-                        s.MusicService, key => _main.SwitchMusicService(key)), stacked: true),
-                Row("Économie de données", "Ne charge pas les pochettes et les miniatures : il ne reste que le son.",
-                    Switch(s.MusicDataSaver, on => { s.MusicDataSaver = on; s.Save(); _main.UpdateMusicHeader(); }))));
+                Row("Service du Music Player", "Icône ♪ de la barre latérale (Ctrl+Maj+M). Survole-la pour les commandes rapides. Les touches multimédia du clavier le pilotent aussi.",
+                    Chips(services, s.PlayerService, key => _main.SwitchMusicService(key)), stacked: true),
+                Row("Pause automatique", "Le Music Player se met en pause quand une vidéo ou un son joue dans un onglet, puis reprend.",
+                    Switch(s.PlayerAutoPause, on => { s.PlayerAutoPause = on; s.Save(); })),
+                Row("Messageries", "Chacune s'ouvre au-dessus de la page, reste connectée et affiche les messages non lus. Rien n'est partagé avec Plume.",
+                    messengers, stacked: true)));
 
         // ───────── Extensions ─────────
         var extensions = new StackPanel();

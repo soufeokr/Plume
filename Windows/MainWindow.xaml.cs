@@ -73,6 +73,8 @@ public partial class MainWindow : Window
         ThemeManager.Changed += OnThemeChanged;
         InitTabs();
         InitMenu();
+        RenderSidebarPanels();
+        InitMusicHover();
         RenderFavorites();
         UpdateDarkButton();
         // Identité Windows : processus WebView2 rangés sous « Plume » dans le Gestionnaire des tâches
@@ -82,9 +84,11 @@ public partial class MainWindow : Window
         try
         {
             var args = App.Settings.ForceDarkAllSites ? "--enable-features=WebContentsForceDark " : "";
-            // uBlock Origin complet est une extension « Manifest V2 », qu'Edge retire peu à peu : on lui demande de la tolérer
-            if (App.Settings.UBlockOrigin && !App.Settings.UBlockEdition.Equals("lite", StringComparison.OrdinalIgnoreCase))
-                args += "--disable-features=ExtensionManifestV2Unsupported,ExtensionManifestV2Disabled";
+            // uBlock Origin complet et beaucoup d'extensions d'Opera addons sont en « Manifest V2 », qu'Edge retire peu à peu :
+            // on lui demande de les tolérer tant qu'il le peut
+            args += "--disable-features=ExtensionManifestV2Unsupported,ExtensionManifestV2Disabled ";
+            // Vie privée : les sites ne voient pas l'adresse IP du réseau local par WebRTC (les appels vidéo marchent toujours)
+            if (App.Settings.WebRtcProtection) args += "--force-webrtc-ip-handling-policy=default_public_interface_only ";
             var options = new CoreWebView2EnvironmentOptions(args)
             {
                 EnableTrackingPrevention = true,
@@ -532,8 +536,7 @@ public partial class MainWindow : Window
     internal async Task RefreshYouTubeAdBlock()
     {
         foreach (var tab in _tabs) await tab.RefreshYouTubeAdBlockAsync();
-        if (_music?.CoreWebView2 is { } music)
-            _musicYouTubeScriptId = await YouTubeAdBlock.RegisterAsync(music, _musicYouTubeScriptId);
+        if (_player != null) await _player.RefreshYouTubeAsync();
     }
 
     // Favoris : MainWindow.Favorites.cs, onglets à gauche : MainWindow.Tabs.cs
@@ -712,6 +715,8 @@ public partial class MainWindow : Window
         if (ctrl && shift && key == Key.M) _ = ToggleMusicPanel();
         else if (ctrl && shift && key == Key.G) ToggleFlyout("control");
         else if (ctrl && shift && key == Key.E) OpenExtensionsWindow();
+        else if (ctrl && !shift && key == Key.Space) OpenTabSearch();
+        else if (ctrl && shift && (key == Key.D5 || key == Key.NumPad5 || key == Key.S)) _ = TakeSnapshot();
         else if (ctrl && shift && key == Key.K) ToggleFlyout("cleaner");
         else if (ctrl && !shift && key == Key.J) ToggleFlyout("downloads");
         else if (ctrl && shift && key == Key.N) _ = NewPrivateTab();

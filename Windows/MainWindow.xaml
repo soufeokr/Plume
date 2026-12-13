@@ -335,55 +335,6 @@
                     </Border>
                 </Popup>
 
-                <!-- ===== Lecteur de musique : déplacé dans une fenêtre flottante à la première ouverture ===== -->
-                <Border x:Name="MusicParking" Visibility="Collapsed">
-                <Border x:Name="MusicPanel" Background="{DynamicResource BgPanel}">
-                    <DockPanel>
-                        <Grid DockPanel.Dock="Top" Height="42">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-
-                            <!-- Choix du service -->
-                            <StackPanel Orientation="Horizontal" Margin="6,0,0,0" VerticalAlignment="Center">
-                                <Button x:Name="YtMusicButton" Style="{StaticResource FlatButton}" Width="Auto" Height="28"
-                                        FontFamily="Segoe UI" FontSize="12" Click="YtMusicButton_Click">
-                                    <TextBlock Text="YouTube" Margin="7,0" ToolTip="YouTube Music"/>
-                                </Button>
-                                <Button x:Name="DeezerButton" Style="{StaticResource FlatButton}" Width="Auto" Height="28"
-                                        FontFamily="Segoe UI" FontSize="12" Click="DeezerButton_Click">
-                                    <TextBlock Text="Deezer" Margin="7,0"/>
-                                </Button>
-                                <Button x:Name="SpotifyButton" Style="{StaticResource FlatButton}" Width="Auto" Height="28"
-                                        FontFamily="Segoe UI" FontSize="12" Click="SpotifyButton_Click">
-                                    <TextBlock Text="Spotify" Margin="7,0"/>
-                                </Button>
-                            </StackPanel>
-
-                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,4,0">
-                                <!-- Économie de données : pas d'images -->
-                                <Button x:Name="EcoButton" Style="{StaticResource FlatButton}" Width="Auto" Height="28"
-                                        FontFamily="Segoe UI" FontSize="12" Click="EcoButton_Click">
-                                    <TextBlock x:Name="EcoText" Text="Éco" Margin="8,0"/>
-                                </Button>
-                                <Button x:Name="MuteButton" Style="{StaticResource FlatButton}" Width="30" Height="28"
-                                        Content="&#xE767;" FontSize="13" Click="MuteButton_Click" ToolTip="Couper le son"/>
-                                <Button Style="{StaticResource FlatButton}" Width="30" Height="28"
-                                        Content="&#xE7E8;" FontSize="13" Click="StopMusic_Click"
-                                        ToolTip="Arrêter le lecteur (libère la mémoire)"/>
-                                <Button Style="{StaticResource FlatButton}" Width="30" Height="28"
-                                        Content="&#xE76B;" FontSize="12" Click="MusicButton_Click"
-                                        ToolTip="Masquer (la musique continue)"/>
-                            </StackPanel>
-                        </Grid>
-
-                        <Grid x:Name="MusicHost" Background="{DynamicResource BgDeep}"/>
-                    </DockPanel>
-                </Border>
-                </Border>
-
                 <!-- Pages web : une vue par onglet, seule l'active est visible -->
                 <Grid x:Name="WebHost" Grid.Column="1" Background="{DynamicResource BgDeep}"/>
             </Grid>

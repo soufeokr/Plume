@@ -39,23 +39,7 @@ public partial class MainWindow
         switch (key)
         {
             case "music":
-                // L'ancien lecteur web (défini dans MainWindow.xaml) quitte sa place cachée : il devient
-                // l'onglet « Lecteur web » de Plume Music
-                MusicParking.Child = null;
-                // Cookies de la session web de Plume (celle où tu es connecté aux sites de musique), lus à la demande
-                MusicCookies.Source = url => Dispatcher.InvokeAsync(async () =>
-                {
-                    var core = _music?.CoreWebView2
-                        ?? _tabs.Where(t => !t.IsPrivate).Select(t => t.WebView.CoreWebView2).FirstOrDefault(c => c != null);
-                    if (core == null) return (IReadOnlyList<(string Name, string Value)>)Array.Empty<(string Name, string Value)>();
-                    var cookies = await core.CookieManager.GetCookiesAsync(url);
-                    return (IReadOnlyList<(string Name, string Value)>)cookies.Select(c => (c.Name, c.Value)).ToList();
-                }).Task.Unwrap();
-                _musicPanel = new PlumeMusicPanel(MusicPanel, url => _ = NewTab(url), () => _ = ShowMusicPanel());
-                _musicPanel.WebModeChanged += web => { if (web) _ = EnsureWebMusicAsync(); };
-                _musicPanel.PlayingChanged += UpdateMusicIndicator;
-                _musicPanel.PlayingChanged += UpdateMediaKeys;
-                fly = new FlyoutWindow(this, "Plume Music", "I_Music", _musicPanel,
+                fly = new FlyoutWindow(this, "Music Player", "I_Music", Player(),
                     Math.Max(380, App.Settings.MusicWinWidth), Math.Max(500, App.Settings.MusicWinHeight), resizable: true);
                 break;
             case "downloads":
@@ -113,11 +97,13 @@ public partial class MainWindow
         if (_fullscreen || !IsVisible) return;
         CloseTabPopup();
         var fly = GetFlyout(key);
-        foreach (var other in _flyouts.Values)
-            if (other != fly && other.IsVisible && !other.IsPinned) other.Hide();
-
+        // D'abord ouvrir la nouvelle fenêtre, ensuite seulement ranger les autres : si on rangeait d'abord
+        // la fenêtre active, Windows donnerait le focus à la fenêtre principale et la nouvelle se refermerait aussitôt.
         fly.PlaceOver(WebHost);
         if (!fly.IsVisible) fly.Show();
+        fly.Activate();
+        foreach (var other in _flyouts.Values.ToList())
+            if (other != fly && other.IsVisible && !other.IsPinned) other.Hide();
         fly.Activate();
     }
 

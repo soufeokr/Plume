@@ -21,6 +21,24 @@ public class Settings
 
     public bool AdBlock { get; set; } = true;
 
+    // ───── Vie privée (Plume « Pro Max ») ─────
+    /// <summary>Envoie « ne pas vendre ni partager mes données » (Global Privacy Control) et « Ne pas me suivre » aux sites.</summary>
+    public bool GlobalPrivacyControl { get; set; } = true;
+    /// <summary>Retire des liens les paramètres de pistage (utm_…, fbclid, gclid…).</summary>
+    public bool StripTrackingParams { get; set; } = true;
+    /// <summary>Vérification des sites par Microsoft SmartScreen (envoie les adresses visitées à Microsoft).</summary>
+    public bool SmartScreen { get; set; } = false;
+    /// <summary>WebRTC : ne pas révéler l'adresse IP du réseau local aux sites (appels vidéo toujours possibles).</summary>
+    public bool WebRtcProtection { get; set; } = true;
+
+    // ───── Barre latérale (comme Opera GX) ─────
+    /// <summary>Music Player : service choisi ("" = écran de choix).</summary>
+    public string PlayerService { get; set; } = "";
+    /// <summary>Music Player : se met en pause quand un onglet joue du son, et reprend ensuite.</summary>
+    public bool PlayerAutoPause { get; set; } = true;
+    /// <summary>Messageries affichées dans la barre latérale.</summary>
+    public List<string> SidebarPanels { get; set; } = new() { "whatsapp", "discord", "telegram" };
+
     /// <summary>Demande aux sites leur thème sombre (prefers-color-scheme: dark).</summary>
     public bool DarkSites { get; set; } = true;
 

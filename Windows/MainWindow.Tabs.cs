@@ -116,6 +116,7 @@ public partial class MainWindow
             button.Margin = MusicButton.Margin;
             label.Visibility = shortcut.Visibility = expanded;
         }
+        LayoutSidebarPanels();
 
         PinnedStrip.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
         TabScroll.VerticalScrollBarVisibility = compact ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Auto;

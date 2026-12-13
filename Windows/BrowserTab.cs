@@ -497,12 +497,13 @@ public partial class BrowserTab
         core.Settings.IsPasswordAutosaveEnabled = false;
         // Sécurité : SmartScreen (sites d'hameçonnage et logiciels malveillants), et aucun pont
         // entre les pages web et le code de Plume (Plume n'en utilise pas)
-        core.Settings.IsReputationCheckingRequired = true;
+        core.Settings.IsReputationCheckingRequired = App.Settings.SmartScreen;
         core.Settings.AreHostObjectsAllowed = false;
         core.Settings.IsWebMessageEnabled = false;
 
         // Pubs YouTube : installé avant tout chargement de page
         _youTubeScriptId = await YouTubeAdBlock.RegisterAsync(core, null);
+        if (App.Settings.GlobalPrivacyControl) await core.AddScriptToExecuteOnDocumentCreatedAsync(Privacy.GpcScript);
 
         core.SetVirtualHostNameToFolderMapping(StartHost,
             System.IO.Path.Combine(AppContext.BaseDirectory, "start"), CoreWebView2HostResourceAccessKind.DenyCors);
@@ -520,6 +521,15 @@ public partial class BrowserTab
             bool fromPlume = _plumeNavigating;
             if (!e.IsRedirected) _plumeNavigating = false;
             if (!InternalNavigationAllowed(core, e, fromPlume)) { e.Cancel = true; return; }
+            // Liens pistés (utm_…, fbclid, gclid…) : on ouvre la même page sans ces paramètres
+            if (App.Settings.StripTrackingParams && Privacy.StripTracking(e.Uri) is { } clean && clean != e.Uri && clean != _lastStripped)
+            {
+                // (une seule fois par adresse : si le site les remet par une redirection, on le laisse faire)
+                _lastStripped = clean;
+                e.Cancel = true;
+                core.Navigate(clean);
+                return;
+            }
             if (HandleHttps(core, e)) return;
             if (_upgradedTo != null && e.Uri == _upgradedTo) { _upgradeNavId = e.NavigationId; _upgradedTo = null; }
             if (!e.IsRedirected) { BlockedCount = 0; BlockedPopups = 0; _navigation++; }
@@ -671,8 +681,11 @@ public partial class BrowserTab
             _youTubeScriptId = await YouTubeAdBlock.RegisterAsync(core, _youTubeScriptId);
     }
 
+    string? _lastStripped;
+
     void OnResourceRequested(CoreWebView2Environment env, CoreWebView2WebResourceRequestedEventArgs e)
     {
+        if (App.Settings.GlobalPrivacyControl) Privacy.AddHeaders(e.Request);
         if (!App.Settings.AdBlock) return;
         if (AdBlocker.IsWhitelisted(_pageHost)) return;
 

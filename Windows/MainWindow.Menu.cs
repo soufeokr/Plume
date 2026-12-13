@@ -49,6 +49,8 @@ public partial class MainWindow
         menu.Items.Add(GxEntry("I_Broom", "GX Cleaner", "Ctrl+Maj+K", () => ToggleFlyout("cleaner")));
         menu.Items.Add(GxEntry("I_Gauge", "GX Control", "Ctrl+Maj+G", () => ToggleFlyout("control")));
         menu.Items.Add(GxEntry("I_Puzzle", "Extensions", "Ctrl+Maj+E", OpenExtensionsWindow));
+        menu.Items.Add(GxEntry("I_Search", "Rechercher dans les onglets", "Ctrl+Espace", OpenTabSearch));
+        menu.Items.Add(GxEntry("I_Camera", "Capture de la page", "Ctrl+Maj+S", () => _ = TakeSnapshot()));
         var reopen = GxEntry("I_Undo", "Rouvrir l'onglet fermé", "Ctrl+Maj+T", async () => await ReopenClosedTab());
         reopen.IsEnabled = _closedUrls.Count > 0;
         menu.Items.Add(reopen);

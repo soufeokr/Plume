@@ -20,7 +20,7 @@ public partial class MainWindow
     {
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero) return;
-        bool want = _musicPanel?.HasTrack == true;
+        bool want = _player?.IsStarted == true;
         if (want == _mediaKeys) return;
 
         if (!_mediaHook)
@@ -46,12 +46,12 @@ public partial class MainWindow
     IntPtr MediaWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         const int WM_HOTKEY = 0x0312;
-        if (msg != WM_HOTKEY || _musicPanel == null) return IntPtr.Zero;
+        if (msg != WM_HOTKEY || _player == null) return IntPtr.Zero;
         switch (wParam.ToInt32())
         {
-            case HotPlay: _musicPanel.MediaPlayPause(); handled = true; break;
-            case HotNext: _musicPanel.MediaNext(); handled = true; break;
-            case HotPrev: _musicPanel.MediaPrevious(); handled = true; break;
+            case HotPlay: _ = _player.PlayPauseAsync(); handled = true; break;
+            case HotNext: _ = _player.NextAsync(); handled = true; break;
+            case HotPrev: _ = _player.PreviousAsync(); handled = true; break;
         }
         return IntPtr.Zero;
     }

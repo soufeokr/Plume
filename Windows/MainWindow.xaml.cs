@@ -8,13 +8,11 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using Microsoft.Web.WebView2.Core;
 
 namespace Plume;
 
 public partial class MainWindow : Window
 {
-    CoreWebView2Environment? _env;
     readonly List<BrowserTab> _tabs = new();
     BrowserTab? _active;
     List<Favorite> _favs = Storage.LoadFavorites();
@@ -83,40 +81,17 @@ public partial class MainWindow : Window
         CheckFakeHistory();
         RenderFavorites();
         UpdateDarkButton();
-        // Identité Windows : processus WebView2 rangés sous « Plume » dans le Gestionnaire des tâches
-        PackageIdentity.EnsureRegistered();
         ForceDarkItem.IsChecked = App.Settings.ForceDarkAllSites;
 
-        try
-        {
-            var args = App.Settings.ForceDarkAllSites ? "--enable-features=WebContentsForceDark " : "";
-            // uBlock Origin complet et beaucoup d'extensions d'Opera addons sont en « Manifest V2 », qu'Edge retire peu à peu :
-            // on lui demande de les tolérer tant qu'il le peut
-            args += "--disable-features=ExtensionManifestV2Unsupported,ExtensionManifestV2Disabled ";
-            // Vie privée : les sites ne voient pas l'adresse IP du réseau local par WebRTC (les appels vidéo marchent toujours)
-            if (App.Settings.WebRtcProtection) args += "--force-webrtc-ip-handling-policy=default_public_interface_only ";
-            var options = new CoreWebView2EnvironmentOptions(args)
-            {
-                EnableTrackingPrevention = true,
-                AreBrowserExtensionsEnabled = true,
-            };
-            // Un seul environnement partagé par tous les onglets = un seul processus navigateur
-            _env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Settings.Folder, "WebData"), options);
-            try { ExtensionStore.BrowserVersion = _env.BrowserVersionString; } catch { }
-        }
-        catch (WebView2RuntimeNotFoundException)
-        {
-            MessageBox.Show("Le composant Microsoft Edge WebView2 est introuvable.\n" +
-                            "Installe-le depuis : https://go.microsoft.com/fwlink/p/?LinkId=2124703",
-                            "Plume", MessageBoxButton.OK, MessageBoxImage.Error);
-            Close();
-            return;
-        }
+        // Moteur Chromium : démarré par App avant la fenêtre (Engine.cs). Téléchargements et sons des pages.
+        _downloads.Attach();
+        BrowserTab.PageMenu = new PageMenuHandler(this);
+        StartAudioWatch();
 
         InitGx();
 
         var session = App.Settings.RestoreSession ? Storage.LoadSession() : new List<string>();
-        var startArg = Environment.GetCommandLineArgs().Skip(1).FirstOrDefault(a => !a.StartsWith("--"));
+        var startArg = StartArgument();
 
         if (session.Count == 0 && startArg == null)
         {
@@ -156,6 +131,18 @@ public partial class MainWindow : Window
         foreach (var fly in _flyouts.Values) fly.Close();
     }
 
+    /// <summary>Adresse passée à Plume au lancement (lien ouvert depuis une autre application), s'il y en a une.</summary>
+    static string? StartArgument()
+    {
+        var args = Environment.GetCommandLineArgs().Skip(1).ToList();
+        for (int i = 0; i < args.Count; i++)
+        {
+            if (args[i] == "--after-update") { i++; continue; } // suivi du numéro de l'ancien processus
+            if (!args[i].StartsWith("--")) return args[i];
+        }
+        return null;
+    }
+
     static string HomeUrl(bool isPrivate = false) =>
         string.IsNullOrWhiteSpace(App.Settings.HomeUrl) ? BrowserTab.StartUrlFor(isPrivate) : App.Settings.HomeUrl;
 
@@ -172,7 +159,8 @@ public partial class MainWindow : Window
         tab.CloseRequested += CloseTab;
         tab.SelectRequested += Select;
         // Les fenêtres ouvertes depuis un onglet privé restent privées
-        tab.NewWindowHandler = e => OpenRequestedWindowFrom(tab, e, isPrivate);
+        tab.NewWindowHandler = (target, background) => OpenRequestedWindowFrom(tab, target, background, isPrivate);
+        tab.FullscreenChanged += (t, on) => { if (t == _active || !on) SetFullscreen(on); };
 
         tab.Loader = LoadTab;
         // Onglet en arrière-plan : son moteur web n'est créé que lorsqu'on l'ouvre (mémoire et réseau)
@@ -199,33 +187,8 @@ public partial class MainWindow : Window
     {
         // Listes de filtres prêtes avant la première page (attente courte au démarrage seulement)
         await Task.WhenAny(AdBlocker.Ready, Task.Delay(3000));
-        try
-        {
-            await tab.InitAsync(_env!);
-        }
-        catch (Exception ex)
-        {
-            Debug.WriteLine(ex);
-            return;
-        }
-        if (!_tabs.Contains(tab)) return; // fermé pendant le chargement
-
-        var core = tab.WebView.CoreWebView2;
-        ApplyProfile(core);
-        tab.WebView.ZoomFactorChanged += (_, _) => { if (tab == _active) UpdateToolbar(); };
-        // Les extensions doivent être prêtes avant le premier chargement de page
-        // (pas d'extensions en navigation privée : elles pourraient garder une trace)
-        if (!tab.IsPrivate)
-        {
-            // uBlock Origin : téléchargé au premier lancement (attente limitée si la connexion est lente)
-            await Task.WhenAny(UBlock.EnsureAsync(), Task.Delay(20000));
-            await Extensions.LoadAsync(core.Profile);
-        }
-        // Téléchargements, mode économe et limiteur réseau (GX Control)
-        _downloads.Hook(core);
-        tab.ApplyBackgroundMode();
-        if (App.Settings.NetworkLimiter) _ = tab.ApplyNetworkLimitAsync();
-        core.ContainsFullScreenElementChanged += (_, _) => SetFullscreen(core.ContainsFullScreenElement);
+        if (!_tabs.Contains(tab)) return; // fermé pendant l'attente
+        tab.CreateBrowser();
         if (tab == _active) UpdateToolbar();
     }
 
@@ -239,7 +202,7 @@ public partial class MainWindow : Window
         tab.Header.BringIntoView();
         // Sur un onglet vide, on place le curseur dans la barre d'adresse
         if (tab.Url == "") AddressBar.Focus();
-        else tab.WebView.Focus();
+        else tab.FocusPage();
     }
 
     void CloseTab(BrowserTab tab)
@@ -259,6 +222,7 @@ public partial class MainWindow : Window
         SyncTabStrips();
         WebHost.Children.Remove(tab.WebView);
         tab.Dispose();
+        if (tab.IsPrivate && !_tabs.Any(t => t.IsPrivate)) Engine.ForgetPrivate();
 
         if (_tabs.Count == 0) { Close(); return; }
         var next = NextAfterClose(tab, index);
@@ -267,19 +231,6 @@ public partial class MainWindow : Window
             if (next != null) Select(next);
             else _ = NewTab(HomeUrl());
         }
-    }
-
-    /// <summary>
-    /// Une page ou une extension ouvre un lien dans une nouvelle fenêtre (target=_blank, connexion…) :
-    /// on lui donne un onglet à nous, en gardant le lien avec la page d'origine.
-    /// </summary>
-    Task OpenRequestedWindow(CoreWebView2NewWindowRequestedEventArgs e) => OpenRequestedWindow(e, false);
-
-    async Task OpenRequestedWindow(CoreWebView2NewWindowRequestedEventArgs e, bool isPrivate)
-    {
-        var popup = await NewTab(null, isPrivate: isPrivate);
-        if (popup.IsReady) e.NewWindow = popup.WebView.CoreWebView2;
-        else e.Handled = true;
     }
 
     async Task ReopenClosedTab()
@@ -307,11 +258,9 @@ public partial class MainWindow : Window
     {
         var tab = _active;
         if (tab == null || _panic) return;
-        var core = tab.WebView.CoreWebView2;
-
         if (!AddressBar.IsKeyboardFocused) AddressBar.Text = tab.Url;
-        BackButton.IsEnabled = core?.CanGoBack == true;
-        ForwardButton.IsEnabled = core?.CanGoForward == true;
+        BackButton.IsEnabled = tab.CanGoBack;
+        ForwardButton.IsEnabled = tab.CanGoForward;
         ReloadIcon.SetResourceReference(System.Windows.Shapes.Path.DataProperty, tab.IsLoading ? "I_Close" : "I_Reload");
         ReloadButton.ToolTip = tab.IsLoading ? "Arrêter" : "Actualiser (F5)";
 
@@ -327,24 +276,22 @@ public partial class MainWindow : Window
         StarButton.IsEnabled = tab.Url != "";
 
         // Le niveau de zoom n'apparaît que s'il est différent de 100 %
-        var zoom = (int)Math.Round(tab.WebView.ZoomFactor * 100);
+        var zoom = (int)Math.Round(tab.ZoomFactor * 100);
         ZoomButton.Visibility = zoom == 100 ? Visibility.Collapsed : Visibility.Visible;
         ZoomText.Text = $"{zoom} %";
 
         UpdateSiteIndicator(tab);
-        StoreButton.Visibility = !tab.IsPrivate && ExtensionStore.Recognize(tab.Url) != null ? Visibility.Visible : Visibility.Collapsed;
         Title = (tab.Url == "" ? "Plume" : $"{tab.Title} – Plume") + (tab.IsPrivate ? " (privé)" : "");
     }
 
-    void Back_Click(object sender, RoutedEventArgs e) => _active?.WebView.CoreWebView2?.GoBack();
-    void Forward_Click(object sender, RoutedEventArgs e) => _active?.WebView.CoreWebView2?.GoForward();
+    void Back_Click(object sender, RoutedEventArgs e) => _active?.GoBack();
+    void Forward_Click(object sender, RoutedEventArgs e) => _active?.GoForward();
     void Home_Click(object sender, RoutedEventArgs e) => _active?.Navigate(HomeUrl());
 
     void Reload_Click(object sender, RoutedEventArgs e)
     {
-        var core = _active?.WebView.CoreWebView2;
-        if (core == null) return;
-        if (_active!.IsLoading) core.Stop(); else core.Reload();
+        if (_active == null) return;
+        if (_active.IsLoading) _active.Stop(); else _active.Reload();
     }
 
     void AddressBar_KeyDown(object sender, KeyEventArgs e)
@@ -354,12 +301,12 @@ public partial class MainWindow : Window
             var text = AddressBar.Text.Trim();
             if (text.Length == 0) return;
             _active.Navigate(ToUrl(text));
-            _active.WebView.Focus();
+            _active.FocusPage();
         }
         else if (e.Key == Key.Escape && _active != null)
         {
             AddressBar.Text = _active.Url;
-            _active.WebView.Focus();
+            _active.FocusPage();
         }
     }
 
@@ -404,38 +351,54 @@ public partial class MainWindow : Window
     void ChangeZoom(int direction)
     {
         if (_active == null) return;
-        var current = _active.WebView.ZoomFactor;
+        var current = _active.ZoomFactor;
         var next = direction > 0
             ? ZoomLevels.FirstOrDefault(z => z > current + 0.001, ZoomLevels[^1])
             : ZoomLevels.LastOrDefault(z => z < current - 0.001, ZoomLevels[0]);
-        _active.WebView.ZoomFactor = next;
+        _active.ZoomFactor = next;
+        UpdateToolbar();
     }
 
     void ResetZoom()
     {
-        if (_active != null) _active.WebView.ZoomFactor = 1.0;
+        if (_active != null) { _active.ZoomFactor = 1.0; UpdateToolbar(); }
     }
 
     void ZoomButton_Click(object sender, RoutedEventArgs e) => ResetZoom();
 
-    /// <summary>Ouvre la barre de recherche intégrée au moteur web (Ctrl+F).</summary>
-    async Task OpenFindBar()
+    System.Windows.Controls.Primitives.Popup? _find;
+
+    /// <summary>Barre de recherche dans la page (Ctrl+F) : Entrée = suivant, Maj+Entrée = précédent, Échap = fermer.</summary>
+    Task OpenFindBar()
     {
-        var core = _active?.WebView.CoreWebView2;
-        if (core == null || _env == null) return;
-        try
+        var tab = _active;
+        if (tab?.Browser == null) return Task.CompletedTask;
+        if (_find != null) _find.IsOpen = false;
+        var box = new TextBox { Width = 260, Padding = new Thickness(10, 0, 10, 0), VerticalContentAlignment = VerticalAlignment.Center };
+        box.SetResourceReference(StyleProperty, "BareTextBox");
+        box.TextChanged += (_, _) => tab.Find(box.Text, true, false);
+        box.KeyDown += (_, e) =>
         {
-            var options = _env.CreateFindOptions();
-            options.FindTerm = ""; // texte vide : affiche la barre sans lancer de recherche
-            options.ShouldHighlightAllMatches = true;
-            _active!.WebView.Focus();
-            await core.Find.StartAsync(options);
-        }
-        catch (Exception ex)
+            if (e.Key == Key.Enter) tab.Find(box.Text, !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift), true);
+            else if (e.Key == Key.Escape) { _find!.IsOpen = false; tab.FocusPage(); }
+        };
+        var close = Ui.IconButton("I_Close", "Fermer (Échap)", (_, _) => { _find!.IsOpen = false; tab.FocusPage(); }, 26);
+        var row = new DockPanel();
+        DockPanel.SetDock(close, Dock.Right);
+        row.Children.Add(close);
+        row.Children.Add(box);
+        var card = new Border { Child = row, Height = 40, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(4) };
+        card.SetResourceReference(Border.BackgroundProperty, "BgPanel");
+        card.SetResourceReference(Border.BorderBrushProperty, "Accent");
+        _find = new System.Windows.Controls.Primitives.Popup
         {
-            // Moteur WebView2 trop ancien : la recherche n'est pas disponible
-            Debug.WriteLine(ex);
-        }
+            Child = card, PlacementTarget = WebHost, Placement = System.Windows.Controls.Primitives.PlacementMode.Relative,
+            HorizontalOffset = Math.Max(0, WebHost.ActualWidth - 330), VerticalOffset = 10, StaysOpen = true, AllowsTransparency = true,
+        };
+        _find.Closed += (_, _) => tab.StopFinding();
+        _find.IsOpen = true;
+        box.Focus();
+        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -453,51 +416,6 @@ public partial class MainWindow : Window
     [DllImport("user32.dll")]
     static extern uint MapVirtualKey(uint code, uint mapType);
 
-    // ───────────────────────── Extensions ─────────────────────────
-
-    ExtensionPopup? _extensionPopup;
-
-    void ExtensionsButton_Click(object sender, RoutedEventArgs e)
-    {
-        var menu = new ContextMenu { MinWidth = 260 };
-        foreach (var ext in Extensions.Loaded.Where(x => x.IsEnabled))
-        {
-            var item = MakeItem(ext.Name, async () => await OpenExtension(ext));
-            item.IsEnabled = ext.PopupPage != null;
-            menu.Items.Add(item);
-        }
-        if (!Extensions.Loaded.Any(x => x.IsEnabled))
-            menu.Items.Add(new MenuItem { Header = "Aucune extension active", IsEnabled = false });
-
-        menu.Items.Add(new Separator());
-        menu.Items.Add(MakeItem("Gérer les extensions…  (Ctrl+Maj+E)", OpenExtensionsWindow));
-        menu.Items.Add(MakeItem("Obtenir des extensions (Opera addons)", async () => await NewTab(ExtensionStore.OperaAddons)));
-        menu.Items.Add(MakeItem("Chrome Web Store", async () => await NewTab(ExtensionStore.ChromeStore)));
-
-        menu.PlacementTarget = ExtensionsButton;
-        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
-        menu.IsOpen = true;
-    }
-
-    async Task OpenExtension(Extensions.Info ext)
-    {
-        if (_env == null || ext.PopupPage == null) return;
-        _extensionPopup?.Close();
-
-        var popup = new ExtensionPopup(ext.Name, OpenRequestedWindow) { Owner = this };
-        _extensionPopup = popup;
-        popup.Closed += (_, _) => { if (_extensionPopup == popup) _extensionPopup = null; };
-
-        // Sous le bouton, aligné sur son bord droit (en unités WPF)
-        var toWpf = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
-        var corner = toWpf.Transform(ExtensionsButton.PointToScreen(
-            new Point(ExtensionsButton.ActualWidth, ExtensionsButton.ActualHeight)));
-        popup.Left = corner.X - popup.Width;
-        popup.Top = corner.Y + 4;
-
-        await popup.OpenAsync(_env, $"chrome-extension://{ext.Id}/{ext.PopupPage}");
-    }
-
     // ───────────────────────── Bloqueur de pubs ─────────────────────────
 
     void ShieldButton_Click(object sender, RoutedEventArgs e)
@@ -511,7 +429,7 @@ public partial class MainWindow : Window
             App.Settings.AdBlock = global.IsChecked;
             App.Settings.Save();
             await RefreshYouTubeAdBlock();
-            _active?.WebView.CoreWebView2?.Reload();
+            _active?.Reload();
         };
         menu.Items.Add(global);
 
@@ -529,28 +447,16 @@ public partial class MainWindow : Window
                 else App.Settings.AdBlockWhitelist.RemoveAll(w => AdBlocker.HostMatches(host, w));
                 App.Settings.Save();
                 await RefreshYouTubeAdBlock();
-                _active?.WebView.CoreWebView2?.Reload();
+                _active?.Reload();
             };
             menu.Items.Add(off);
         }
-
-        var ubo = new MenuItem { Header = "uBlock Origin", IsCheckable = true, IsChecked = App.Settings.UBlockOrigin };
-        ubo.Click += (_, _) =>
-        {
-            App.Settings.UBlockOrigin = ubo.IsChecked;
-            App.Settings.Save();
-            MessageBox.Show(ubo.IsChecked
-                ? "uBlock Origin sera téléchargé et installé au prochain démarrage de Plume."
-                : "uBlock Origin sera retiré au prochain démarrage de Plume.", "Plume");
-        };
-        menu.Items.Add(ubo);
 
         menu.Items.Add(new Separator());
         menu.Items.Add(new MenuItem
         {
             Header = $"{AdBlocker.Count:N0} filtres actifs", IsEnabled = false,
         });
-        menu.Items.Add(new MenuItem { Header = "uBlock Origin : " + UBlock.Status, IsEnabled = false });
 
         menu.PlacementTarget = ShieldButton;
         menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
@@ -571,16 +477,6 @@ public partial class MainWindow : Window
 
     // ───────────────────────── Mode sombre ─────────────────────────
 
-    void ApplyProfile(CoreWebView2 core)
-    {
-        core.Profile.PreferredColorScheme = App.Settings.DarkSites
-            ? CoreWebView2PreferredColorScheme.Dark
-            : CoreWebView2PreferredColorScheme.Light;
-        core.Profile.PreferredTrackingPreventionLevel = App.Settings.AdBlock
-            ? CoreWebView2TrackingPreventionLevel.Strict
-            : CoreWebView2TrackingPreventionLevel.Balanced;
-    }
-
     void DarkButton_Click(object sender, RoutedEventArgs e)
     {
         App.Settings.DarkSites = !App.Settings.DarkSites;
@@ -593,7 +489,7 @@ public partial class MainWindow : Window
     /// <summary>Applique les réglages du moteur web (mode sombre, anti-pistage) aux profils normal et privé.</summary>
     internal void ApplyAllProfiles()
     {
-        foreach (var core in _tabs.Select(t => t.WebView.CoreWebView2).Where(c => c != null)) ApplyProfile(core);
+        foreach (var tab in _tabs) _ = tab.ApplyColorSchemeAsync();
     }
 
     internal void UpdateDarkButton()
@@ -749,7 +645,6 @@ public partial class MainWindow : Window
         bool handled = true;
         if (ctrl && shift && key == Key.M) _ = ToggleMusicPanel();
         else if (ctrl && shift && key == Key.G) ToggleFlyout("control");
-        else if (ctrl && shift && key == Key.E) OpenExtensionsWindow();
         else if (ctrl && !shift && key == Key.Space) OpenTabSearch();
         else if (ctrl && shift && (key == Key.D5 || key == Key.NumPad5 || key == Key.S)) _ = TakeSnapshot();
         else if (ctrl && shift && key == Key.K) ToggleFlyout("cleaner");
@@ -776,9 +671,11 @@ public partial class MainWindow : Window
         else if (ctrl && key == Key.D) _ = ToggleFavorite();
         else if (key == Key.F5 || (ctrl && key == Key.R)) _active?.Reload();
         else if (key == Key.F12 && !ctrl && !shift && App.Settings.PanicButton) TogglePanic();
-        else if (alt && key == Key.Left) _active?.WebView.CoreWebView2?.GoBack();
-        else if (alt && key == Key.Right) _active?.WebView.CoreWebView2?.GoForward();
-        else if (key == Key.Escape && _fullscreen) _ = _active?.WebView.CoreWebView2?.ExecuteScriptAsync("document.exitFullscreen()");
+        else if (alt && key == Key.Left) _active?.GoBack();
+        else if (alt && key == Key.Right) _active?.GoForward();
+        else if (key == Key.Escape && _fullscreen) _active?.RunScript("document.exitFullscreen()");
+        else if (ctrl && shift && key == Key.I) _active?.ShowDevTools();
+        else if (ctrl && !shift && key == Key.P) _active?.Print();
         else handled = false;
 
         if (handled) e.Handled = true;

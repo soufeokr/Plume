@@ -1,21 +1,11 @@
 using System.Text.RegularExpressions;
-using Microsoft.Web.WebView2.Core;
 
 namespace Plume;
 
 /// <summary>Protections de la vie privée ajoutées par Plume (en plus du bloqueur et de la prévention du pistage).</summary>
 public static class Privacy
 {
-    /// <summary>« Ne pas vendre ni partager mes données » (Global Privacy Control) et « Ne pas me suivre ».</summary>
-    public static void AddHeaders(CoreWebView2WebResourceRequest request)
-    {
-        try
-        {
-            request.Headers.SetHeader("Sec-GPC", "1");
-            request.Headers.SetHeader("DNT", "1");
-        }
-        catch { /* requête déjà partie */ }
-    }
+    // En-têtes « Sec-GPC » et « DNT » : ajoutés à chaque requête par PlumeResourceHandler (Engine.cs)
 
     /// <summary>Script de page : les sites qui lisent navigator.globalPrivacyControl voient aussi le refus.</summary>
     public const string GpcScript =

@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Net.NetworkInformation;
 using System.Windows.Threading;
-using Microsoft.Web.WebView2.Core;
 
 namespace Plume;
 
@@ -31,7 +30,6 @@ public class GxSnapshot
 /// </summary>
 public class GxEngine
 {
-    readonly Func<CoreWebView2Environment?> _env;
     readonly Func<IReadOnlyList<BrowserTab>> _tabs;
     readonly Action<BrowserTab> _free;
     readonly DispatcherTimer _timer = new();
@@ -45,9 +43,8 @@ public class GxEngine
     public GxSnapshot? Last { get; private set; }
     public event Action<GxSnapshot>? Updated;
 
-    public GxEngine(Func<CoreWebView2Environment?> env, Func<IReadOnlyList<BrowserTab>> tabs, Action<BrowserTab> free)
+    public GxEngine(Func<IReadOnlyList<BrowserTab>> tabs, Action<BrowserTab> free)
     {
-        _env = env;
         _tabs = tabs;
         _free = free;
         _timer.Tick += async (_, _) => await TickAsync();
@@ -67,45 +64,29 @@ public class GxEngine
     async Task TickAsync()
     {
         if (_busy) return;
-        var env = _env();
-        if (env == null) return;
         _busy = true;
         try
         {
-            var infos = await env.GetProcessExtendedInfosAsync();
+            // Processus du moteur : Plume.exe relancé pour les pages, le GPU, le réseau…
             var pids = new HashSet<int>();
             var memByPid = new Dictionary<int, long>();
-            var cpuByPid = new Dictionary<int, double>();
-            var frameToPid = new Dictionary<uint, int>();
             double cpuSeconds = 0;
-
-            foreach (var info in infos)
+            string name;
+            using (var self = Process.GetCurrentProcess()) name = self.ProcessName;
+            foreach (var p in Process.GetProcessesByName(name))
             {
-                int pid = info.ProcessInfo.ProcessId;
-                pids.Add(pid);
-                try
+                using (p)
                 {
-                    using var p = Process.GetProcessById(pid);
-                    memByPid[pid] = p.WorkingSet64;
-                    var delta = CpuDelta(pid, p.TotalProcessorTime);
-                    cpuByPid[pid] = delta;
-                    cpuSeconds += delta;
+                    try
+                    {
+                        pids.Add(p.Id);
+                        memByPid[p.Id] = p.WorkingSet64;
+                        cpuSeconds += CpuDelta(p.Id, p.TotalProcessorTime);
+                    }
+                    catch { /* le processus vient de se terminer */ }
                 }
-                catch { /* le processus vient de se terminer */ }
-
-                try
-                {
-                    foreach (var frame in info.AssociatedFrameInfos) frameToPid[frame.FrameId] = pid;
-                }
-                catch { }
             }
-
-            try
-            {
-                using var self = Process.GetCurrentProcess();
-                cpuSeconds += CpuDelta(self.Id, self.TotalProcessorTime);
-            }
-            catch { }
+            pids.Remove(Environment.ProcessId); // le plafond du processeur ne vise que les processus du moteur
 
             double now = _clock.Elapsed.TotalSeconds;
             double elapsed = Math.Max(0.5, now - _lastClock);
@@ -121,19 +102,15 @@ public class GxEngine
             _lastRx = rx; _lastTx = tx;
 
             // Mémoire par onglet (deux onglets du même site peuvent partager un processus)
+            // Mémoire et processeur de chaque page (mesurés par le moteur lui-même)
             var usages = new List<TabUsage>();
-            foreach (var tab in _tabs())
+            foreach (var tab in _tabs().ToList())
             {
                 if (!tab.IsReady) continue;
                 try
                 {
-                    uint fid = tab.WebView.CoreWebView2.FrameId;
-                    if (frameToPid.TryGetValue(fid, out var pid) && memByPid.TryGetValue(pid, out var m))
-                        usages.Add(new TabUsage
-                        {
-                            Tab = tab, Memory = m,
-                            Cpu = Math.Clamp((cpuByPid.TryGetValue(pid, out var cs) ? cs : 0) / elapsed / Environment.ProcessorCount * 100, 0, 100),
-                        });
+                    var (memory, tabCpu) = await tab.MetricsAsync();
+                    if (memory > 0) usages.Add(new TabUsage { Tab = tab, Memory = memory, Cpu = tabCpu });
                 }
                 catch { }
             }

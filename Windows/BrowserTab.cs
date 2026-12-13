@@ -7,8 +7,9 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
-using Microsoft.Web.WebView2.Core;
-using Microsoft.Web.WebView2.Wpf;
+using CefSharp;
+using CefSharp.Wpf;
+using CefSharp.DevTools;
 
 namespace Plume;
 
@@ -51,7 +52,10 @@ public partial class BrowserTab
     /// Vue web de l'onglet. Un onglet pas encore ouvert, ou déchargé après une longue inactivité,
     /// a une vue vide (sans moteur web) : elle ne coûte presque rien en mémoire.
     /// </summary>
-    public WebView2 WebView { get; private set; } = new();
+    public Grid WebView { get; } = new();
+    /// <summary>La page elle-même (moteur Chromium) ; null tant que l'onglet n'est pas ouvert, ou s'il a été déchargé.</summary>
+    public ChromiumWebBrowser? Browser { get; private set; }
+    DevToolsClient? _devTools;
     public Border Header { get; }
 
     public bool IsPrivate { get; }
@@ -62,7 +66,7 @@ public partial class BrowserTab
     public int BlockedCount { get; private set; }
     public int BlockedPopups { get; private set; }
     public bool IsLoading { get; private set; }
-    public bool IsReady => WebView.CoreWebView2 != null;
+    public bool IsReady => Browser != null;
 
     /// <summary>Prépare le moteur web de l'onglet (fourni par la fenêtre : environnement, profil, extensions).</summary>
     public Func<BrowserTab, Task>? Loader;
@@ -90,7 +94,8 @@ public partial class BrowserTab
     string? _pendingUrl;
 
     /// <summary>Adresse réelle de la page (y compris les pages internes de Plume).</summary>
-    public string RawUrl => PendingUrl ?? WebView.CoreWebView2?.Source ?? WebView.Source?.ToString() ?? "";
+    public string RawUrl => PendingUrl ?? _address ?? "";
+    string? _address;
 
     /// <summary>Adresse affichée : vide pour les pages internes (nouvel onglet), l'adresse demandée pour l'avertissement HTTPS.</summary>
     public string Url
@@ -127,7 +132,12 @@ public partial class BrowserTab
     public event Action<BrowserTab>? CloseRequested;
     public event Action<BrowserTab>? SelectRequested;
     /// <summary>Le site veut ouvrir une nouvelle fenêtre (lien target=_blank, pop-up de connexion…).</summary>
-    public Func<CoreWebView2NewWindowRequestedEventArgs, Task>? NewWindowHandler;
+    /// <summary>(adresse, à l'arrière-plan) : la page veut ouvrir un nouvel onglet.</summary>
+    public Func<string, bool, Task>? NewWindowHandler;
+    /// <summary>La page passe en plein écran (vidéo) ou en sort.</summary>
+    public event Action<BrowserTab, bool>? FullscreenChanged;
+    /// <summary>Lien survolé (affiché en bas de la page).</summary>
+    public event Action<BrowserTab, string>? StatusChanged;
 
     readonly Image _icon = new() { Width = 16, Height = 16 };
     readonly Ellipse _spinner = new()
@@ -171,11 +181,11 @@ public partial class BrowserTab
     bool _active;
     string? _pageHost;
     string? _youTubeScriptId;
-    // HTTPS automatique : adresse http d'origine de la navigation en cours
-    string? _upgradedFrom;
-    // Identifiant de la navigation HTTPS lancée à la place du HTTP (pour savoir si c'est elle qui échoue)
-    string? _upgradedTo;
-    ulong _upgradeNavId;
+    // HTTPS automatique : adresse http d'origine de la navigation en cours, et l'adresse https essayée à la place
+    volatile string? _upgradedFrom;
+    volatile string? _upgradedTo;
+    // Son : mesuré régulièrement par la fenêtre (le moteur ne le signale pas)
+    bool _playing, _muted;
 
     public BrowserTab(bool isPrivate = false)
     {
@@ -250,14 +260,14 @@ public partial class BrowserTab
             _suspendTimer.Stop();
             // Met l'onglet caché en veille pour libérer de la mémoire et du processeur.
             // Échoue sans risque si l'onglet joue du son ou n'est pas encore chargé.
-            try { if (WebView.CoreWebView2 != null && !WebView.IsVisible) await WebView.CoreWebView2.TrySuspendAsync(); }
+            try { if (Browser != null && !_active && !_playing) await DevToolsAsync("Page.setWebLifecycleState", new() { ["state"] = "frozen" }); }
             catch { }
         };
         _unloadTimer.Tick += (_, _) =>
         {
             _unloadTimer.Stop();
             // Un onglet qui joue du son (musique, vidéo) n'est pas déchargé : on réessaie plus tard
-            if (WebView.CoreWebView2?.IsDocumentPlayingAudio == true) { _unloadTimer.Start(); return; }
+            if (_playing) { _unloadTimer.Start(); return; }
             Unload();
         };
     }
@@ -265,8 +275,7 @@ public partial class BrowserTab
     /// <summary>Couleur affichée par la vue web avant que la page ne dessine (évite un flash blanc).</summary>
     public void ApplyTheme()
     {
-        var c = Theme.Parse(ThemeManager.Current.BgDeep);
-        WebView.DefaultBackgroundColor = System.Drawing.Color.FromArgb(c.R, c.G, c.B);
+        WebView.SetResourceReference(Panel.BackgroundProperty, "BgDeep");
     }
 
     void UpdateHeader()
@@ -317,13 +326,29 @@ public partial class BrowserTab
     }
 
     /// <summary>L'onglet joue du son en ce moment.</summary>
-    public bool IsPlayingAudio => WebView.CoreWebView2?.IsDocumentPlayingAudio == true;
-    public bool IsMuted => WebView.CoreWebView2?.IsMuted == true;
+    public bool IsPlayingAudio => _playing && Browser != null;
+    public bool IsMuted => _muted;
 
-    public void ToggleMute()
+    public void ToggleMute() => SetMuted(!_muted);
+
+    public void SetMuted(bool muted)
     {
-        if (WebView.CoreWebView2 is { } core) core.IsMuted = !core.IsMuted;
+        _muted = muted;
+        try { Browser?.GetBrowserHost()?.SetAudioMuted(muted); } catch { }
         UpdateAudio();
+        Changed?.Invoke(this);
+    }
+
+    const string AudioProbe = "[...document.querySelectorAll('video,audio')].some(m => !m.paused && !m.muted && m.volume > 0 && m.readyState > 2)";
+
+    /// <summary>Vérifie si la page joue du son (appelé régulièrement par la fenêtre).</summary>
+    public async Task RefreshAudioAsync()
+    {
+        bool playing = Browser?.IsBrowserInitialized == true && await ExecuteScriptAsync(AudioProbe) == "true";
+        if (playing == _playing) return;
+        _playing = playing;
+        UpdateAudio();
+        Changed?.Invoke(this);
     }
 
     void UpdateAudio()
@@ -339,7 +364,7 @@ public partial class BrowserTab
     /// <summary>Recharge la page (ou la charge, si l'onglet a été déchargé).</summary>
     public void Reload()
     {
-        if (WebView.CoreWebView2 is { } core) core.Reload();
+        if (Browser != null) Browser.Reload();
         else if (_active) _ = EnsureLoadedAsync();
     }
 
@@ -368,16 +393,14 @@ public partial class BrowserTab
     /// <summary>Dernière fois que l'onglet a été quitté (le limiteur de RAM décharge le plus ancien).</summary>
     public DateTime LastActive { get; private set; } = DateTime.UtcNow;
 
-    /// <summary>Les onglets cachés utilisent moins de mémoire (GX Control → mode économe).</summary>
+    /// <summary>Les onglets cachés dessinent moins souvent (GX Control → mode économe).</summary>
     public void ApplyBackgroundMode()
     {
-        var core = WebView.CoreWebView2;
-        if (core == null) return;
+        if (Browser?.IsBrowserInitialized != true) return;
         try
         {
-            core.MemoryUsageTargetLevel = !_active && App.Settings.LowMemoryBackgroundTabs
-                ? CoreWebView2MemoryUsageTargetLevel.Low
-                : CoreWebView2MemoryUsageTargetLevel.Normal;
+            var host = Browser.GetBrowserHost();
+            if (host != null) host.WindowlessFrameRate = !_active && App.Settings.LowMemoryBackgroundTabs ? 1 : 60;
         }
         catch { }
     }
@@ -387,27 +410,25 @@ public partial class BrowserTab
     /// <summary>Limite de débit du limiteur réseau (GX Control).</summary>
     public async Task ApplyNetworkLimitAsync()
     {
-        var core = WebView.CoreWebView2;
-        if (core == null) return;
-        try
+        if (Browser?.IsBrowserInitialized != true) return;
+        if (App.Settings.NetworkLimiter)
         {
-            if (App.Settings.NetworkLimiter)
+            double bytesPerSecond = Math.Max(1, App.Settings.NetworkLimitKBps) * 1024.0;
+            await DevToolsAsync("Network.enable");
+            await DevToolsAsync("Network.emulateNetworkConditions", new()
             {
-                long bytesPerSecond = Math.Max(1, App.Settings.NetworkLimitKBps) * 1024L;
-                await core.CallDevToolsProtocolMethodAsync("Network.enable", "{}");
-                await core.CallDevToolsProtocolMethodAsync("Network.emulateNetworkConditions",
-                    $"{{\"offline\":false,\"latency\":0,\"downloadThroughput\":{bytesPerSecond},\"uploadThroughput\":{bytesPerSecond}}}");
-                _netLimited = true;
-            }
-            else if (_netLimited)
-            {
-                await core.CallDevToolsProtocolMethodAsync("Network.emulateNetworkConditions",
-                    "{\"offline\":false,\"latency\":0,\"downloadThroughput\":-1,\"uploadThroughput\":-1}");
-                await core.CallDevToolsProtocolMethodAsync("Network.disable", "{}");
-                _netLimited = false;
-            }
+                ["offline"] = false, ["latency"] = 0, ["downloadThroughput"] = bytesPerSecond, ["uploadThroughput"] = bytesPerSecond,
+            });
+            _netLimited = true;
         }
-        catch { }
+        else if (_netLimited)
+        {
+            await DevToolsAsync("Network.emulateNetworkConditions", new()
+            {
+                ["offline"] = false, ["latency"] = 0, ["downloadThroughput"] = -1, ["uploadThroughput"] = -1,
+            });
+            _netLimited = false;
+        }
     }
 
     public void SetActive(bool active)
@@ -425,7 +446,7 @@ public partial class BrowserTab
         {
             if (!IsReady) { _ = EnsureLoadedAsync(); return; }
             if (PendingUrl != null) { var u = PendingUrl; PendingUrl = null; Navigate(u); }
-            try { if (WebView.CoreWebView2?.IsSuspended == true) WebView.CoreWebView2.Resume(); } catch { }
+            if (Browser?.IsBrowserInitialized == true) _ = DevToolsAsync("Page.setWebLifecycleState", new() { ["state"] = "active" });
             return;
         }
         if (!IsReady) return;
@@ -452,7 +473,7 @@ public partial class BrowserTab
     {
         if (Loader != null) await Loader(this);
         if (!IsReady) { _loadTask = null; return; }
-        if (_savedZoom is double zoom) { WebView.ZoomFactor = zoom; _savedZoom = null; }
+
         if (_active && PendingUrl != null) { var u = PendingUrl; PendingUrl = null; Navigate(u); }
         else if (!_active) SetActive(false); // quitté pendant le chargement : minuteurs de veille
     }
@@ -470,23 +491,20 @@ public partial class BrowserTab
 
         _suspendTimer.Stop();
         _unloadTimer.Stop();
-        _savedZoom = Math.Abs(WebView.ZoomFactor - 1) > 0.001 ? WebView.ZoomFactor : null;
+        _savedZoom = Math.Abs(ZoomFactor - 1) > 0.001 ? ZoomFactor : null;
 
-        // Nouvelle vue vide à la même place : la page d'origine part avec l'ancienne
-        var old = WebView;
-        var parent = old.Parent as Panel;
-        int index = parent?.Children.IndexOf(old) ?? -1;
-        parent?.Children.Remove(old);
-        old.Dispose();
-        WebView = new WebView2 { Visibility = Visibility.Collapsed };
-        ApplyTheme();
-        if (parent != null) parent.Children.Insert(index, WebView);
+        // La page part avec son moteur ; le conteneur reste à sa place dans la fenêtre
+        var old = Browser;
+        Browser = null;
+        _devTools?.Dispose();
+        _devTools = null;
+        if (old != null) { WebView.Children.Remove(old); old.Dispose(); }
 
         _loadTask = null;
         _netLimited = false;
         _youTubeScriptId = null;
         _upgradedFrom = _upgradedTo = null;
-        _upgradeNavId = 0;
+        _playing = false;
         IsLoading = false;
         BlockedCount = 0;
         BlockedPopups = 0;
@@ -497,198 +515,324 @@ public partial class BrowserTab
         Changed?.Invoke(this);
     }
 
-    public async Task InitAsync(CoreWebView2Environment env)
+    /// <summary>Crée la page (moteur Chromium) de l'onglet. Elle charge l'adresse en attente une fois prête.</summary>
+    public void CreateBrowser()
     {
-        if (IsPrivate)
+        if (Browser != null) return;
+        var bg = Theme.Parse(ThemeManager.Current.BgDeep);
+        var b = new ChromiumWebBrowser
         {
-            // Navigation privée : profil en mémoire, effacé à la fermeture du dernier onglet privé
-            var options = env.CreateCoreWebView2ControllerOptions();
-            options.IsInPrivateModeEnabled = true;
-            options.ProfileName = "Prive";
-            await WebView.EnsureCoreWebView2Async(env, options);
-        }
-        else await WebView.EnsureCoreWebView2Async(env);
-        var core = WebView.CoreWebView2;
+            BrowserSettings = new BrowserSettings
+            {
+                BackgroundColor = Cef.ColorSetARGB(255, bg.R, bg.G, bg.B),
+                WindowlessFrameRate = 60,
+            },
+        };
+        if (IsPrivate) b.RequestContext = Engine.PrivateContext;
 
-        core.Settings.IsStatusBarEnabled = true;
-        core.Settings.IsZoomControlEnabled = true;
-        core.Settings.IsGeneralAutofillEnabled = !IsPrivate;
-        core.Settings.IsPasswordAutosaveEnabled = false;
-        // Sécurité : SmartScreen (sites d'hameçonnage et logiciels malveillants), et aucun pont
-        // entre les pages web et le code de Plume (Plume n'en utilise pas)
-        core.Settings.IsReputationCheckingRequired = App.Settings.SmartScreen;
-        core.Settings.AreHostObjectsAllowed = false;
-        core.Settings.IsWebMessageEnabled = false;
-
-        // Pubs YouTube : installé avant tout chargement de page
-        _youTubeScriptId = await YouTubeAdBlock.RegisterAsync(core, null);
-        if (App.Settings.GlobalPrivacyControl) await core.AddScriptToExecuteOnDocumentCreatedAsync(Privacy.GpcScript);
-
-        // Page de démarrage (Speed Dial, fond d'écran) préparée dans %AppData%\Plume\start (StartPage.cs)
-        core.SetVirtualHostNameToFolderMapping(StartHost, StartPage.Folder, CoreWebView2HostResourceAccessKind.DenyCors);
-
-        // Scripts de Plume ajoutés à chaque page (Video Popout…)
-        if (ExtraScripts != null)
-            foreach (var script in ExtraScripts(this)) await core.AddScriptToExecuteOnDocumentCreatedAsync(script);
-
-        // Toutes les requêtes (images, scripts, iframes, workers…) passent par le bloqueur
-        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
-            CoreWebView2WebResourceRequestSourceKinds.All);
-        core.WebResourceRequested += (_, e) => OnResourceRequested(env, e);
-
-        // Les pages internes de Plume ne s'ouvrent pas dans un cadre (iframe) d'un site
-        core.FrameNavigationStarting += (_, e) => { if (IsInternalUrl(e.Uri)) e.Cancel = true; };
-
-        core.NavigationStarting += (_, e) =>
+        var requests = new PlumeRequestHandler
         {
-            bool fromPlume = _plumeNavigating;
-            if (!e.IsRedirected) _plumeNavigating = false;
-            if (!InternalNavigationAllowed(core, e, fromPlume)) { e.Cancel = true; return; }
-            // Actions de la page de démarrage (raccourcis du Speed Dial), seulement depuis cette page
-            if (IsInternalUrl(e.Uri) && Uri.TryCreate(e.Uri, UriKind.Absolute, out var action) &&
-                action.AbsolutePath.StartsWith("/action/", StringComparison.Ordinal))
-            {
-                e.Cancel = true;
-                if (IsInternalUrl(core.Source) && StartPage.HandleAction(action.AbsolutePath, k => QueryValue(action, k)))
-                    Navigate(StartUrlFor(IsPrivate));
-                return;
-            }
-            // Liens pistés (utm_…, fbclid, gclid…) : on ouvre la même page sans ces paramètres
-            if (App.Settings.StripTrackingParams && Privacy.StripTracking(e.Uri) is { } clean && clean != e.Uri && clean != _lastStripped)
-            {
-                // (une seule fois par adresse : si le site les remet par une redirection, on le laisse faire)
-                _lastStripped = clean;
-                e.Cancel = true;
-                core.Navigate(clean);
-                return;
-            }
-            if (HandleHttps(core, e)) return;
-            if (_upgradedTo != null && e.Uri == _upgradedTo) { _upgradeNavId = e.NavigationId; _upgradedTo = null; }
-            if (!e.IsRedirected) { BlockedCount = 0; BlockedPopups = 0; _navigation++; }
-            _pageHost = TryHost(e.Uri);
-            IsLoading = true;
+            BeforeBrowse = OnBeforeBrowse,
+            Blocked = () => Engine.OnUi(() => { BlockedCount++; Changed?.Invoke(this); }),
+            Crashed = () => Engine.OnUi(() => { IsLoading = false; UpdateIcon(); Changed?.Invoke(this); }),
+        };
+        b.RequestHandler = requests;
+        b.LifeSpanHandler = new PlumeLifeSpanHandler
+        {
+            Popup = (url, background, gesture) => Engine.OnUi(() => OnPopup(url, background, gesture)),
+        };
+        b.DisplayHandler = new PlumeDisplayHandler
+        {
+            Fullscreen = on => FullscreenChanged?.Invoke(this, on),
+            Favicons = urls => _ = LoadFaviconAsync(urls),
+            Status = text => StatusChanged?.Invoke(this, text),
+        };
+        b.DownloadHandler = Engine.Downloads;
+        b.MenuHandler = PageMenu;
+
+        b.AddressChanged += (_, e) =>
+        {
+            _address = e.NewValue as string ?? _address;
+            _pageHost = TryHost(_address);
             UpdateIcon();
             Changed?.Invoke(this);
         };
-        core.NavigationCompleted += (_, e) =>
+        b.TitleChanged += (_, e) =>
         {
-            // Le site ne répond pas en HTTPS : on prévient au lieu de passer en HTTP sans rien dire
-            // (les navigations HTTP annulées pour passer en HTTPS sont ignorées)
-            if (_upgradeNavId != 0 && e.NavigationId == _upgradeNavId)
-            {
-                _upgradeNavId = 0;
-                if (!e.IsSuccess && _upgradedFrom != null &&
-                    e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
-                {
-                    ShowHttpsWarning(core, _upgradedFrom);
-                    return;
-                }
-                if (e.IsSuccess) _upgradedFrom = null;
-            }
-            IsLoading = false;
-            UpdateIcon();
-            Changed?.Invoke(this);
-        };
-        // Masque les emplacements de pub restés vides (BrowserTab.Cosmetic.cs)
-        core.DOMContentLoaded += (_, _) => { _ = ApplyCosmeticAsync(core); PageReady?.Invoke(this); };
-        core.SourceChanged += (_, _) => { _pageHost = TryHost(core.Source); UpdateIcon(); Changed?.Invoke(this); };
-        core.HistoryChanged += (_, _) => Changed?.Invoke(this);
-        core.IsDocumentPlayingAudioChanged += (_, _) => UpdateAudio();
-        core.IsMutedChanged += (_, _) => UpdateAudio();
-        core.DocumentTitleChanged += (_, _) =>
-        {
-            Title = string.IsNullOrWhiteSpace(core.DocumentTitle) ? "Sans titre" : core.DocumentTitle;
+            var t = e.NewValue as string;
+            Title = string.IsNullOrWhiteSpace(t) ? "Sans titre" : t;
             _title.Text = Title;
             Header.ToolTip = IsPrivate ? Title + "\n(onglet privé)" : Title;
             Changed?.Invoke(this);
         };
-        core.FaviconChanged += async (_, _) => await LoadFaviconAsync();
-        core.NewWindowRequested += async (_, e) =>
+        b.LoadingStateChanged += (_, e) => Engine.OnUi(() =>
         {
-            // Pop-up ouverte par un script sans clic de l'utilisateur : bloquée
-            if (!e.IsUserInitiated)
+            bool loading = e.IsLoading;
+            if (loading && !IsLoading) { BlockedCount = 0; BlockedPopups = 0; _navigation++; }
+            IsLoading = loading;
+            UpdateIcon();
+            Changed?.Invoke(this);
+        });
+        b.FrameLoadEnd += (_, e) =>
+        {
+            if (!e.Frame.IsMain) return;
+            Engine.OnUi(() =>
             {
-                e.Handled = true;
-                BlockedPopups++;
-                Changed?.Invoke(this);
-                return;
-            }
-            // Pop-up ou pop-under vers une régie publicitaire, même après un clic
-            if (App.Settings.AdBlock && !AdBlocker.IsWhitelisted(_pageHost) && AdBlocker.ShouldBlockPopup(e.Uri, _pageHost))
-            {
-                e.Handled = true;
-                BlockedPopups++;
-                Changed?.Invoke(this);
-                return;
-            }
-            if (NewWindowHandler == null) return;
-            var deferral = e.GetDeferral();
-            try { await NewWindowHandler(e); }
-            finally { deferral.Complete(); }
+                _ = ApplyCosmeticAsync(b);
+                PageReady?.Invoke(this);
+            });
         };
-    }
-
-    /// <summary>
-    /// Les pages internes (https://plume.local/…) ne s'ouvrent que si Plume les demande, depuis une
-    /// autre page interne, ou par l'historique. Sinon, un site pourrait y envoyer l'utilisateur avec ses
-    /// propres paramètres : fausse adresse affichée, moteur de recherche détourné, HTTP autorisé en douce.
-    /// </summary>
-    static bool InternalNavigationAllowed(CoreWebView2 core, CoreWebView2NavigationStartingEventArgs e, bool fromPlume)
-    {
-        if (!IsInternalUrl(e.Uri) || fromPlume) return true;
-        if (e.NavigationKind != CoreWebView2NavigationKind.NewDocument) return true; // retour, avance, actualisation
-        return IsInternalUrl(core.Source);
-    }
-
-    /// <summary>
-    /// Mode HTTPS automatique. Renvoie true si la navigation a été annulée et remplacée.
-    /// </summary>
-    bool HandleHttps(CoreWebView2 core, CoreWebView2NavigationStartingEventArgs e)
-    {
-        if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri)) return false;
-
-        // « Continuer en HTTP » sur la page d'avertissement, et seulement pour l'adresse qu'elle affiche
-        if (IsInternalUrl(e.Uri) && uri.AbsolutePath == "/allow-http")
+        b.LoadError += (_, e) =>
         {
-            e.Cancel = true;
-            var target = QueryValue(uri, "u");
-            var shown = IsWarningUrl(core.Source) ? QueryValue(new Uri(core.Source), "u") : null;
-            if (target != null && target == shown &&
-                Uri.TryCreate(target, UriKind.Absolute, out var t) && t.Scheme == Uri.UriSchemeHttp)
+            if (!e.Frame.IsMain || e.ErrorCode == CefErrorCode.Aborted) return;
+            // Le site ne répond pas en HTTPS : on prévient au lieu de passer en HTTP sans rien dire
+            var from = _upgradedFrom;
+            if (from != null && _upgradedTo != null && TryHost(e.FailedUrl) == TryHost(_upgradedTo))
+                Engine.OnUi(() => ShowHttpsWarning(from));
+        };
+        b.IsBrowserInitializedChanged += async (_, _) =>
+        {
+            if (!b.IsBrowserInitialized || Browser != b) return;
+            await PrepareAsync(b);
+        };
+
+        Browser = b;
+        WebView.Children.Add(b);
+    }
+
+    /// <summary>Page prête : scripts de Plume installés avant tout chargement, puis l'adresse demandée.</summary>
+    async Task PrepareAsync(ChromiumWebBrowser b)
+    {
+        var client = DevTools();
+        if (client != null)
+        {
+            // Pubs YouTube, Global Privacy Control, puis les scripts de la fenêtre (Video Popout…)
+            if (YouTubeAdBlock.Script() is { Length: > 0 } yt) _youTubeScriptId = await Engine.AddDocumentScriptAsync(client, yt);
+            if (App.Settings.GlobalPrivacyControl) await Engine.AddDocumentScriptAsync(client, Privacy.GpcScript);
+            if (ExtraScripts != null)
+                foreach (var script in ExtraScripts(this)) await Engine.AddDocumentScriptAsync(client, script);
+            // Thème sombre demandé aux sites (prefers-color-scheme)
+            await DevToolsAsync("Emulation.setEmulatedMedia", new()
             {
-                HttpAllowed.Add(t.Host);
-                _upgradedFrom = null;
-                core.Navigate(t.AbsoluteUri);
+                ["features"] = new object[] { new Dictionary<string, object> { ["name"] = "prefers-color-scheme", ["value"] = App.Settings.DarkSites ? "dark" : "light" } },
+            });
+        }
+        if (Browser != b) return;
+        try { b.GetBrowserHost()?.SetAudioMuted(_muted); } catch { }
+        ApplyBackgroundMode();
+        if (App.Settings.NetworkLimiter) await ApplyNetworkLimitAsync();
+        if (_savedZoom is double zoom) { ZoomFactor = zoom; _savedZoom = null; }
+        var url = _startUrl ?? PendingUrl;
+        _startUrl = null;
+        if (url != null)
+        {
+            _pendingUrl = null;
+            _plumeNavigating = IsInternalUrl(url);
+            b.LoadUrl(url);
+        }
+    }
+
+    string? _startUrl;
+
+    /// <summary>Applique le mode sombre des sites (Paramètres) à la page ouverte.</summary>
+    public Task ApplyColorSchemeAsync() => DevToolsAsync("Emulation.setEmulatedMedia", new()
+    {
+        ["features"] = new object[] { new Dictionary<string, object> { ["name"] = "prefers-color-scheme", ["value"] = App.Settings.DarkSites ? "dark" : "light" } },
+    });
+
+    void OnPopup(string url, bool background, bool gesture)
+    {
+        // Pop-up ouverte par un script sans clic de l'utilisateur, ou vers une régie publicitaire : bloquée
+        if (!gesture || (App.Settings.AdBlock && !AdBlocker.IsWhitelisted(_pageHost) && AdBlocker.ShouldBlockPopup(url, _pageHost)))
+        {
+            BlockedPopups++;
+            Changed?.Invoke(this);
+            return;
+        }
+        if (IsInternalUrl(url)) return;
+        _ = NewWindowHandler?.Invoke(url, background);
+    }
+
+    /// <summary>
+    /// Navigation de la page principale (fil du moteur). Renvoie true pour l'annuler :
+    /// pages internes protégées, actions de la page de démarrage, liens nettoyés, HTTPS automatique.
+    /// </summary>
+    bool OnBeforeBrowse(IFrame frame, IRequest request, bool isRedirect)
+    {
+        var target = request.Url ?? "";
+        var current = frame.Url ?? "";
+        bool fromPlume = _plumeNavigating;
+        if (!isRedirect) _plumeNavigating = false;
+        if (!Uri.TryCreate(target, UriKind.Absolute, out var uri)) return false;
+
+        if (IsInternalUrl(target))
+        {
+            // Actions de la page de démarrage (raccourcis du Speed Dial), seulement depuis cette page
+            if (uri.AbsolutePath.StartsWith("/action/", StringComparison.Ordinal))
+            {
+                if (IsInternalUrl(current))
+                    Engine.OnUi(() => { if (StartPage.HandleAction(uri.AbsolutePath, k => QueryValue(uri, k))) Navigate(StartUrlFor(IsPrivate)); });
+                return true;
             }
+            // « Continuer en HTTP » sur la page d'avertissement, et seulement pour l'adresse qu'elle affiche
+            if (uri.AbsolutePath == "/allow-http")
+            {
+                var wanted = QueryValue(uri, "u");
+                var shown = IsWarningUrl(current) ? QueryValue(new Uri(current), "u") : null;
+                if (wanted != null && wanted == shown && Uri.TryCreate(wanted, UriKind.Absolute, out var t) && t.Scheme == Uri.UriSchemeHttp)
+                {
+                    lock (HttpAllowed) HttpAllowed.Add(t.Host);
+                    _upgradedFrom = null;
+                    frame.LoadUrl(t.AbsoluteUri);
+                }
+                return true;
+            }
+            // Une page interne ne s'ouvre que si Plume la demande, depuis une autre page interne, ou par l'historique
+            bool backForward = (request.TransitionType & TransitionType.ForwardBack) != 0;
+            return !(fromPlume || backForward || IsInternalUrl(current) || current == "" || current == "about:blank");
+        }
+
+        // Liens pistés (utm_…, fbclid, gclid…) : on ouvre la même page sans ces paramètres
+        if (App.Settings.StripTrackingParams && Privacy.StripTracking(target) is { } clean && clean != target && clean != _lastStripped)
+        {
+            _lastStripped = clean;
+            frame.LoadUrl(clean);
             return true;
         }
 
-        if (!App.Settings.HttpsOnly || uri.Scheme != Uri.UriSchemeHttp) return false;
-        if (IsLocalHost(uri.Host) || HttpAllowed.Contains(uri.Host)) return false;
-
-        e.Cancel = true;
+        // HTTPS automatique
+        if (!App.Settings.HttpsOnly || uri.Scheme != Uri.UriSchemeHttp || IsLocalHost(uri.Host)) return false;
+        lock (HttpAllowed) if (HttpAllowed.Contains(uri.Host)) return false;
         // Le site nous renvoie de HTTPS vers HTTP : il ne fonctionne pas en HTTPS
-        if (_upgradedFrom != null && TryHost(_upgradedFrom) == uri.Host && e.IsRedirected)
+        if (_upgradedFrom != null && TryHost(_upgradedFrom) == uri.Host && isRedirect)
         {
-            ShowHttpsWarning(core, uri.AbsoluteUri);
+            var from = uri.AbsoluteUri;
+            Engine.OnUi(() => ShowHttpsWarning(from));
             return true;
         }
         _upgradedFrom = uri.AbsoluteUri;
         var https = new UriBuilder(uri) { Scheme = Uri.UriSchemeHttps, Port = uri.IsDefaultPort ? -1 : uri.Port };
         _upgradedTo = https.Uri.AbsoluteUri;
-        core.Navigate(_upgradedTo);
+        frame.LoadUrl(_upgradedTo);
         return true;
     }
 
-    void ShowHttpsWarning(CoreWebView2 core, string httpUrl)
+    string? _lastStripped;
+
+    void ShowHttpsWarning(string httpUrl)
     {
         _upgradedFrom = null;
+        _upgradedTo = null;
         var t = ThemeManager.Current;
         string P(string v) => Uri.EscapeDataString(v);
-        _plumeNavigating = true;
-        core.Navigate($"https://{StartHost}/https-warning.html?u={P(httpUrl)}&a={P(Theme.Hex(ThemeManager.Accent))}" +
-                      $"&bg={P(t.BgDeep)}&in={P(t.BgPanel)}&bd={P(t.Border)}&tx={P(t.TextMain)}&dm={P(t.TextDim)}");
+        Navigate($"https://{StartHost}/https-warning.html?u={P(httpUrl)}&a={P(Theme.Hex(ThemeManager.Accent))}" +
+                 $"&bg={P(t.BgDeep)}&in={P(t.BgPanel)}&bd={P(t.Border)}&tx={P(t.TextMain)}&dm={P(t.TextDim)}");
     }
+
+    // ───────── Outils du moteur (scripts, DevTools, zoom, capture, recherche) ─────────
+
+    DevToolsClient? DevTools()
+    {
+        if (Browser?.IsBrowserInitialized != true) return null;
+        try { return _devTools ??= Browser.GetDevToolsClient(); }
+        catch { return null; }
+    }
+
+    /// <summary>Appelle une méthode du protocole DevTools ; renvoie la réponse JSON, ou null.</summary>
+    public async Task<System.Text.Json.JsonDocument?> DevToolsAsync(string method, Dictionary<string, object>? parameters = null)
+    {
+        try
+        {
+            var client = DevTools();
+            if (client == null) return null;
+            var r = await client.ExecuteDevToolsMethodAsync(method, parameters);
+            return r.Success ? System.Text.Json.JsonDocument.Parse(r.ResponseAsJsonString) : null;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Évalue une expression JavaScript ; renvoie son résultat en JSON ("" si la page n'est pas prête).</summary>
+    public Task<string> ExecuteScriptAsync(string expression) => Engine.EvalJsonAsync(Browser, expression);
+
+    /// <summary>Exécute du JavaScript dans la page, sans attendre de résultat.</summary>
+    public void RunScript(string script) => Engine.Run(Browser, script);
+
+    public bool CanGoBack => Browser?.CanGoBack == true;
+    public bool CanGoForward => Browser?.CanGoForward == true;
+    public void GoBack() { if (CanGoBack) Browser!.Back(); }
+    public void GoForward() { if (CanGoForward) Browser!.Forward(); }
+    public void Stop() => Browser?.Stop();
+
+    /// <summary>Facteur de zoom (1 = 100 %). Chromium compte en niveaux : facteur = 1,2 ^ niveau.</summary>
+    public double ZoomFactor
+    {
+        get => Browser == null ? 1 : Math.Pow(1.2, Browser.ZoomLevel);
+        set
+        {
+            if (Browser == null) return;
+            Browser.ZoomLevel = Math.Log(Math.Clamp(value, 0.25, 5)) / Math.Log(1.2);
+            Changed?.Invoke(this);
+        }
+    }
+
+    /// <summary>Place le curseur dans la page.</summary>
+    public void FocusPage()
+    {
+        if (Browser != null) Browser.Focus();
+        else WebView.Focus();
+    }
+
+    /// <summary>Capture de la page visible, en PNG.</summary>
+    public async Task<byte[]?> CaptureAsync()
+    {
+        using var doc = await DevToolsAsync("Page.captureScreenshot", new() { ["format"] = "png" });
+        if (doc == null || !doc.RootElement.TryGetProperty("data", out var data)) return null;
+        try { return Convert.FromBase64String(data.GetString() ?? ""); } catch { return null; }
+    }
+
+    public void Find(string text, bool forward, bool findNext)
+    {
+        if (Browser == null) return;
+        if (text == "") Browser.StopFinding(true);
+        else Browser.Find(text, forward, false, findNext);
+    }
+
+    public void StopFinding() => Browser?.StopFinding(true);
+    public void ShowDevTools() => Browser?.ShowDevTools();
+    public void Print() => Browser?.Print();
+
+    bool _perfEnabled;
+    double _lastTask; DateTime _lastTaskAt;
+
+    /// <summary>Mémoire JavaScript de la page (octets) et processeur utilisé depuis la dernière mesure (%).</summary>
+    public async Task<(long Memory, double Cpu)> MetricsAsync()
+    {
+        if (Browser?.IsBrowserInitialized != true) return (0, 0);
+        if (!_perfEnabled) { await DevToolsAsync("Performance.enable"); _perfEnabled = true; }
+        using var doc = await DevToolsAsync("Performance.getMetrics");
+        if (doc == null || !doc.RootElement.TryGetProperty("metrics", out var metrics)) return (0, 0);
+        double heap = 0, task = 0;
+        foreach (var m in metrics.EnumerateArray())
+        {
+            var name = m.GetProperty("name").GetString();
+            var value = m.GetProperty("value").GetDouble();
+            if (name == "JSHeapTotalSize") heap = value;
+            else if (name == "TaskDuration") task = value;
+        }
+        double cpu = 0;
+        var now = DateTime.UtcNow;
+        if (_lastTaskAt != default)
+        {
+            var elapsed = (now - _lastTaskAt).TotalSeconds;
+            if (elapsed > 0) cpu = Math.Clamp((task - _lastTask) / elapsed * 100 / Environment.ProcessorCount, 0, 100);
+        }
+        _lastTask = task;
+        _lastTaskAt = now;
+        return ((long)heap, cpu);
+    }
+
+    /// <summary>Menu du clic droit dans la page (fourni par la fenêtre).</summary>
+    public static IContextMenuHandler? PageMenu;
 
     /// <summary>
     /// Appareils du réseau local (box, imprimante, NAS…) qui n'ont presque jamais de HTTPS : laissés en HTTP.
@@ -709,61 +853,45 @@ public partial class BrowserTab
     /// <summary>Prend en compte un changement de réglage du bloqueur (au prochain chargement de page).</summary>
     public async Task RefreshYouTubeAdBlockAsync()
     {
-        if (WebView.CoreWebView2 is { } core)
-            _youTubeScriptId = await YouTubeAdBlock.RegisterAsync(core, _youTubeScriptId);
+        var client = DevTools();
+        if (client == null) return;
+        if (_youTubeScriptId != null) await Engine.RemoveDocumentScriptAsync(client, _youTubeScriptId);
+        _youTubeScriptId = YouTubeAdBlock.Script() is { Length: > 0 } yt ? await Engine.AddDocumentScriptAsync(client, yt) : null;
     }
 
-    string? _lastStripped;
+    static readonly System.Net.Http.HttpClient IconHttp = new() { Timeout = TimeSpan.FromSeconds(8) };
+    string _iconFor = "";
 
-    void OnResourceRequested(CoreWebView2Environment env, CoreWebView2WebResourceRequestedEventArgs e)
+    /// <summary>Icône du site, téléchargée depuis l'adresse que la page indique.</summary>
+    async Task LoadFaviconAsync(IList<string> urls)
     {
-        if (App.Settings.GlobalPrivacyControl) Privacy.AddHeaders(e.Request);
-        if (!App.Settings.AdBlock) return;
-        if (AdBlocker.IsWhitelisted(_pageHost)) return;
-
-        var url = e.Request.Uri;
-        var host = TryHost(url);
-        if (host == null) return;
-        // La page demandée elle-même n'est jamais bloquée, seulement ce qu'elle charge
-        if (!AdBlocker.ShouldBlock(url, host, _pageHost, e.ResourceContext)) return;
-
-        e.Response = env.CreateWebResourceResponse(null, 403, "Blocked", "");
-        BlockedCount++;
-        Changed?.Invoke(this);
-    }
-
-    async Task LoadFaviconAsync()
-    {
+        var url = urls.FirstOrDefault(u => u.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || u.StartsWith("http://", StringComparison.OrdinalIgnoreCase));
+        if (url == null || url == _iconFor) return;
+        _iconFor = url;
+        var site = _pageHost;
         try
         {
-            using var stream = await WebView.CoreWebView2.GetFaviconAsync(CoreWebView2FaviconImageFormat.Png);
-            if (stream == null || stream.Length == 0) { Favicon = null; }
-            else
-            {
-                // Le flux de WebView2 (COM) ne se rembobine pas : WPF le prend pour un téléchargement
-                // et échoue (0x80072EE4). On le copie d'abord en mémoire.
-                var memory = new MemoryStream();
-                await stream.CopyToAsync(memory);
-                // Gardée sur le disque pour afficher l'icône des onglets pas encore ouverts
-                if (!IsPrivate && _pageHost is { Length: > 0 } site)
-                    try
-                    {
-                        Directory.CreateDirectory(Storage.IconFolder);
-                        await File.WriteAllBytesAsync(Storage.SiteIconPath(site), memory.ToArray());
-                    }
-                    catch { }
-                memory.Position = 0;
-                var bmp = new BitmapImage();
-                bmp.BeginInit();
-                bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.StreamSource = memory;
-                bmp.EndInit();
-                bmp.Freeze();
-                Favicon = bmp;
-            }
+            // Octets en mémoire d'abord (jamais BitmapImage.UriSource sur une adresse web : WinInet plante)
+            var bytes = await IconHttp.GetByteArrayAsync(url);
+            if (_iconFor != url) return;
+            var decoder = BitmapDecoder.Create(new MemoryStream(bytes), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+            var frame = decoder.Frames.OrderByDescending(f => f.PixelWidth).First();
+            frame.Freeze();
+            Favicon = frame;
+            _icon.Source = frame;
+            // Gardée sur le disque pour afficher l'icône des onglets pas encore ouverts (en PNG)
+            if (!IsPrivate && site is { Length: > 0 })
+                try
+                {
+                    Directory.CreateDirectory(Storage.IconFolder);
+                    var png = new PngBitmapEncoder();
+                    png.Frames.Add(BitmapFrame.Create(frame));
+                    using var file = File.Create(Storage.SiteIconPath(site));
+                    png.Save(file);
+                }
+                catch { }
         }
-        catch { Favicon = null; }
-        _icon.Source = Favicon;
+        catch { /* icône illisible (SVG…) : on garde l'icône par défaut */ }
         UpdateIcon();
         Changed?.Invoke(this);
     }
@@ -793,10 +921,11 @@ public partial class BrowserTab
     {
         try
         {
-            using var stream = await WebView.CoreWebView2.GetFaviconAsync(CoreWebView2FaviconImageFormat.Png);
-            if (stream == null || stream.Length == 0) return false;
+            if (Favicon is not BitmapSource source) return false;
+            var png = new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(source));
             await using var file = File.Create(path);
-            await stream.CopyToAsync(file);
+            png.Save(file);
             return true;
         }
         catch { return false; }
@@ -804,16 +933,16 @@ public partial class BrowserTab
 
     public void Navigate(string url)
     {
-        // Moteur web pas encore prêt : l'adresse attend (ne jamais passer par WebView.Source, qui
-        // créerait un moteur avec un autre environnement que celui de Plume)
-        if (WebView.CoreWebView2 == null)
+        // Moteur pas encore prêt : l'adresse attend (chargée dès que la page est prête)
+        if (Browser == null || !Browser.IsBrowserInitialized)
         {
-            PendingUrl = url;
+            if (Browser != null) _startUrl = url;
+            else PendingUrl = url;
             if (_active) _ = EnsureLoadedAsync();
             return;
         }
         _plumeNavigating = IsInternalUrl(url);
-        WebView.CoreWebView2.Navigate(url);
+        Browser.LoadUrl(url);
     }
 
     public void Dispose()
@@ -821,7 +950,10 @@ public partial class BrowserTab
         _suspendTimer.Stop();
         _unloadTimer.Stop();
         _spin.BeginAnimation(RotateTransform.AngleProperty, null);
-        WebView.Dispose();
+        _devTools?.Dispose();
+        _devTools = null;
+        Browser?.Dispose();
+        Browser = null;
     }
 
     static string? TryHost(string? uri) =>

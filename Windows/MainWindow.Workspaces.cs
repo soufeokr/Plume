@@ -4,7 +4,6 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using Microsoft.Web.WebView2.Core;
 
 namespace Plume;
 
@@ -201,7 +200,7 @@ public partial class MainWindow
     // ───────── Tab Islands ─────────
 
     /// <summary>Une page ouvre un nouvel onglet (lien target=_blank…) : il rejoint l'îlot de la page, juste après lui.</summary>
-    async Task OpenRequestedWindowFrom(BrowserTab opener, CoreWebView2NewWindowRequestedEventArgs e, bool isPrivate)
+    async Task OpenRequestedWindowFrom(BrowserTab opener, string url, bool background, bool isPrivate)
     {
         int? index = null;
         if (_tabs.Contains(opener) && !opener.IsPinned)
@@ -210,9 +209,7 @@ public partial class MainWindow
             while (i + 1 < _tabs.Count && opener.Island != 0 && _tabs[i + 1].Island == opener.Island) i++;
             index = i + 1;
         }
-        var popup = await NewTab(null, isPrivate: isPrivate, index: index);
-        if (popup.IsReady) e.NewWindow = popup.WebView.CoreWebView2;
-        else e.Handled = true;
+        var popup = await NewTab(url, activate: !background, isPrivate: isPrivate, index: index);
         if (App.Settings.TabIslands && _tabs.Contains(opener) && !opener.IsPinned && opener.IsPrivate == popup.IsPrivate)
         {
             if (opener.Island == 0) opener.Island = _nextIsland++;

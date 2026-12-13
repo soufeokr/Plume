@@ -6,8 +6,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using Microsoft.Web.WebView2.Core;
-using Microsoft.Web.WebView2.Wpf;
+using Microsoft.Web.WebView2.Core; // types du bloqueur (Engine.cs)
 
 namespace Plume;
 
@@ -20,13 +19,11 @@ public partial class MainWindow
     GxPlayerPanel? _player;
     bool _musicOpen;
 
-    /// <summary>Page du lecteur (utilisée pour le thème et le profil).</summary>
-    WebView2? _music => _player?.Web.View;
 
     GxPlayerPanel Player()
     {
         if (_player != null) return _player;
-        _player = new GxPlayerPanel(() => _env, ShouldBlockInMusic, () => NewTab(null));
+        _player = new GxPlayerPanel(ShouldBlockInMusic, url => NewTab(url));
         _player.StateChanged += () =>
         {
             UpdateMusicIndicator();
@@ -81,14 +78,14 @@ public partial class MainWindow
 
     internal void UpdateMusicHeader() { }
 
-    static bool ShouldBlockInMusic(CoreWebView2WebResourceRequestedEventArgs e, string pageUrl)
+    static bool ShouldBlockInMusic(string url, CoreWebView2WebResourceContext context, string pageUrl)
     {
-        if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri)) return false;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
         // On ne bloque jamais la page du service elle-même
-        if (e.ResourceContext == CoreWebView2WebResourceContext.Document &&
+        if (context == CoreWebView2WebResourceContext.Document &&
             Uri.TryCreate(pageUrl, UriKind.Absolute, out var page) && page.Host == uri.Host)
             return false;
-        return App.Settings.AdBlock && AdBlocker.ShouldBlock(e.Request.Uri, uri.Host, TryHostOf(pageUrl), e.ResourceContext);
+        return App.Settings.AdBlock && AdBlocker.ShouldBlock(url, uri.Host, TryHostOf(pageUrl), context);
     }
 
     void UpdateMusicIndicator()

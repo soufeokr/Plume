@@ -1,7 +1,7 @@
 # Compilation automatique de Plume sur les serveurs de GitHub.
 #
 # - À chaque push sur main (et à la demande, onglet Actions → « Run workflow ») :
-#   compile Windows et Android. Les fichiers sont téléchargeables en bas de la page du build (« Artifacts »).
+#   compile Windows (moteur Chromium embarqué) et Android. Les fichiers sont téléchargeables en bas de la page du build (« Artifacts »).
 #   Sur main, le build est aussi publié en Release (v0.0.<numéro du build>) : c'est là que le bouton
 #   « Mettre à jour » de Plume (Paramètres → Mises à jour) va chercher la dernière version.
 # - À chaque tag de version (ex. : git tag v1.0.0 puis git push origin v1.0.0) :
@@ -50,26 +50,31 @@ jobs:
           if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Numéro de version invalide : $v (attendu : v1.2.3)" }
           "value=$v" >> $env:GITHUB_OUTPUT
 
-      # Un seul Plume.exe qui fonctionne sans installer .NET (WebView2 est déjà dans Windows 10 et 11),
-      # accompagné du dossier start/ (page de nouvel onglet), du paquet d'identité et des logos
-      # (Assets/ et resources.pri) que Windows affiche dans la barre et le Gestionnaire des tâches.
+      # Plume avec son moteur Chromium embarqué (CEF, via CefSharp), comme Opera GX : un dossier complet
+      # (le moteur est fait de nombreux fichiers) qui fonctionne sans rien installer (.NET inclus).
       - name: Compilation
         shell: pwsh
         run: >
           dotnet publish Windows/Plume.csproj -c Release -r win-x64 --self-contained true
-          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
-          -p:EnableCompressionInSingleFile=true
           -p:DebugType=none -p:Version=${{ steps.version.outputs.value }} -o publish
 
-      # Les fichiers .xml sont la documentation de WebView2 pour les développeurs : inutiles ici
-      # Le paquet d'identité (regroupement dans le Gestionnaire des tâches) et l'index de ses logos
-      # sont fabriqués avec MakeAppx et MakePri du SDK Windows : on vérifie qu'ils sont bien là
+      # Bibliothèques Visual C++ nécessaires au moteur, copiées à côté (aucune installation demandée).
+      # Allègement : documentation, fichiers de débogage, traductions de Chromium autres que le français et
+      # l'anglais, et moteurs pour d'autres processeurs (x86, ARM) que le paquet NuGet ajoute parfois.
       - name: Nettoyage
         shell: pwsh
         run: |
-          Remove-Item publish/*.xml
-          foreach ($f in 'Plume-identity.msix', 'resources.pri', 'Assets/Square44x44Logo.png') {
-            if (-not (Test-Path "publish/$f")) { throw "$f manquant (SDK Windows introuvable ?)" }
+          foreach ($f in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') {
+            Copy-Item "$env:WINDIR\System32\$f" publish/ -ErrorAction SilentlyContinue
+          }
+          Remove-Item publish/*.xml -ErrorAction SilentlyContinue
+          Get-ChildItem publish -Recurse -Include *.pdb | Remove-Item -Force
+          Get-ChildItem publish/locales -Filter *.pak -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -notin 'fr.pak', 'en-US.pak' } | Remove-Item -Force
+          foreach ($d in 'x86', 'arm64', 'runtimes') { Remove-Item "publish/$d" -Recurse -Force -ErrorAction SilentlyContinue }
+          "Total : {0:N0} Mo" -f ((Get-ChildItem publish -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)
+          foreach ($f in 'Plume.exe', 'libcef.dll', 'start/start.html') {
+            if (-not (Test-Path "publish/$f")) { throw "$f manquant" }
           }
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -159,68 +164,14 @@ jobs:
           path: Plume-*-android.apk
           if-no-files-found: error
 
-  # Plume Chromium (essai) : Plume avec son propre moteur Chromium (CEF), comme Opera GX.
-  # Dossier complet (pas un seul .exe : le moteur est fait de nombreux fichiers), avec les bibliothèques
-  # Visual C++ nécessaires à CefSharp copiées à côté (aucune installation demandée).
-  chromium:
-    name: Chromium (essai)
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: 8.0.x
-
-      - name: Compilation
-        shell: pwsh
-        # (dossier de sortie distinct : sous Windows, « chromium » serait le dossier du projet lui-même)
-        run: dotnet publish Chromium/PlumeChromium.csproj -c Release -r win-x64 --self-contained true -p:DebugType=none -o out-chromium
-
-      - name: Bibliothèques Visual C++
-        shell: pwsh
-        run: |
-          foreach ($f in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') {
-            Copy-Item "$env:WINDIR\System32\$f" out-chromium/ -ErrorAction SilentlyContinue
-          }
-          Remove-Item out-chromium/*.xml -ErrorAction SilentlyContinue
-          # Allègement : fichiers de débogage, traductions de Chromium autres que le français et l'anglais,
-          # et moteurs pour d'autres processeurs (x86, ARM) que le paquet NuGet ajoute parfois
-          Get-ChildItem out-chromium -Recurse -Include *.pdb | Remove-Item -Force
-          Get-ChildItem out-chromium/locales -Filter *.pak -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -notin 'fr.pak', 'en-US.pak' } | Remove-Item -Force
-          foreach ($d in 'x86', 'arm64', 'runtimes') { Remove-Item "out-chromium/$d" -Recurse -Force -ErrorAction SilentlyContinue }
-          Get-ChildItem out-chromium -Recurse -File | Sort-Object Length -Descending | Select-Object -First 15 |
-            ForEach-Object { "{0,10:N0} Ko  {1}" -f ($_.Length / 1KB), $_.FullName.Substring((Resolve-Path out-chromium).Path.Length) }
-          "Total : {0:N0} Mo" -f ((Get-ChildItem out-chromium -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)
-          if (-not (Test-Path out-chromium/PlumeChromium.exe)) { throw "PlumeChromium.exe manquant" }
-          if (-not (Test-Path out-chromium/libcef.dll)) { throw "libcef.dll manquant" }
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: Plume-chromium
-          path: out-chromium/
-          if-no-files-found: error
-
   release:
     name: Publication
     if: github.ref_type == 'tag' || github.ref == 'refs/heads/main'
-    needs: [windows, android, chromium]
+    needs: [windows, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: Plume-chromium
-          path: chromium
-
-      # Nom différent de « …-windows-x64.zip » : le bouton « Mettre à jour » de Plume ne doit pas le prendre
-      - name: Zip de Plume Chromium
-        run: |
-          mkdir -p dist
-          cd chromium && zip -qr "../dist/Plume-Chromium-${{ needs.windows.outputs.version }}-x64.zip" .
-
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-windows

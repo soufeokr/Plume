@@ -66,10 +66,10 @@ public static class Updater
         return Version.TryParse(text, out version!) && version.Major >= 0;
     }
 
-    /// <summary>Plume publié (un seul .exe) : seul cas où il peut se remplacer lui-même.</summary>
+    /// <summary>Plume publié (dossier Plume.exe + moteur) : seul cas où il peut se remplacer lui-même.</summary>
     public static string? CannotUpdateReason()
     {
-        if (!string.IsNullOrEmpty(typeof(App).Assembly.Location))
+        if (AppContext.BaseDirectory.Contains(@"\bin\", StringComparison.OrdinalIgnoreCase))
             return "Cette copie de Plume a été lancée depuis Visual Studio : la mise à jour automatique ne concerne que la version publiée (Plume.exe).";
         var exe = Environment.ProcessPath;
         if (exe == null || !Path.GetFileName(exe).Equals("Plume.exe", StringComparison.OrdinalIgnoreCase))
@@ -232,16 +232,14 @@ public static class Updater
     {
         try
         {
-            // Seulement le dossier de Plume et ses sous-dossiers à lui : jamais un parcours à l'aveugle
-            foreach (var folder in new[] { "", "start", "Assets" })
-            {
-                var path = Path.Combine(AppContext.BaseDirectory, folder);
-                if (!Directory.Exists(path)) continue;
-                foreach (var file in Directory.EnumerateFiles(path, "*.old", SearchOption.TopDirectoryOnly))
+            // Le dossier de Plume et ses sous-dossiers (moteur Chromium : locales, swiftshader…), seulement s'il
+            // contient bien Plume : jamais un parcours à l'aveugle d'un autre dossier
+            var root = AppContext.BaseDirectory;
+            if (File.Exists(Path.Combine(root, "Plume.exe")) && File.Exists(Path.Combine(root, "libcef.dll")))
+                foreach (var file in Directory.EnumerateFiles(root, "*.old", SearchOption.AllDirectories))
                 {
                     try { File.Delete(file); } catch { /* encore utilisé : sera supprimé la prochaine fois */ }
                 }
-            }
             if (Directory.Exists(UpdateFolder)) Directory.Delete(UpdateFolder, true);
         }
         catch { }

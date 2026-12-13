@@ -17,7 +17,7 @@ public partial class MainWindow
 
     void InitGx()
     {
-        _gx = new GxEngine(() => _env, () => _tabs, FreeTab);
+        _gx = new GxEngine(() => _tabs, FreeTab);
         _gx.Reconfigure();
         _downloads.Changed += UpdateDownloadsIndicator;
         _downloads.Started += _ => PeekFlyout("downloads");
@@ -47,7 +47,7 @@ public partial class MainWindow
                 break;
             case "cleaner":
                 fly = new FlyoutWindow(this, "GX Cleaner", "I_Broom",
-                    new CleanerPanel(() => MainProfile, FreeBackgroundTabs, _downloads.ClearFinished,
+                    new CleanerPanel(kinds => ClearEngineData(kinds), FreeBackgroundTabs, _downloads.ClearFinished,
                         () => _downloads.Items.Sum(i => i.Received)), 400, 760, resizable: true);
                 break;
             case "history":
@@ -200,13 +200,11 @@ public partial class MainWindow
     bool CleanCacheBeforeClosing()
     {
         if (!App.Settings.CleanCacheOnExit || _cacheCleanedOnExit) return false;
-        var profile = MainProfile;
-        if (profile == null) return false;
         _cacheCleanedOnExit = true;
         Hide();
         _ = Dispatcher.InvokeAsync(async () =>
         {
-            await Task.WhenAny(CleanerPanel.CleanCacheOnlyAsync(profile), Task.Delay(5000));
+            await Task.WhenAny(CleanerPanel.CleanCacheOnlyAsync(kinds => ClearEngineData(kinds)), Task.Delay(5000));
             Close();
         });
         return true;

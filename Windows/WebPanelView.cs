@@ -1,7 +1,10 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
+using CefSharp;
+using CefSharp.DevTools;
+using CefSharp.Wpf;
 using Microsoft.Web.WebView2.Core;
-using Microsoft.Web.WebView2.Wpf;
 
 namespace Plume;
 
@@ -11,12 +14,16 @@ namespace Plume;
 /// </summary>
 public sealed class WebPanelView : Grid
 {
-    WebView2? _view;
+    ChromiumWebBrowser? _view;
+    DevToolsClient? _devTools;
     string? _youTubeScriptId;
+    bool _playing, _muted;
+    readonly DispatcherTimer _audioTimer = new() { Interval = TimeSpan.FromSeconds(2) };
 
-    public WebView2? View => _view;
-    public CoreWebView2? Core => _view?.CoreWebView2;
+    public ChromiumWebBrowser? View => _view;
     public bool IsCreated => _view != null;
+    public bool IsPlayingAudio => _playing && _view != null;
+    public bool IsMuted => _muted;
 
     /// <summary>Le son de la page a commencé ou s'est arrêté.</summary>
     public event Action? AudioChanged;
@@ -26,76 +33,89 @@ public sealed class WebPanelView : Grid
     public WebPanelView()
     {
         SetResourceReference(BackgroundProperty, "BgDeep");
+        _audioTimer.Tick += async (_, _) =>
+        {
+            if (_view?.IsBrowserInitialized != true) return;
+            bool playing = await Engine.EvalJsonAsync(_view,
+                "[...document.querySelectorAll('video,audio')].some(m => !m.paused && m.readyState > 2) || navigator.mediaSession?.playbackState === 'playing'") == "true";
+            if (playing == _playing) return;
+            _playing = playing;
+            AudioChanged?.Invoke();
+        };
     }
 
-    public async Task<bool> EnsureAsync(CoreWebView2Environment env, string url,
-        Func<CoreWebView2WebResourceRequestedEventArgs, string, bool> shouldBlock,
-        Func<Task<BrowserTab>> newTab, string? documentScript = null, bool youTubeAdBlock = false)
+    public Task<bool> EnsureAsync(string url, Func<string, CoreWebView2WebResourceContext, string, bool> shouldBlock,
+        Func<string, Task> openTab, string? documentScript = null, bool youTubeAdBlock = false)
     {
-        if (_view != null) return true;
+        if (_view != null) return Task.FromResult(true);
+        var view = new ChromiumWebBrowser();
         var bg = Theme.Parse(ThemeManager.Current.BgDeep);
-        _view = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.FromArgb(bg.R, bg.G, bg.B) };
-        Children.Add(_view);
-        try { await _view.EnsureCoreWebView2Async(env); }
-        catch { Close(); return false; }
-
-        var core = _view.CoreWebView2;
-        core.Settings.IsStatusBarEnabled = false;
-        core.Settings.IsReputationCheckingRequired = App.Settings.SmartScreen;
-        if (youTubeAdBlock) _youTubeScriptId = await YouTubeAdBlock.RegisterAsync(core, null);
-        if (documentScript != null) await core.AddScriptToExecuteOnDocumentCreatedAsync(documentScript);
-
-        core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
-        core.WebResourceRequested += (_, e) =>
-        {
-            if (shouldBlock(e, core.Source))
-                e.Response = env.CreateWebResourceResponse(null, 403, "Blocked", "");
-            else if (App.Settings.GlobalPrivacyControl)
-                Privacy.AddHeaders(e.Request);
-        };
-        core.IsDocumentPlayingAudioChanged += (_, _) => AudioChanged?.Invoke();
-        core.DocumentTitleChanged += (_, _) => TitleChanged?.Invoke(core.DocumentTitle);
-
+        view.BrowserSettings = new BrowserSettings { BackgroundColor = Cef.ColorSetARGB(255, bg.R, bg.G, bg.B) };
+        view.RequestHandler = new PlumeRequestHandler { ShouldBlock = shouldBlock };
         // Fenêtres de connexion et liens externes : dans un onglet normal (même session)
-        core.NewWindowRequested += async (_, e) =>
+        view.LifeSpanHandler = new PlumeLifeSpanHandler
         {
-            if (!e.IsUserInitiated) { e.Handled = true; return; }
-            var deferral = e.GetDeferral();
+            Popup = (target, _, gesture) => { if (gesture) Engine.OnUi(() => _ = openTab(target)); },
+        };
+        view.DownloadHandler = Engine.Downloads;
+        view.TitleChanged += (_, e) => TitleChanged?.Invoke(e.NewValue as string ?? "");
+        view.IsBrowserInitializedChanged += async (_, _) =>
+        {
+            if (!view.IsBrowserInitialized || _view != view) return;
             try
             {
-                var tab = await newTab();
-                if (tab.IsReady) e.NewWindow = tab.WebView.CoreWebView2;
-                else e.Handled = true;
+                _devTools = view.GetDevToolsClient();
+                if (youTubeAdBlock && YouTubeAdBlock.Script() is { Length: > 0 } yt) _youTubeScriptId = await Engine.AddDocumentScriptAsync(_devTools, yt);
+                if (documentScript != null) await Engine.AddDocumentScriptAsync(_devTools, documentScript);
+                if (App.Settings.GlobalPrivacyControl) await Engine.AddDocumentScriptAsync(_devTools, Privacy.GpcScript);
             }
-            finally { deferral.Complete(); }
+            catch { }
+            if (_view != view) return;
+            try { view.GetBrowserHost()?.SetAudioMuted(_muted); } catch { }
+            view.LoadUrl(url);
         };
-
-        core.Navigate(url);
-        return true;
+        _view = view;
+        Children.Add(view);
+        _audioTimer.Start();
+        return Task.FromResult(true);
     }
 
-    public void Navigate(string url) => Core?.Navigate(url);
+    public void Navigate(string url) => _view?.LoadUrl(url);
+    public bool CanGoBack => _view?.CanGoBack == true;
+    public void GoBack() { if (CanGoBack) _view!.Back(); }
+    public void Reload() => _view?.Reload();
+
+    public void SetMuted(bool muted)
+    {
+        _muted = muted;
+        try { _view?.GetBrowserHost()?.SetAudioMuted(muted); } catch { }
+        AudioChanged?.Invoke();
+    }
+
+    /// <summary>Évalue une expression JavaScript ; renvoie son résultat en JSON ("" si la page n'est pas prête).</summary>
+    public Task<string> ExecuteScriptAsync(string expression) => Engine.EvalJsonAsync(_view, expression);
+    public void RunScript(string script) => Engine.Run(_view, script);
 
     public async Task RefreshYouTubeAsync()
     {
-        if (Core is { } core && _youTubeScriptId != null)
-            _youTubeScriptId = await YouTubeAdBlock.RegisterAsync(core, _youTubeScriptId);
+        if (_devTools == null || _youTubeScriptId == null) return;
+        await Engine.RemoveDocumentScriptAsync(_devTools, _youTubeScriptId);
+        _youTubeScriptId = YouTubeAdBlock.Script() is { Length: > 0 } yt ? await Engine.AddDocumentScriptAsync(_devTools, yt) : null;
     }
 
-    public void ApplyTheme()
-    {
-        if (_view == null) return;
-        var bg = Theme.Parse(ThemeManager.Current.BgDeep);
-        _view.DefaultBackgroundColor = System.Drawing.Color.FromArgb(bg.R, bg.G, bg.B);
-    }
+    public void ApplyTheme() { }
 
     /// <summary>Ferme la page : plus de son, mémoire rendue.</summary>
     public void Close()
     {
+        _audioTimer.Stop();
         Children.Clear();
+        _devTools?.Dispose();
+        _devTools = null;
         _view?.Dispose();
         _view = null;
         _youTubeScriptId = null;
+        _playing = false;
         AudioChanged?.Invoke();
     }
 }

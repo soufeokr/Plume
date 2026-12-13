@@ -1,7 +1,8 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using Microsoft.Web.WebView2.Wpf;
+using CefSharp;
+using CefSharp.Wpf;
 
 namespace Plume;
 
@@ -13,7 +14,7 @@ public partial class MainWindow
 {
     bool _panic, _panicBusy;
     Grid? _panicLayer;
-    WebView2? _panicView;
+    ChromiumWebBrowser? _panicView;
     readonly List<(UIElement Element, Visibility Visibility)> _panicHidden = new();
     readonly List<BrowserTab> _panicMuted = new();
     bool _panicMutedPlayer;
@@ -27,7 +28,7 @@ public partial class MainWindow
 
     async Task StartPanicAsync()
     {
-        if (_env == null || RootBorder.Child is not Grid root) return;
+        if (RootBorder.Child is not Grid root) return;
         _panic = true;
         _panicBusy = true;
         try
@@ -37,20 +38,17 @@ public partial class MainWindow
             CloseTabPopup();
 
             // Silence : chaque onglet est coupé et ses vidéos mises en pause
-            foreach (var tab in _tabs)
+            foreach (var tab in _tabs.Where(t => t.IsReady))
             {
-                var core = tab.WebView.CoreWebView2;
-                if (core == null) continue;
-                if (!core.IsMuted) { core.IsMuted = true; _panicMuted.Add(tab); }
-                _ = core.ExecuteScriptAsync(GxPage.PauseMedia);
+                if (!tab.IsMuted) { tab.SetMuted(true); _panicMuted.Add(tab); }
+                tab.RunScript(GxPage.PauseMedia);
             }
-            if (_music?.CoreWebView2 is { } player)
+            if (_player?.Web is { IsCreated: true } player)
             {
-                if (!player.IsMuted) { player.IsMuted = true; _panicMutedPlayer = true; }
-                _ = player.ExecuteScriptAsync(GxPage.PauseMedia);
+                if (!player.IsMuted) { player.SetMuted(true); _panicMutedPlayer = true; }
+                player.RunScript(GxPage.PauseMedia);
             }
-            foreach (var panel in _sitePanels.Values)
-                if (panel.Core is { } c) _ = c.ExecuteScriptAsync(GxPage.PauseMedia);
+            foreach (var panel in _sitePanels.Values) panel.RunScript(GxPage.PauseMedia);
 
             // Tout Plume est caché (les pages web aussi : elles sont dans les éléments masqués)
             _panicHidden.Clear();
@@ -65,15 +63,13 @@ public partial class MainWindow
             root.Children.Add(_panicLayer);
             Title = "Wikipédia";
 
-            _panicView = new WebView2();
-            host.Child = _panicView;
-            await _panicView.EnsureCoreWebView2Async(_env);
-            if (!_panic || _panicView?.CoreWebView2 == null) return;
-            var core2 = _panicView.CoreWebView2;
-            core2.DocumentTitleChanged += (_, _) => { if (_panic) Title = core2.DocumentTitle; };
-            core2.NewWindowRequested += (_, e) => { e.Handled = true; core2.Navigate(e.Uri); };
-            core2.Navigate(App.Settings.PanicUrl);
-            _panicView.Focus();
+            var view = new ChromiumWebBrowser(App.Settings.PanicUrl) { RequestHandler = new PlumeRequestHandler() };
+            view.LifeSpanHandler = new PlumeLifeSpanHandler { Popup = (url, _, _) => Engine.OnUi(() => view.LoadUrl(url)) };
+            view.TitleChanged += (_, e) => { if (_panic && e.NewValue is string t && t != "") Title = t; };
+            _panicView = view;
+            host.Child = view;
+            view.Focus();
+            await Task.CompletedTask;
         }
         catch { }
         finally { _panicBusy = false; }
@@ -127,13 +123,12 @@ public partial class MainWindow
         foreach (var (element, visibility) in _panicHidden) element.Visibility = visibility;
         _panicHidden.Clear();
 
-        foreach (var tab in _panicMuted)
-            if (tab.WebView.CoreWebView2 is { } core) core.IsMuted = false;
+        foreach (var tab in _panicMuted) tab.SetMuted(false);
         _panicMuted.Clear();
-        if (_panicMutedPlayer && _music?.CoreWebView2 is { } player) player.IsMuted = false;
+        if (_panicMutedPlayer) _player?.Web.SetMuted(false);
         _panicMutedPlayer = false;
 
         UpdateToolbar();
-        _active?.WebView.Focus();
+        _active?.FocusPage();
     }
 }

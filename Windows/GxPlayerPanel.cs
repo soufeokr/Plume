@@ -3,7 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
-using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Core; // types du bloqueur (Engine.cs)
 
 namespace Plume;
 
@@ -30,9 +30,8 @@ public sealed class GxPlayerPanel : DockPanel
 
     const string MediaScript = MediaScripts.MediaSession;
 
-    readonly Func<CoreWebView2Environment?> _env;
-    readonly Func<CoreWebView2WebResourceRequestedEventArgs, string, bool> _shouldBlock;
-    readonly Func<Task<BrowserTab>> _newTab;
+    readonly Func<string, CoreWebView2WebResourceContext, string, bool> _shouldBlock;
+    readonly Func<string, Task> _newTab;
     readonly WebPanelView _web = new();
     readonly Grid _body = new();
     readonly UIElement _picker;
@@ -41,17 +40,16 @@ public sealed class GxPlayerPanel : DockPanel
     readonly Button _muteButton;
 
     public WebPanelView Web => _web;
-    public bool IsPlaying => _web.Core?.IsDocumentPlayingAudio == true;
+    public bool IsPlaying => _web.IsPlayingAudio;
     public bool IsStarted => _web.IsCreated;
     public Service? Current => Find(App.Settings.PlayerService);
 
     /// <summary>Lecture, pause ou titre changés.</summary>
     public event Action? StateChanged;
 
-    public GxPlayerPanel(Func<CoreWebView2Environment?> env, Func<CoreWebView2WebResourceRequestedEventArgs, string, bool> shouldBlock,
-                         Func<Task<BrowserTab>> newTab)
+    public GxPlayerPanel(Func<string, CoreWebView2WebResourceContext, string, bool> shouldBlock, Func<string, Task> newTab)
     {
-        _env = env;
+        _web.AudioChanged += () => { UpdateHeader(); StateChanged?.Invoke(); };
         _shouldBlock = shouldBlock;
         _newTab = newTab;
         SetResourceReference(BackgroundProperty, "BgPanel");
@@ -82,8 +80,8 @@ public sealed class GxPlayerPanel : DockPanel
         _serviceButton.Click += (_, _) => ShowServiceMenu();
 
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        right.Children.Add(Ui.IconButton("I_Back", "Page précédente", (_, _) => { if (_web.Core?.CanGoBack == true) _web.Core.GoBack(); }, 30));
-        right.Children.Add(Ui.IconButton("I_Reload", "Recharger", (_, _) => _web.Core?.Reload(), 30));
+        right.Children.Add(Ui.IconButton("I_Back", "Page précédente", (_, _) => _web.GoBack(), 30));
+        right.Children.Add(Ui.IconButton("I_Reload", "Recharger", (_, _) => _web.Reload(), 30));
         right.Children.Add(_muteButton);
         right.Children.Add(Ui.IconButton("I_Power", "Arrêter le lecteur (libère la mémoire)", (_, _) => Stop(), 30));
 
@@ -150,7 +148,7 @@ public sealed class GxPlayerPanel : DockPanel
         }
         _serviceButton.Content = row;
 
-        bool muted = _web.Core?.IsMuted == true;
+        bool muted = _web.IsMuted;
         _muteButton.Content = Ui.Icon(muted ? "I_Mute" : "I_Volume", "IcoSm");
         _muteButton.ToolTip = muted ? "Rétablir le son" : "Couper le son";
     }
@@ -225,10 +223,8 @@ public sealed class GxPlayerPanel : DockPanel
     public async Task StartAsync()
     {
         var service = Current;
-        var env = _env();
-        if (service == null || env == null || _web.IsCreated) { UpdateHeader(); return; }
-        await _web.EnsureAsync(env, service.Url, _shouldBlock, _newTab, MediaScript, youTubeAdBlock: service.Key == "youtube");
-        if (_web.Core is { } core) core.IsMutedChanged += (_, _) => UpdateHeader();
+        if (service == null || _web.IsCreated) { UpdateHeader(); return; }
+        await _web.EnsureAsync(service.Url, _shouldBlock, _newTab, MediaScript, youTubeAdBlock: service.Key == "youtube");
         UpdateHeader();
         StateChanged?.Invoke();
     }
@@ -242,14 +238,14 @@ public sealed class GxPlayerPanel : DockPanel
 
     void ToggleMute()
     {
-        if (_web.Core is { } core) core.IsMuted = !core.IsMuted;
+        _web.SetMuted(!_web.IsMuted);
         UpdateHeader();
     }
 
     async Task<bool> CommandAsync(string action)
     {
-        if (_web.Core is not { } core) return false;
-        try { return (await core.ExecuteScriptAsync($"window.__plumeCmd && window.__plumeCmd('{action}')")) == "true"; }
+        if (!_web.IsCreated) return false;
+        try { return (await _web.ExecuteScriptAsync($"window.__plumeCmd && window.__plumeCmd('{action}')")) == "true"; }
         catch { return false; }
     }
 
@@ -272,10 +268,10 @@ public sealed class GxPlayerPanel : DockPanel
     /// <summary>Le titre en cours (d'après Media Session), ou null.</summary>
     public async Task<TrackInfo?> InfoAsync()
     {
-        if (_web.Core is not { } core) return null;
+        if (!_web.IsCreated) return null;
         try
         {
-            var raw = await core.ExecuteScriptAsync("window.__plumeInfo ? window.__plumeInfo() : ''");
+            var raw = await _web.ExecuteScriptAsync("window.__plumeInfo ? window.__plumeInfo() : ''");
             var json = JsonSerializer.Deserialize<string>(raw);
             if (string.IsNullOrEmpty(json)) return null;
             using var doc = JsonDocument.Parse(json);

@@ -45,8 +45,8 @@ public partial class MainWindow
         BackgroundMusic.ShouldDuck = () =>
             _panic || BatterySaver.Active || WindowState == WindowState.Minimized ||
             !(IsActive || _flyouts.Values.Any(f => f.IsActive)) ||
-            _tabs.Any(t => t.IsPlayingAudio) || _music?.CoreWebView2?.IsDocumentPlayingAudio == true ||
-            _sitePanels.Values.Any(p => p.Core?.IsDocumentPlayingAudio == true);
+            _tabs.Any(t => t.IsPlayingAudio) || _player?.IsPlaying == true ||
+            _sitePanels.Values.Any(p => p.IsPlayingAudio);
         BackgroundMusic.Apply();
 
         // Économiseur de batterie : branché / sur batterie
@@ -155,12 +155,11 @@ public partial class MainWindow
 
     void ApplyPageStyles(BrowserTab tab)
     {
-        var core = tab.WebView.CoreWebView2;
-        if (core == null) return;
+        if (!tab.IsReady) return;
         var css = GxPage.ShaderCss() + GxMods.PageCss(tab.RawUrl, ThemeManager.Accent, Theme.Parse(ThemeManager.Current.BgPanel));
         if (css == "" && !tab.HasGxStyle) return;
         tab.HasGxStyle = css != "";
-        _ = core.ExecuteScriptAsync(GxPage.StyleScript(css));
+        tab.RunScript(GxPage.StyleScript(css));
     }
 
     internal void GxApplyPageStyles()

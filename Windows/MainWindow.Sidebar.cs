@@ -25,7 +25,6 @@ public partial class MainWindow
                  {
                      ("history", "I_History", "Historique", "Ctrl H", () => ToggleFlyout("history")),
                      ("bookmarks", "I_Star", "Favoris", "Ctrl Maj O", () => ToggleFlyout("bookmarks")),
-                     ("extensions", "I_Puzzle", "Extensions", "Ctrl Maj E", () => OpenExtensionsWindow()),
                      ("shaders", "I_Bolt", "Shaders", "", () => OpenShaderMenu()),
                  })
         {
@@ -114,8 +113,8 @@ public partial class MainWindow
         {
             HistoryStore.Fake();
             // L'historique du moteur web disparaît aussi : il ne reste que le faux
-            try { if (MainProfile is { } p) await p.ClearBrowsingDataAsync(Microsoft.Web.WebView2.Core.CoreWebView2BrowsingDataKinds.BrowsingHistory); } catch { }
             _closedUrls.Clear();
+            await Task.CompletedTask;
             GxSounds.Play("LEVEL_UPGRADE");
         });
 
@@ -138,7 +137,7 @@ public partial class MainWindow
     {
         if (!_fakeHistoryPending) return;
         _fakeHistoryPending = false;
-        try { if (MainProfile is { } p) await p.ClearBrowsingDataAsync(Microsoft.Web.WebView2.Core.CoreWebView2BrowsingDataKinds.BrowsingHistory); } catch { }
+        await Task.CompletedTask;
     }
 
     // ───────── Écran de démarrage ─────────

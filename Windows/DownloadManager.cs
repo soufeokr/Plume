@@ -1,7 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
-using Microsoft.Web.WebView2.Core;
+using CefSharp;
 
 namespace Plume;
 
@@ -9,7 +9,9 @@ public enum DownloadStatus { Active, Paused, Done, Failed, Cancelled }
 
 public class DownloadItem
 {
-    public CoreWebView2DownloadOperation? Operation { get; init; }
+    /// <summary>Identifiant du téléchargement dans le moteur, et sa télécommande (pause, reprise, annulation).</summary>
+    public int EngineId { get; init; }
+    internal IDownloadItemCallback? Callback;
     public string FileName { get; set; } = "";
     public string Path { get; set; } = "";
     public string Source { get; set; } = "";
@@ -61,22 +63,18 @@ public class DownloadManager
         return !string.IsNullOrWhiteSpace(f) && Directory.Exists(f) ? f : Native.DownloadsFolder();
     }
 
-    /// <summary>À appeler pour chaque onglet dont le moteur web vient d'être prêt.</summary>
-    public void Hook(CoreWebView2 core)
+    /// <summary>Branche le gestionnaire sur le moteur (une fois, au démarrage).</summary>
+    public void Attach()
     {
-        core.DownloadStarting += async (_, e) =>
-        {
-            var deferral = e.GetDeferral();
-            try { await OnStartingAsync(e); }
-            catch { }
-            finally { deferral.Complete(); }
-        };
+        Engine.Downloads.Starting = OnStarting;
+        Engine.Downloads.Updated = (id, received, total, speed, complete, failed, path, callback) =>
+            Engine.OnUi(() => OnUpdated(id, received, total, speed, complete, failed, path, callback));
     }
 
-    async Task OnStartingAsync(CoreWebView2DownloadStartingEventArgs e)
+    /// <summary>Un téléchargement commence : on choisit où l'enregistrer (null = annulé).</summary>
+    string? OnStarting(int id, string url, string suggested, long total)
     {
-        var op = e.DownloadOperation;
-        var suggested = System.IO.Path.GetFileName(e.ResultFilePath);
+        suggested = System.IO.Path.GetFileName(suggested);
         if (string.IsNullOrWhiteSpace(suggested)) suggested = "telechargement";
 
         string path;
@@ -88,7 +86,7 @@ public class DownloadManager
                 InitialDirectory = TargetFolder(),
                 Title = "Enregistrer sous",
             };
-            if (dialog.ShowDialog() != true) { e.Cancel = true; return; }
+            if (dialog.ShowDialog() != true) return null;
             path = dialog.FileName;
         }
         else
@@ -97,52 +95,37 @@ public class DownloadManager
             path = UniquePath(System.IO.Path.Combine(TargetFolder(), Sanitize(suggested)));
         }
 
-        e.ResultFilePath = path;
-        e.Handled = true; // on affiche notre propre fenêtre, pas celle d'Edge
-
         var item = new DownloadItem
         {
-            Operation = op, Path = path, FileName = System.IO.Path.GetFileName(path),
-            Source = op.Uri, Total = Len(op.TotalBytesToReceive),
+            EngineId = id, Path = path, FileName = System.IO.Path.GetFileName(path), Source = url, Total = Math.Max(0, total),
         };
         Items.Insert(0, item);
-
-        op.BytesReceivedChanged += (_, _) =>
-        {
-            item.Received = op.BytesReceived;
-            if (Len(op.TotalBytesToReceive) > 0) item.Total = Len(op.TotalBytesToReceive);
-            var now = DateTime.UtcNow;
-            var dt = (now - item.LastTime).TotalSeconds;
-            if (dt >= 0.7)
-            {
-                var instant = (item.Received - item.LastBytes) / dt;
-                item.Speed = item.Speed <= 0 ? instant : item.Speed * 0.6 + instant * 0.4; // lissage
-                item.LastBytes = item.Received;
-                item.LastTime = now;
-            }
-            Changed?.Invoke();
-        };
-        op.StateChanged += (_, _) =>
-        {
-            item.Status = op.State switch
-            {
-                CoreWebView2DownloadState.Completed => DownloadStatus.Done,
-                CoreWebView2DownloadState.Interrupted =>
-                    item.Status == DownloadStatus.Cancelled ? DownloadStatus.Cancelled : DownloadStatus.Failed,
-                _ => op.CanResume && item.Status == DownloadStatus.Paused ? DownloadStatus.Paused : DownloadStatus.Active,
-            };
-            if (item.Status != DownloadStatus.Active) item.Speed = 0;
-            if (item.Status == DownloadStatus.Done)
-            {
-                item.Received = item.Total > 0 ? item.Total : item.Received;
-                Finished?.Invoke(item);
-            }
-            Changed?.Invoke();
-        };
-
         Started?.Invoke(item);
         Changed?.Invoke();
-        await Task.CompletedTask;
+        return path;
+    }
+
+    void OnUpdated(int id, long received, long total, long speed, bool complete, bool failed, string path, IDownloadItemCallback callback)
+    {
+        var item = Items.FirstOrDefault(i => i.EngineId == id && i.IsRunning);
+        if (item == null) return;
+        if (!callback.IsDisposed) item.Callback = callback;
+        item.Received = Math.Max(0, received);
+        if (total > 0) item.Total = total;
+        if (item.Status == DownloadStatus.Active) item.Speed = Math.Max(0, speed);
+        if (complete)
+        {
+            item.Status = DownloadStatus.Done;
+            item.Speed = 0;
+            item.Received = item.Total > 0 ? item.Total : item.Received;
+            Finished?.Invoke(item);
+        }
+        else if (failed)
+        {
+            if (item.Status != DownloadStatus.Cancelled) item.Status = DownloadStatus.Failed;
+            item.Speed = 0;
+        }
+        Changed?.Invoke();
     }
 
     static long Len(object? v) => v == null ? 0 : Math.Max(0, Convert.ToInt64(v));
@@ -151,19 +134,19 @@ public class DownloadManager
 
     public void Pause(DownloadItem i)
     {
-        try { i.Operation?.Pause(); i.Status = DownloadStatus.Paused; i.Speed = 0; } catch { }
+        try { if (i.Callback is { IsDisposed: false } c) c.Pause(); i.Status = DownloadStatus.Paused; i.Speed = 0; } catch { }
         Changed?.Invoke();
     }
 
     public void Resume(DownloadItem i)
     {
-        try { if (i.Operation?.CanResume == true) { i.Operation.Resume(); i.Status = DownloadStatus.Active; } } catch { }
+        try { if (i.Callback is { IsDisposed: false } c) { c.Resume(); i.Status = DownloadStatus.Active; } } catch { }
         Changed?.Invoke();
     }
 
     public void Cancel(DownloadItem i)
     {
-        try { i.Status = DownloadStatus.Cancelled; i.Speed = 0; i.Operation?.Cancel(); } catch { }
+        try { i.Status = DownloadStatus.Cancelled; i.Speed = 0; if (i.Callback is { IsDisposed: false } c) c.Cancel(); } catch { }
         Changed?.Invoke();
     }
 

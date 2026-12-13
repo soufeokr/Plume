@@ -1,0 +1,356 @@
+using System.IO;
+using System.Windows;
+using CefSharp;
+using CefSharp.Handler;
+using CefSharp.SchemeHandler;
+using CefSharp.Wpf;
+using Microsoft.Web.WebView2.Core;
+
+namespace Plume;
+
+/// <summary>Données de navigation à effacer.</summary>
+[Flags]
+public enum BrowsingData
+{
+    None = 0,
+    Cache = 1,
+    Cookies = 2,
+    SiteData = 4,
+    History = 8,
+    Downloads = 16,
+    Autofill = 32,
+    All = Cache | Cookies | SiteData | History | Downloads | Autofill,
+}
+
+/// <summary>
+/// Moteur web de Plume : Chromium embarqué (CEF, via CefSharp), comme Opera GX. Tous les processus du moteur
+/// (pages, GPU, réseau…) sont Plume.exe lui-même : le Gestionnaire des tâches les range sous « Plume ».
+/// </summary>
+public static class Engine
+{
+    public static string Root => Path.Combine(Settings.Folder, "Chromium");
+    static string WipeFlag => Path.Combine(Settings.Folder, "chromium-wipe.flag");
+    static IRequestContext? _private;
+    public static readonly PlumeDownloadHandler Downloads = new();
+
+    /// <summary>Démarre le moteur (une fois, avant toute page). Renvoie false s'il ne peut pas démarrer.</summary>
+    public static bool Init()
+    {
+        // « Tout effacer » demandé à la session précédente : le profil est vidé avant que le moteur ne l'ouvre
+        if (File.Exists(WipeFlag))
+        {
+            try { if (Directory.Exists(Root)) Directory.Delete(Root, true); } catch { }
+            try { File.Delete(WipeFlag); } catch { }
+        }
+
+        var s = App.Settings;
+        var bg = Theme.Parse(ThemeManager.Current.BgDeep);
+        var cef = new CefSettings
+        {
+            RootCachePath = Root,
+            CachePath = Path.Combine(Root, "Default"),
+            Locale = "fr",
+            AcceptLanguageList = "fr-FR,fr,en-US,en",
+            PersistSessionCookies = true,
+            LogSeverity = LogSeverity.Disable,
+            BrowserSubprocessPath = Environment.ProcessPath!,
+            BackgroundColor = Cef.ColorSetARGB(255, bg.R, bg.G, bg.B),
+        };
+        // Page de démarrage et pages internes : https://plume.local/… servies depuis %AppData%\Plume\start
+        cef.RegisterScheme(new CefCustomScheme
+        {
+            SchemeName = "https",
+            DomainName = BrowserTab.StartHost,
+            SchemeHandlerFactory = new FolderSchemeHandlerFactory(StartPage.Folder, hostName: BrowserTab.StartHost, defaultPage: "start.html"),
+        });
+        // Vie privée : pas d'adresse IP locale révélée par WebRTC (les appels vidéo marchent toujours)
+        if (s.WebRtcProtection) cef.CefCommandLineArgs["force-webrtc-ip-handling-policy"] = "default_public_interface_only";
+        var features = "ParallelDownloading";
+        if (s.ForceDarkAllSites) features += ",WebContentsForceDark";
+        cef.CefCommandLineArgs["enable-features"] = features;
+        // Lecture automatique des vidéos (comme Chrome) et image dans l'image
+        cef.CefCommandLineArgs["autoplay-policy"] = "no-user-gesture-required";
+        return Cef.Initialize(cef, performDependencyCheck: true, browserProcessHandler: null);
+    }
+
+    public static void Shutdown()
+    {
+        try { Cef.Shutdown(); } catch { }
+    }
+
+    /// <summary>Contexte des onglets privés : rien n'est écrit sur le disque, tout disparaît à la fermeture.</summary>
+    public static IRequestContext PrivateContext =>
+        _private ??= new RequestContext(new RequestContextSettings { CachePath = "", PersistSessionCookies = false });
+
+    /// <summary>Le dernier onglet privé est fermé : sa session (cookies, cache) est oubliée.</summary>
+    public static void ForgetPrivate()
+    {
+        try { _private?.Dispose(); } catch { }
+        _private = null;
+    }
+
+    /// <summary>
+    /// Efface des données de navigation. Les cookies et le cache partent tout de suite ; pour « tout effacer »,
+    /// le reste du profil (stockage des sites…) est vidé au prochain démarrage.
+    /// </summary>
+    public static async Task ClearAsync(BrowsingData kinds, ChromiumWebBrowser? anyPage, DateTime? since = null)
+    {
+        try
+        {
+            if (kinds.HasFlag(BrowsingData.Cookies))
+            {
+                var manager = Cef.GetGlobalCookieManager();
+                if (manager != null) await manager.DeleteCookiesAsync("", "");
+            }
+            if (anyPage?.IsBrowserInitialized == true)
+            {
+                using var client = anyPage.GetDevToolsClient();
+                if (kinds.HasFlag(BrowsingData.Cache))
+                    await client.ExecuteDevToolsMethodAsync("Network.clearBrowserCache");
+                if (kinds.HasFlag(BrowsingData.Cookies))
+                    await client.ExecuteDevToolsMethodAsync("Network.clearBrowserCookies");
+            }
+            if (kinds.HasFlag(BrowsingData.History)) HistoryStore.Clear(since);
+            if (kinds.HasFlag(BrowsingData.SiteData) && since == null)
+                File.WriteAllText(WipeFlag, DateTime.Now.ToString("o"));
+        }
+        catch { }
+    }
+
+    /// <summary>Supprime les cookies d'un site ; renvoie leur nombre.</summary>
+    public static async Task<int> DeleteSiteCookiesAsync(string host)
+    {
+        var manager = Cef.GetGlobalCookieManager();
+        if (manager == null) return 0;
+        var bare = host.StartsWith("www.") ? host[4..] : host;
+        int count = 0;
+        var seen = new HashSet<string>();
+        foreach (var url in new[] { $"https://{host}/", $"http://{host}/", $"https://{bare}/", $"https://www.{bare}/" })
+        {
+            try
+            {
+                foreach (var cookie in await manager.VisitUrlCookiesAsync(url, true))
+                {
+                    if (!seen.Add($"{cookie.Domain}|{cookie.Path}|{cookie.Name}")) continue;
+                    count++;
+                }
+                await manager.DeleteCookiesAsync(url, null);
+            }
+            catch { }
+        }
+        return count;
+    }
+
+    /// <summary>Ajoute un script exécuté au tout début de chaque page (avant les scripts du site). Renvoie son identifiant.</summary>
+    public static async Task<string?> AddDocumentScriptAsync(CefSharp.DevTools.DevToolsClient client, string source)
+    {
+        try
+        {
+            var r = await client.ExecuteDevToolsMethodAsync("Page.addScriptToEvaluateOnNewDocument",
+                new Dictionary<string, object> { ["source"] = source });
+            if (!r.Success) return null;
+            using var doc = System.Text.Json.JsonDocument.Parse(r.ResponseAsJsonString);
+            return doc.RootElement.TryGetProperty("identifier", out var id) ? id.GetString() : null;
+        }
+        catch { return null; }
+    }
+
+    public static async Task RemoveDocumentScriptAsync(CefSharp.DevTools.DevToolsClient client, string identifier)
+    {
+        try
+        {
+            await client.ExecuteDevToolsMethodAsync("Page.removeScriptToEvaluateOnNewDocument",
+                new Dictionary<string, object> { ["identifier"] = identifier });
+        }
+        catch { }
+    }
+
+    /// <summary>Évalue une expression JavaScript et renvoie son résultat en JSON (comme WebView2), ou "" en cas d'échec.</summary>
+    public static async Task<string> EvalJsonAsync(ChromiumWebBrowser? browser, string expression)
+    {
+        if (browser?.IsBrowserInitialized != true) return "";
+        try
+        {
+            var expr = expression.Trim().TrimEnd(';');
+            var r = await browser.EvaluateScriptAsync("JSON.stringify(" + expr + ")", TimeSpan.FromSeconds(10));
+            return r.Success && r.Result is string s ? s : "";
+        }
+        catch { return ""; }
+    }
+
+    /// <summary>Exécute du JavaScript sans attendre de résultat.</summary>
+    public static void Run(ChromiumWebBrowser? browser, string script)
+    {
+        if (browser?.IsBrowserInitialized != true) return;
+        try { browser.ExecuteScriptAsync(script); } catch { }
+    }
+
+    public static void OnUi(Action action)
+    {
+        var app = Application.Current;
+        if (app == null) return;
+        if (app.Dispatcher.CheckAccess()) action();
+        else app.Dispatcher.BeginInvoke(action);
+    }
+
+    /// <summary>Type de ressource CEF → catégorie du bloqueur.</summary>
+    public static CoreWebView2WebResourceContext Context(ResourceType type) => type switch
+    {
+        ResourceType.MainFrame or ResourceType.SubFrame => CoreWebView2WebResourceContext.Document,
+        ResourceType.Stylesheet => CoreWebView2WebResourceContext.Stylesheet,
+        ResourceType.Script or ResourceType.Worker or ResourceType.SharedWorker or ResourceType.ServiceWorker => CoreWebView2WebResourceContext.Script,
+        ResourceType.Image or ResourceType.Favicon => CoreWebView2WebResourceContext.Image,
+        ResourceType.FontResource => CoreWebView2WebResourceContext.Font,
+        ResourceType.Media => CoreWebView2WebResourceContext.Media,
+        ResourceType.Xhr => CoreWebView2WebResourceContext.XmlHttpRequest,
+        ResourceType.Ping => CoreWebView2WebResourceContext.Ping,
+        _ => CoreWebView2WebResourceContext.Other,
+    };
+}
+
+/// <summary>
+/// Requêtes d'une page : navigation (HTTPS automatique, pages internes, liens nettoyés) et ressources
+/// (bloqueur de pubs, Global Privacy Control).
+/// </summary>
+public sealed class PlumeRequestHandler : RequestHandler
+{
+    /// <summary>Appelée pour chaque navigation de la page principale (fil du moteur) : true = annulée.</summary>
+    public Func<IFrame, IRequest, bool, bool>? BeforeBrowse;
+    /// <summary>Faut-il bloquer cette ressource ? (adresse, type, adresse de la page) — fil du moteur.</summary>
+    public Func<string, CoreWebView2WebResourceContext, string, bool>? ShouldBlock;
+    /// <summary>Une ressource a été bloquée.</summary>
+    public Action? Blocked;
+    /// <summary>Le processus de la page s'est arrêté (plantage, manque de mémoire).</summary>
+    public Action? Crashed;
+
+    protected override bool OnBeforeBrowse(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request, bool userGesture, bool isRedirect)
+    {
+        // Les pages internes de Plume ne s'ouvrent jamais dans un cadre d'un site
+        if (!frame.IsMain)
+            return Uri.TryCreate(request.Url, UriKind.Absolute, out var sub) && sub.Host.Equals(BrowserTab.StartHost, StringComparison.OrdinalIgnoreCase);
+        try { return BeforeBrowse?.Invoke(frame, request, isRedirect) == true; }
+        catch { return false; }
+    }
+
+    protected override IResourceRequestHandler GetResourceRequestHandler(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame,
+        IRequest request, bool isNavigation, bool isDownload, string requestInitiator, ref bool disableDefaultHandling)
+        => new PlumeResourceHandler(this);
+
+    protected override void OnRenderProcessTerminated(IWebBrowser chromiumWebBrowser, IBrowser browser, CefTerminationStatus status, int errorCode, string errorMessage)
+        => Crashed?.Invoke();
+
+    internal bool Block(string url, CoreWebView2WebResourceContext context, string pageUrl)
+    {
+        if (ShouldBlock != null) return ShouldBlock(url, context, pageUrl);
+        if (!App.Settings.AdBlock || !Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
+        var pageHost = Uri.TryCreate(pageUrl, UriKind.Absolute, out var page) ? page.Host : null;
+        if (AdBlocker.IsWhitelisted(pageHost)) return false;
+        return AdBlocker.ShouldBlock(url, uri.Host, pageHost, context);
+    }
+}
+
+public sealed class PlumeResourceHandler : ResourceRequestHandler
+{
+    readonly PlumeRequestHandler _owner;
+    public PlumeResourceHandler(PlumeRequestHandler owner) => _owner = owner;
+
+    protected override CefReturnValue OnBeforeResourceLoad(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request, IRequestCallback callback)
+    {
+        try
+        {
+            if (App.Settings.GlobalPrivacyControl)
+            {
+                request.SetHeaderByName("Sec-GPC", "1", true);
+                request.SetHeaderByName("DNT", "1", true);
+            }
+            var context = Engine.Context(request.ResourceType);
+            // La page demandée elle-même n'est jamais bloquée, seulement ce qu'elle charge
+            if (context == CoreWebView2WebResourceContext.Document && frame?.IsMain == true) return CefReturnValue.Continue;
+            var pageUrl = browser?.MainFrame?.Url ?? "";
+            if (_owner.Block(request.Url, context, pageUrl))
+            {
+                _owner.Blocked?.Invoke();
+                return CefReturnValue.Cancel;
+            }
+        }
+        catch { }
+        return CefReturnValue.Continue;
+    }
+}
+
+/// <summary>Fenêtres demandées par une page : toujours ouvertes dans un onglet de Plume (jamais de fenêtre à part).</summary>
+public sealed class PlumeLifeSpanHandler : LifeSpanHandler
+{
+    /// <summary>(adresse, à l'arrière-plan, demandée par un clic) — fil du moteur.</summary>
+    public Action<string, bool, bool>? Popup;
+
+    protected override bool OnBeforePopup(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, string targetUrl,
+        string targetFrameName, WindowOpenDisposition targetDisposition, bool userGesture, IPopupFeatures popupFeatures,
+        IWindowInfo windowInfo, IBrowserSettings browserSettings, ref bool noJavascriptAccess, out IWebBrowser? newBrowser)
+    {
+        newBrowser = null;
+        if (!string.IsNullOrEmpty(targetUrl))
+            Popup?.Invoke(targetUrl, targetDisposition == WindowOpenDisposition.NewBackgroundTab, userGesture);
+        return true;
+    }
+}
+
+/// <summary>Plein écran, icône du site et lien survolé.</summary>
+public sealed class PlumeDisplayHandler : DisplayHandler
+{
+    public Action<bool>? Fullscreen;
+    public Action<IList<string>>? Favicons;
+    public Action<string>? Status;
+
+    protected override void OnFullscreenModeChange(IWebBrowser chromiumWebBrowser, IBrowser browser, bool fullscreen)
+        => Engine.OnUi(() => Fullscreen?.Invoke(fullscreen));
+
+    protected override void OnFaviconUrlChange(IWebBrowser chromiumWebBrowser, IBrowser browser, IList<string> urls)
+    {
+        var list = urls.ToList();
+        Engine.OnUi(() => Favicons?.Invoke(list));
+    }
+
+    protected override void OnStatusMessage(IWebBrowser chromiumWebBrowser, StatusMessageEventArgs statusMessageArgs)
+    {
+        var text = statusMessageArgs.Value ?? "";
+        Engine.OnUi(() => Status?.Invoke(text));
+    }
+}
+
+/// <summary>Téléchargements : relayés au gestionnaire de Plume (dossier, nom unique, pause, reprise, annulation).</summary>
+public sealed class PlumeDownloadHandler : DownloadHandler
+{
+    /// <summary>Avant le téléchargement : renvoie le chemin choisi, ou null pour l'annuler (fil de l'interface).</summary>
+    public Func<int, string, string, long, string?>? Starting;
+    /// <summary>Avancement (identifiant, reçu, total, vitesse, terminé, annulé/échoué, chemin, rappel) — fil du moteur.</summary>
+    public Action<int, long, long, long, bool, bool, string, IDownloadItemCallback>? Updated;
+
+    protected override bool CanDownload(IWebBrowser chromiumWebBrowser, IBrowser browser, string url, string requestMethod) => true;
+
+    protected override bool OnBeforeDownload(IWebBrowser chromiumWebBrowser, IBrowser browser, CefSharp.DownloadItem item, IBeforeDownloadCallback callback)
+    {
+        if (callback.IsDisposed) return false;
+        int id = item.Id;
+        string url = item.OriginalUrl ?? item.Url ?? "";
+        string name = item.SuggestedFileName ?? "telechargement";
+        long total = item.TotalBytes;
+        var app = Application.Current;
+        if (app == null) return false;
+        string? path = null;
+        // Le choix du dossier se fait sur le fil de l'interface (boîte « Enregistrer sous »)
+        app.Dispatcher.Invoke(() => path = Starting?.Invoke(id, url, name, total));
+        using (callback)
+        {
+            if (path == null) return false;
+            callback.Continue(path, showDialog: false);
+        }
+        return true;
+    }
+
+    protected override void OnDownloadUpdated(IWebBrowser chromiumWebBrowser, IBrowser browser, CefSharp.DownloadItem item, IDownloadItemCallback callback)
+    {
+        Updated?.Invoke(item.Id, item.ReceivedBytes, item.TotalBytes, item.CurrentSpeed, item.IsComplete,
+            item.IsCancelled || item.IsInterrupted, item.FullPath ?? "", callback);
+    }
+}

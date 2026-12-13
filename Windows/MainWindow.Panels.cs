@@ -112,8 +112,7 @@ public partial class MainWindow
             _flyouts[id] = fly;
         }
         ShowFlyout(id);
-        if (_env != null)
-            _ = _sitePanels[key].EnsureAsync(_env, info.Url, ShouldBlockInMusic, () => NewTab(null));
+        _ = _sitePanels[key].EnsureAsync(info.Url, ShouldBlockInMusic, url => NewTab(url));
     }
 
     void UpdateUnread(string key, string title)

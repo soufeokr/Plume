@@ -1,16 +1,19 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using Microsoft.Web.WebView2.Core;
+using CefSharp.Wpf;
 
 namespace Plume;
 
 /// <summary>Sécurité : cadenas et infos du site, onglets privés, effacement des données.</summary>
 public partial class MainWindow
 {
-    const CoreWebView2BrowsingDataKinds BrowsingData =
-        CoreWebView2BrowsingDataKinds.AllSite | CoreWebView2BrowsingDataKinds.DiskCache |
-        CoreWebView2BrowsingDataKinds.BrowsingHistory | CoreWebView2BrowsingDataKinds.DownloadHistory;
+    /// <summary>Une page ouverte (le moteur efface le cache par elle).</summary>
+    ChromiumWebBrowser? AnyPage() =>
+        _tabs.Select(t => t.Browser).FirstOrDefault(b => b?.IsBrowserInitialized == true) ?? _player?.Web.View;
+
+    /// <summary>Efface des données du moteur (cache, cookies, stockage des sites) et l'historique de Plume.</summary>
+    internal Task ClearEngineData(BrowsingData kinds, DateTime? since = null) => Engine.ClearAsync(kinds, AnyPage(), since);
 
     bool _dataClearedOnExit;
 
@@ -122,7 +125,7 @@ public partial class MainWindow
                 MessageBox.Show(n == 0 ? "Aucun cookie à supprimer pour ce site."
                                        : $"{n} cookie{(n > 1 ? "s" : "")} supprimé{(n > 1 ? "s" : "")}. La page va être rechargée.",
                                 "Plume", MessageBoxButton.OK, MessageBoxImage.Information);
-                if (n > 0) tab.WebView.CoreWebView2?.Reload();
+                if (n > 0) tab.Reload();
             }));
 
         SitePanel.Children.Add(SiteAction("", "Effacer les données de navigation…", () =>
@@ -162,25 +165,7 @@ public partial class MainWindow
         return button;
     }
 
-    static async Task<int> DeleteSiteCookies(BrowserTab tab, string host)
-    {
-        var core = tab.WebView.CoreWebView2;
-        if (core == null) return 0;
-        var manager = core.CookieManager;
-        var bare = host.StartsWith("www.") ? host[4..] : host;
-        int count = 0;
-        var seen = new HashSet<string>();
-        foreach (var url in new[] { $"https://{host}/", $"http://{host}/", $"https://{bare}/", $"https://www.{bare}/" })
-        {
-            foreach (var cookie in await manager.GetCookiesAsync(url))
-            {
-                if (!seen.Add($"{cookie.Domain}|{cookie.Path}|{cookie.Name}")) continue;
-                manager.DeleteCookie(cookie);
-                count++;
-            }
-        }
-        return count;
-    }
+    static Task<int> DeleteSiteCookies(BrowserTab tab, string host) => Engine.DeleteSiteCookiesAsync(host);
 
     // ───────── Onglets privés ─────────
 
@@ -190,10 +175,6 @@ public partial class MainWindow
 
     // ───────── Effacement des données ─────────
 
-    /// <summary>Profil principal (partagé par tous les onglets non privés).</summary>
-    CoreWebView2Profile? MainProfile =>
-        _tabs.Where(t => !t.IsPrivate).Select(t => t.WebView.CoreWebView2).FirstOrDefault(c => c != null)?.Profile
-        ?? _music?.CoreWebView2?.Profile;
 
     internal void ShowClearDataMenu()
     {
@@ -214,20 +195,16 @@ public partial class MainWindow
 
     internal async Task ClearBrowsingData(TimeSpan? period, string periodText)
     {
-        var profile = MainProfile;
-        if (profile == null) return;
         var what = period == null ? "tout l'historique, tous les cookies et tout le cache" : $"l'historique, les cookies et le cache {periodText}";
         if (MessageBox.Show($"Effacer {what} ?\n\nTu seras déconnecté des sites concernés (y compris du lecteur de musique). " +
                             "Les favoris et les extensions sont conservés.",
                             "Plume", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
         try
         {
-            if (period == null) await profile.ClearBrowsingDataAsync(BrowsingData);
-            else await profile.ClearBrowsingDataAsync(BrowsingData, DateTime.Now - period.Value, DateTime.Now);
+            await ClearEngineData(BrowsingData.All, period == null ? null : DateTime.Now - period.Value);
             Storage.ClearSiteIcons();
-            HistoryStore.Clear(period == null ? null : DateTime.Now - period.Value);
             _closedUrls.Clear();
-            _active?.WebView.CoreWebView2?.Reload();
+            _active?.Reload();
         }
         catch (Exception ex)
         {
@@ -242,8 +219,6 @@ public partial class MainWindow
     bool ClearDataBeforeClosing()
     {
         if (!App.Settings.ClearDataOnExit || _dataClearedOnExit) return false;
-        var profile = MainProfile;
-        if (profile == null) return false;
         _dataClearedOnExit = true;
         Hide();
         _ = Dispatcher.InvokeAsync(async () =>
@@ -252,7 +227,7 @@ public partial class MainWindow
             {
                 Storage.ClearSiteIcons();
                 HistoryStore.Clear();
-                var clear = profile.ClearBrowsingDataAsync(BrowsingData);
+                var clear = ClearEngineData(BrowsingData.All);
                 await Task.WhenAny(clear, Task.Delay(5000));
             }
             catch { }

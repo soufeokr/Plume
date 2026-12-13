@@ -4,7 +4,6 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
-using Microsoft.Web.WebView2.Core;
 
 namespace Plume;
 
@@ -15,18 +14,17 @@ public partial class MainWindow
 
     async Task TakeSnapshot()
     {
-        var core = _active?.WebView.CoreWebView2;
-        if (core == null) return;
+        var tab = _active;
+        if (tab?.Browser == null) return;
         try
         {
             var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Plume");
             Directory.CreateDirectory(folder);
             var file = Path.Combine(folder, $"Capture {DateTime.Now:yyyy-MM-dd HH.mm.ss}.png");
-            using (var stream = new MemoryStream())
+            var png = await tab.CaptureAsync() ?? throw new InvalidOperationException("la page n'est pas prête");
+            using (var stream = new MemoryStream(png))
             {
-                await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
-                await File.WriteAllBytesAsync(file, stream.ToArray());
-                stream.Position = 0;
+                await File.WriteAllBytesAsync(file, png);
                 var frame = BitmapFrame.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
                 try { Clipboard.SetImage(frame); } catch { /* presse-papiers occupé */ }
             }

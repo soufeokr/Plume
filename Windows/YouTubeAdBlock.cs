@@ -1,7 +1,6 @@
 using System.IO;
 using System.Reflection;
 using System.Text.Json;
-using Microsoft.Web.WebView2.Core;
 
 namespace Plume;
 
@@ -32,21 +31,6 @@ public static class YouTubeAdBlock
         return Template.Replace("/*PLUME_CONFIG*/{}", config);
     }
 
-    /// <summary>
-    /// Installe le script dans une vue web, en remplaçant la version précédente si elle existe.
-    /// S'applique aux pages chargées ensuite. Renvoie l'identifiant à garder pour la prochaine mise à jour.
-    /// </summary>
-    public static async Task<string?> RegisterAsync(CoreWebView2 core, string? previousId)
-    {
-        if (Template.Length == 0) return null;
-        try
-        {
-            if (previousId != null) core.RemoveScriptToExecuteOnDocumentCreated(previousId);
-            return await core.AddScriptToExecuteOnDocumentCreatedAsync(BuildScript());
-        }
-        catch
-        {
-            return null;
-        }
-    }
+    /// <summary>Le script à installer au début de chaque page (vide s'il est introuvable).</summary>
+    public static string Script() => Template.Length == 0 ? "" : BuildScript();
 }

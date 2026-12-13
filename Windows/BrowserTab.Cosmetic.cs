@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Microsoft.Web.WebView2.Core;
+using CefSharp.Wpf;
 
 namespace Plume;
 
@@ -30,17 +30,17 @@ public partial class BrowserTab
         })()
         """;
 
-    async Task ApplyCosmeticAsync(CoreWebView2 core)
+    async Task ApplyCosmeticAsync(ChromiumWebBrowser page)
     {
         int navigation = _navigation;
         string last = "";
         for (int pass = 0; pass < 3; pass++)
         {
             if (pass > 0) await Task.Delay(pass == 1 ? 2000 : 6000);
-            if (navigation != _navigation || WebView.CoreWebView2 != core) return;
+            if (navigation != _navigation || Browser != page) return;
             if (!App.Settings.AdBlock) return;
 
-            var source = core.Source;
+            var source = RawUrl;
             var host = TryHost(source);
             if (host == null || IsInternalUrl(source) || AdBlocker.IsWhitelisted(host)) return;
             if (!source.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
@@ -49,7 +49,9 @@ public partial class BrowserTab
             {
                 var classes = new List<string>();
                 var ids = new List<string>();
-                using (var doc = JsonDocument.Parse(await core.ExecuteScriptAsync(CollectScript)))
+                var raw = await Engine.EvalJsonAsync(page, CollectScript);
+                if (raw == "") return;
+                using (var doc = JsonDocument.Parse(raw))
                 {
                     // Réponse de la page : on n'en garde que des noms courts
                     if (doc.RootElement.ValueKind != JsonValueKind.Object) return;
@@ -74,7 +76,7 @@ public partial class BrowserTab
                       s.textContent = {{JsonSerializer.Serialize(css)}};
                     })()
                     """;
-                await core.ExecuteScriptAsync(script);
+                Engine.Run(page, script);
             }
             catch { return; } // page fermée ou quittée entre-temps
         }

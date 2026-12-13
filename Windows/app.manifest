@@ -2,14 +2,6 @@
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
   <assemblyIdentity version="1.0.0.0" name="Plume.app" />
 
-  <!-- Relie Plume.exe à son paquet d'identité (Package/AppxManifest.xml) : une fois le paquet
-       enregistré, Windows donne l'identité « Plume » à Plume.exe lancé depuis son dossier.
-       Sans paquet enregistré, ce bloc est ignoré. -->
-  <msix xmlns="urn:schemas-microsoft-com:msix.v1"
-        publisher="CN=Plume"
-        packageName="Plume.Navigateur"
-        applicationId="Plume" />
-
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>
       <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">

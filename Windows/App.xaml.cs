@@ -40,7 +40,22 @@ public partial class App : Application
         GxMods.Load(); // un GX Mod activé peut changer les couleurs
         ThemeManager.Apply(Theme.Find(Settings.Theme));
 
+        // Moteur Chromium : démarré avant la fenêtre (la page de démarrage doit être prête avant lui)
+        StartPage.Prepare();
+        if (!Engine.Init())
+        {
+            MessageBox.Show("Le moteur Chromium de Plume n'a pas pu démarrer.", "Plume", MessageBoxButton.OK, MessageBoxImage.Error);
+            Shutdown(1);
+            return;
+        }
+
         base.OnStartup(e);
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        Engine.Shutdown();
+        base.OnExit(e);
     }
 
     static readonly List<DateTime> _errors = new();
@@ -64,5 +79,22 @@ public partial class App : Application
                 "Plume – erreur", MessageBoxButton.OK, fatal ? MessageBoxImage.Error : MessageBoxImage.Warning);
         }
         finally { _showing = false; }
+    }
+}
+
+/// <summary>
+/// Point d'entrée : les processus du moteur Chromium (pages, GPU, réseau…) sont ce même Plume.exe relancé.
+/// Dans le Gestionnaire des tâches, tout apparaît donc sous « Plume ».
+/// </summary>
+public static class Program
+{
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        int exit = CefSharp.BrowserSubprocess.SelfHost.Main(args);
+        if (exit >= 0) return exit;
+        var app = new App();
+        app.InitializeComponent();
+        return app.Run();
     }
 }

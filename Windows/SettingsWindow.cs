@@ -261,26 +261,6 @@ public class SettingsWindow : Window
                 Row("Messageries", "Chacune s'ouvre au-dessus de la page, reste connectée et affiche les messages non lus. Rien n'est partagé avec Plume.",
                     messengers, stacked: true)));
 
-        // ───────── Extensions ─────────
-        var extensions = new StackPanel();
-        if (Extensions.Loaded.Count == 0) extensions.Children.Add(Dim("Aucune extension installée."));
-        foreach (var ext in Extensions.Loaded)
-        {
-            var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 3, 0, 3) };
-            line.Children.Add(Glyph("", 13, "Accent"));
-            line.Children.Add(new TextBlock { Text = ext.Name, Margin = new Thickness(10, 0, 0, 0) });
-            extensions.Children.Add(line);
-        }
-        Section("", "Extensions",
-            Card(
-                Row("Extensions installées", null, extensions, stacked: true),
-                Row("Ajouter une extension", "Place une extension Chrome ou Edge décompressée (dossier avec manifest.json) dans le dossier des extensions, puis redémarre Plume. Il te demandera ton accord.",
-                    Action("Ouvrir le dossier", () =>
-                    {
-                        Directory.CreateDirectory(Extensions.Folder);
-                        OpenInExplorer(Extensions.Folder);
-                    }))));
-
         // ───────── Mises à jour ─────────
         var updateStatus = Dim(Updater.CannotUpdateReason() ?? $"Version installée : {Updater.Current}. Plume récupère lui-même la dernière version publiée, sans ouvrir GitHub.");
         Button? updateButton = null;
@@ -339,12 +319,11 @@ public class SettingsWindow : Window
 
         // ───────── À propos ─────────
         var version = typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "?";
-        string identity = PackageIdentity.HasIdentity ? "Active"
-            : s.IdentityDeclined ? "Refusée (Plume fonctionne normalement)" : "Inactive";
         Section("", "À propos",
             Card(
                 Row("Version de Plume", null, Dim(version.Split('+')[0])),
-                Row("Identité Windows", "Range Plume et ses processus sous un seul nom dans le Gestionnaire des tâches.", Dim(identity)),
+                Row("Moteur", "Chromium embarqué (CEF), comme Opera GX. Tous ses processus s'appellent Plume dans le Gestionnaire des tâches.",
+                    Dim("Chromium " + CefSharp.Cef.ChromiumVersion)),
                 Row("Réglages avancés", "Fichier settings.json : liste de blocage, domaines bloqués en plus, couleur d'accent… Redémarre Plume après l'avoir modifié.",
                     Action("Ouvrir settings.json", () =>
                     {
@@ -356,7 +335,7 @@ public class SettingsWindow : Window
                         }
                         catch { }
                     })),
-                Row("Dossier des données", "Favoris, session, extensions et données des sites.",
+                Row("Dossier des données", "Favoris, session, réglages et données des sites.",
                     Action("Ouvrir", () => OpenInExplorer(Settings.Folder)))));
 
         HighlightSection();

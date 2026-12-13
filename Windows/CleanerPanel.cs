@@ -3,7 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using Microsoft.Web.WebView2.Core;
+using CefSharp;
 
 namespace Plume;
 
@@ -34,7 +34,7 @@ public class CleanerPanel : DockPanel
         ["max"] = new[] { "cache", "cookies", "tabs", "history", "downloads", "icons" },
     };
 
-    readonly Func<CoreWebView2Profile?> _profile;
+    readonly Func<BrowsingData, Task> _clear;
     readonly Func<int> _freeBackgroundTabs;
     readonly Action? _clearDownloadList;
     readonly Func<long>? _downloadsSize;
@@ -52,10 +52,10 @@ public class CleanerPanel : DockPanel
     readonly CheckBox _forms;
     bool _updatingPreset;
 
-    public CleanerPanel(Func<CoreWebView2Profile?> profile, Func<int> freeBackgroundTabs, Action? clearDownloadList,
+    public CleanerPanel(Func<BrowsingData, Task> clear, Func<int> freeBackgroundTabs, Action? clearDownloadList,
                         Func<long>? downloadsSize = null)
     {
-        _profile = profile;
+        _clear = clear;
         _freeBackgroundTabs = freeBackgroundTabs;
         _clearDownloadList = clearDownloadList;
         _downloadsSize = downloadsSize;
@@ -257,7 +257,7 @@ public class CleanerPanel : DockPanel
 
     // ───────── Mesures ─────────
 
-    static string ProfileFolder => Path.Combine(Settings.Folder, "WebData", "EBWebView", "Default");
+    static string ProfileFolder => Path.Combine(Engine.Root, "Default");
 
     static string[] CacheFolders() =>
         new[] { "Cache", "Code Cache", "GPUCache", @"Service Worker\CacheStorage" }
@@ -301,10 +301,10 @@ public class CleanerPanel : DockPanel
             var (dv, du) = Split(downloads);
             _downloadsValue.Text = downloads > 0 ? dv + " " + du : "-.- B";
 
-            var profile = _profile();
-            if (profile != null)
+            var manager = Cef.GetGlobalCookieManager();
+            if (manager != null)
             {
-                var cookies = await profile.CookieManager.GetCookiesAsync("");
+                var cookies = await manager.VisitAllCookiesAsync();
                 _cookiesValue.Text = cookies.Count.ToString(Inv);
             }
         }
@@ -315,7 +315,6 @@ public class CleanerPanel : DockPanel
 
     async Task CleanAsync()
     {
-        var profile = _profile();
         _clean.IsEnabled = false;
         _result.Text = "Nettoyage en cours…";
         try
@@ -323,15 +322,15 @@ public class CleanerPanel : DockPanel
             bool On(string key) => _toggles.TryGetValue(key, out var t) && t.IsChecked == true;
             long before = await CacheSizeAsync();
 
-            var kinds = (CoreWebView2BrowsingDataKinds)0;
-            if (On("cache")) kinds |= CoreWebView2BrowsingDataKinds.DiskCache | CoreWebView2BrowsingDataKinds.CacheStorage;
-            if (On("cookies")) kinds |= CoreWebView2BrowsingDataKinds.Cookies;
-            if (On("cookies") && _siteData.IsChecked == true) kinds |= CoreWebView2BrowsingDataKinds.AllDomStorage | CoreWebView2BrowsingDataKinds.ServiceWorkers;
-            if (On("history")) kinds |= CoreWebView2BrowsingDataKinds.BrowsingHistory;
-            if (On("history") && _forms.IsChecked == true) kinds |= CoreWebView2BrowsingDataKinds.GeneralAutofill;
-            if (On("downloads")) kinds |= CoreWebView2BrowsingDataKinds.DownloadHistory;
+            var kinds = BrowsingData.None;
+            if (On("cache")) kinds |= BrowsingData.Cache;
+            if (On("cookies")) kinds |= BrowsingData.Cookies;
+            if (On("cookies") && _siteData.IsChecked == true) kinds |= BrowsingData.SiteData;
+            if (On("history")) kinds |= BrowsingData.History;
+            if (On("history") && _forms.IsChecked == true) kinds |= BrowsingData.Autofill;
+            if (On("downloads")) kinds |= BrowsingData.Downloads;
 
-            if (profile != null && (int)kinds != 0) await profile.ClearBrowsingDataAsync(kinds);
+            if (kinds != BrowsingData.None) await _clear(kinds);
             if (On("downloads")) _clearDownloadList?.Invoke();
             if (On("icons")) Storage.ClearSiteIcons();
             if (On("history")) HistoryStore.Clear();
@@ -349,13 +348,5 @@ public class CleanerPanel : DockPanel
     }
 
     /// <summary>Utilisé à la fermeture de Plume si « Nettoyer le cache à la fermeture » est activé.</summary>
-    public static async Task CleanCacheOnlyAsync(CoreWebView2Profile? profile)
-    {
-        if (profile == null) return;
-        try
-        {
-            await profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache | CoreWebView2BrowsingDataKinds.CacheStorage);
-        }
-        catch { }
-    }
+    public static Task CleanCacheOnlyAsync(Func<BrowsingData, Task> clear) => clear(BrowsingData.Cache);
 }

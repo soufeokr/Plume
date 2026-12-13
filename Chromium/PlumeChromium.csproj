@@ -41,6 +41,8 @@
     <Compile Include="..\Windows\FlyoutWindow.cs" Link="Shared\FlyoutWindow.cs" />
     <Compile Include="..\Windows\ServiceIcons.cs" Link="Shared\ServiceIcons.cs" />
     <Compile Include="..\Windows\MediaScripts.cs" Link="Shared\MediaScripts.cs" />
+    <Compile Include="..\Windows\GxMods.cs" Link="Shared\GxMods.cs" />
+    <Compile Include="..\Windows\GxSound.cs" Link="Shared\GxSound.cs" />
     <Page Include="..\Windows\BaseStyles.xaml" Link="Shared\BaseStyles.xaml" />
     <Page Include="..\Windows\Icons.xaml" Link="Shared\Icons.xaml" />
     <Page Include="..\Windows\GxStyles.xaml" Link="Shared\GxStyles.xaml" />

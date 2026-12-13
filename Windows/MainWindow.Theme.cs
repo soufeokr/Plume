@@ -19,7 +19,8 @@ public partial class MainWindow
     {
         ApplyThemeVisuals();
         foreach (var tab in _tabs) tab.ApplyTheme();
-        RefreshStartPages();
+        ScheduleStartRefresh(); // fond d'écran et couleurs de la page de démarrage (une fois les réglages finis)
+        GxApplyPageStyles();
         _player?.ApplyTheme();
         foreach (var panel in _sitePanels.Values) panel.ApplyTheme();
         if (ThemePopup.IsOpen) BuildThemeList();

@@ -39,6 +39,40 @@ public class Settings
     /// <summary>Messageries affichées dans la barre latérale.</summary>
     public List<string> SidebarPanels { get; set; } = new() { "whatsapp", "discord", "telegram" };
 
+    // ───── Opera GX : personnalisation (Easy Setup) ─────
+    /// <summary>Sons de l'interface (clic, survol, onglets, interrupteurs), comme les « Browser sounds » d'Opera GX.</summary>
+    public bool BrowserSounds { get; set; } = true;
+    /// <summary>Son à chaque touche du clavier (« Keyboard sounds »).</summary>
+    public bool KeyboardSounds { get; set; } = false;
+    /// <summary>Volume des sons de l'interface et du clavier (0 à 1).</summary>
+    public double SoundVolume { get; set; } = 0.45;
+    /// <summary>Musique d'ambiance adaptative (« Background Music »).</summary>
+    public bool BackgroundMusic { get; set; } = false;
+    public double BackgroundMusicVolume { get; set; } = 0.35;
+    /// <summary>GX Mods activés (identifiants), dans l'ordre : le dernier l'emporte.</summary>
+    public List<string> EnabledMods { get; set; } = new();
+    /// <summary>Shader (filtre visuel sur toutes les pages) : "" = aucun.</summary>
+    public string Shader { get; set; } = "";
+    /// <summary>Couleur secondaire (fonds de l'interface), ex. "#2A1240". Vide = celle du thème.</summary>
+    public string SecondaryColor { get; set; } = "";
+    /// <summary>Dernier thème sombre choisi (pour revenir du mode clair).</summary>
+    public string LastDarkTheme { get; set; } = "rubis";
+    /// <summary>Fond de la page de démarrage : aurore, synthwave, nebuleuse, particules, uni, custom ou mod.</summary>
+    public string Wallpaper { get; set; } = "aurore";
+    /// <summary>Fichier du fond personnalisé (dans %AppData%\Plume\start\wall).</summary>
+    public string WallpaperFile { get; set; } = "";
+    /// <summary>Animations des fonds d'écran animés.</summary>
+    public bool LiveWallpaper { get; set; } = true;
+    /// <summary>Raccourcis de la page de démarrage (Speed Dial).</summary>
+    public List<SpeedDialTile> SpeedDial { get; set; } = SpeedDialTile.Defaults();
+    /// <summary>Panic Button : F12 cache tout et affiche un site sage ; F12 à nouveau pour revenir.</summary>
+    public bool PanicButton { get; set; } = true;
+    public string PanicUrl { get; set; } = "https://fr.wikipedia.org/wiki/Wikip%C3%A9dia:Accueil_principal";
+    /// <summary>Économiseur de batterie : "auto" (sur batterie), "on" (toujours) ou "off".</summary>
+    public string BatterySaverMode { get; set; } = "auto";
+    /// <summary>Video Popout : bouton « Détacher la vidéo » sur les vidéos (fenêtre flottante toujours au-dessus).</summary>
+    public bool VideoPopout { get; set; } = true;
+
     /// <summary>Demande aux sites leur thème sombre (prefers-color-scheme: dark).</summary>
     public bool DarkSites { get; set; } = true;
 
@@ -197,4 +231,20 @@ public class Settings
         }
         catch { }
     }
+}
+
+/// <summary>Un raccourci de la page de démarrage.</summary>
+public class SpeedDialTile
+{
+    public string Title { get; set; } = "";
+    public string Url { get; set; } = "";
+
+    public static List<SpeedDialTile> Defaults() => new()
+    {
+        new() { Title = "Twitch", Url = "https://www.twitch.tv/" },
+        new() { Title = "Discord", Url = "https://discord.com/app" },
+        new() { Title = "Reddit", Url = "https://www.reddit.com/" },
+        new() { Title = "YouTube", Url = "https://www.youtube.com/" },
+        new() { Title = "Wikipédia", Url = "https://fr.wikipedia.org/" },
+    };
 }

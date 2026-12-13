@@ -37,6 +37,7 @@ public partial class App : Application
         Task.Run(Updater.Cleanup); // fichiers laissés par la mise à jour précédente
 
         // Couleurs du thème choisi (et couleur d'accent forcée dans settings.json, s'il y en a une)
+        GxMods.Load(); // un GX Mod activé peut changer les couleurs
         ThemeManager.Apply(Theme.Find(Settings.Theme));
 
         base.OnStartup(e);

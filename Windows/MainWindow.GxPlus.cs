@@ -1,0 +1,165 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Threading;
+using Microsoft.Win32;
+
+namespace Plume;
+
+/// <summary>
+/// Fonctions d'Opera GX ajoutées à Plume (voir docs/OPERA-GX.md) : Easy Setup, GX Mods, sons du navigateur et du
+/// clavier, musique d'ambiance, shaders, Video Popout, page de démarrage Speed Dial, économiseur de batterie.
+/// </summary>
+public partial class MainWindow
+{
+    Button? _easySetupButton;
+    EasySetupPanel? _easySetupPanel;
+    DispatcherTimer? _startRefreshTimer;
+    bool _sessionRestored;
+
+    /// <summary>Appelé au démarrage, avant la création des onglets.</summary>
+    void InitGxPlus()
+    {
+        StartPage.Prepare();
+        BrowserTab.ExtraScripts = _ => App.Settings.VideoPopout ? new[] { GxPage.VideoPopoutScript } : Array.Empty<string>();
+        BrowserTab.PageReady += ApplyPageStyles;
+
+        // Sons de l'interface : tous les boutons de Plume (fenêtres flottantes comprises)
+        _ = GxSounds.InitAsync();
+        EventManager.RegisterClassHandler(typeof(ButtonBase), ButtonBase.ClickEvent, new RoutedEventHandler(OnAnyClick), true);
+        EventManager.RegisterClassHandler(typeof(ButtonBase), MouseEnterEvent, new MouseEventHandler(OnAnyHover), true);
+
+        // Clavier : sons et Panic Button, même quand une page a le focus
+        KeyboardHook.Typed = kind =>
+        {
+            GxSounds.Key(kind);
+            BackgroundMusic.Bump(0.035);
+        };
+        KeyboardHook.PanicKey = vk =>
+        {
+            if (vk != 0x7B || !App.Settings.PanicButton) return false; // F12
+            Dispatcher.BeginInvoke(new Action(TogglePanic));
+            return true;
+        };
+        KeyboardHook.Install();
+
+        // Musique d'ambiance : elle se tait dès qu'autre chose joue du son ou que Plume n'est plus au premier plan
+        BackgroundMusic.ShouldDuck = () =>
+            _panic || BatterySaver.Active || WindowState == WindowState.Minimized ||
+            !(IsActive || _flyouts.Values.Any(f => f.IsActive)) ||
+            _tabs.Any(t => t.IsPlayingAudio) || _music?.CoreWebView2?.IsDocumentPlayingAudio == true ||
+            _sitePanels.Values.Any(p => p.Core?.IsDocumentPlayingAudio == true);
+        BackgroundMusic.Apply();
+
+        // Économiseur de batterie : branché / sur batterie
+        BatterySaver.Update();
+        BatterySaver.Changed += () =>
+        {
+            StartPage.WriteConfig();
+            ScheduleStartRefresh();
+            foreach (var tab in _tabs) tab.ApplyBackgroundMode();
+        };
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
+
+        GxMods.Changed += OnModsChangedEvent;
+        AddEasySetupButton();
+        Closed += (_, _) =>
+        {
+            KeyboardHook.Remove();
+            BackgroundMusic.Stop();
+            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        };
+    }
+
+    void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e) =>
+        Dispatcher.BeginInvoke(new Action(BatterySaver.Update));
+
+    // ───────── Sons ─────────
+
+    void OnAnyClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is RadioButton) GxSounds.Play("SWITCH_TOGGLE");
+        else if (sender is ToggleButton toggle) GxSounds.Play(toggle.IsChecked == true ? "FEATURE_SWITCH_ON" : "FEATURE_SWITCH_OFF");
+        else if (sender is FrameworkElement fe && fe.Style != null && fe.Style == TryFindResource("AccentButton")) GxSounds.Play("IMPORTANT_CLICK");
+        else GxSounds.Play("CLICK");
+        BackgroundMusic.Bump(0.07);
+    }
+
+    void OnAnyHover(object sender, MouseEventArgs e)
+    {
+        if (sender is ButtonBase { IsEnabled: true } && e.LeftButton == MouseButtonState.Released) GxSounds.Play("HOVER");
+    }
+
+    // ───────── Easy Setup ─────────
+
+    void AddEasySetupButton()
+    {
+        if (DarkButton.Parent is not Panel parent) return;
+        var icon = Ui.Icon("I_Sliders");
+        _easySetupButton = new Button { Content = icon, ToolTip = "Easy Setup : thème, fond d'écran, mods, sons, shaders" };
+        _easySetupButton.SetResourceReference(StyleProperty, "ToolButton");
+        _easySetupButton.Click += (_, _) => ToggleFlyout("easysetup");
+        parent.Children.Insert(parent.Children.IndexOf(DarkButton), _easySetupButton);
+    }
+
+    UIElement EasySetup() => _easySetupPanel ??= new EasySetupPanel(this);
+
+    internal void GxOpenSettings()
+    {
+        if (_flyouts.TryGetValue("easysetup", out var fly) && !fly.IsPinned) fly.Hide();
+        OpenSettings();
+    }
+
+    internal void GxOpenUrl(string url)
+    {
+        if (_flyouts.TryGetValue("easysetup", out var fly) && !fly.IsPinned) fly.Hide();
+        _ = NewTab(url);
+    }
+
+    internal void GxToggleFavoritesBar() => ToggleFavoritesBar();
+
+    /// <summary>Couleurs changées (accent, couleur secondaire, mod) : toute l'interface et les pages suivent.</summary>
+    internal void GxApplyLook() => ThemeManager.Apply(Theme.Find(App.Settings.Theme));
+
+    /// <summary>Un mod a été installé, activé, désactivé ou retiré.</summary>
+    internal void GxModsChanged()
+    {
+        GxApplyLook();        // thème du mod (et page de démarrage, shaders, styles de sites)
+        BackgroundMusic.Apply();
+        StartPage.WriteConfig();
+        ScheduleStartRefresh();
+    }
+
+    void OnModsChangedEvent() => Dispatcher.BeginInvoke(new Action(GxModsChanged));
+
+    /// <summary>Recharge les pages de démarrage ouvertes, une seule fois après une série de changements.</summary>
+    void ScheduleStartRefresh()
+    {
+        _startRefreshTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(450), DispatcherPriority.Background, (_, _) =>
+        {
+            _startRefreshTimer!.Stop();
+            StartPage.WriteConfig();
+            RefreshStartPages();
+        }, Dispatcher);
+        _startRefreshTimer.Stop();
+        _startRefreshTimer.Start();
+    }
+
+    // ───────── Styles des pages : shaders et GX Mods ─────────
+
+    void ApplyPageStyles(BrowserTab tab)
+    {
+        var core = tab.WebView.CoreWebView2;
+        if (core == null) return;
+        var css = GxPage.ShaderCss() + GxMods.PageCss(tab.RawUrl, ThemeManager.Accent, Theme.Parse(ThemeManager.Current.BgPanel));
+        if (css == "" && !tab.HasGxStyle) return;
+        tab.HasGxStyle = css != "";
+        _ = core.ExecuteScriptAsync(GxPage.StyleScript(css));
+    }
+
+    internal void GxApplyPageStyles()
+    {
+        foreach (var tab in _tabs) ApplyPageStyles(tab);
+    }
+}

@@ -28,6 +28,9 @@ public class FlyoutWindow : Window
     /// <summary>Moment où la fenêtre a été masquée (sert à ignorer le clic qui la referme).</summary>
     public DateTime HiddenAt { get; private set; } = DateTime.MinValue;
 
+    /// <summary>Ancré contre le bord droit de la page (Easy Setup) au lieu de la barre latérale.</summary>
+    public bool DockRight { get; set; }
+
     /// <summary>Largeur choisie en tirant le bord droit (0 = largeur de départ).</summary>
     public double UserWidth { get; set; }
 
@@ -235,11 +238,11 @@ public class FlyoutWindow : Window
                 // Ancré contre la barre latérale, sur toute la hauteur de la page (comme les panneaux d'Opera GX)
                 MaxHeight = double.PositiveInfinity;
                 MinHeight = Math.Min(MinHeight, Math.Max(100, area.ActualHeight));
-                Left = topLeft.X;
                 Top = topLeft.Y;
                 Height = Math.Max(100, area.ActualHeight);
                 if (UserWidth > 0) Width = UserWidth;
                 Width = Math.Min(Width, Math.Max(MinWidth, area.ActualWidth - 40));
+                Left = DockRight ? topLeft.X + area.ActualWidth - Width : topLeft.X;
             }
         }
         finally { _internalChange = before; }

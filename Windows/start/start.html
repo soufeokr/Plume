@@ -6,41 +6,135 @@
 <meta name="color-scheme" content="dark light">
 <title>Nouvel onglet</title>
 <style>
-  :root { --accent: #FA1E4E; --bg: #0E0C15; --input: #0A0910; --border: #2A2537; --text: #EDEAF5; --dim: #8D869E; }
+  :root { --accent: #FA1E4E; --bg: #0E0C15; --input: #0A0910; --border: #2A2537; --text: #EDEAF5; --dim: #8D869E;
+          --wall-text: #fff; --wall-shadow: rgba(0,0,0,.55); }
   * { box-sizing: border-box; }
-  html, body { height: 100%; margin: 0; }
+  html, body { height: 100%; margin: 0; overflow: hidden; }
   body {
-    background: radial-gradient(ellipse at 50% -10%, color-mix(in srgb, var(--accent) 22%, var(--bg)) 0%, var(--bg) 55%);
-    color: var(--text);
-    font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    padding: 24px;
+    background: var(--bg); color: var(--text);
+    font-family: "Bahnschrift", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   }
-  #clock { font-size: clamp(48px, 12vw, 96px); font-weight: 200; letter-spacing: 2px; }
-  #date { color: var(--dim); margin-bottom: 32px; text-transform: capitalize; }
-  form { width: min(620px, 100%); }
-  input {
-    width: 100%; padding: 16px 20px; font-size: 17px;
-    background: var(--input); color: var(--text);
-    border: 1px solid var(--border); border-radius: 12px; outline: none;
+
+  /* ───── Fond d'écran ───── */
+  #wall, #wall > *, #shade { position: fixed; inset: 0; }
+  #wall { z-index: 0; overflow: hidden; background: var(--bg); }
+  #wall img, #wall video { width: 100%; height: 100%; object-fit: cover; }
+  #shade { z-index: 1; pointer-events: none;
+           background: radial-gradient(ellipse at 50% 35%, transparent 0%, color-mix(in srgb, var(--bg) 55%, transparent) 100%); }
+  body.still #wall * { animation-play-state: paused !important; }
+
+  .w-uni { background: radial-gradient(ellipse at 50% -10%, color-mix(in srgb, var(--accent) 22%, var(--bg)) 0%, var(--bg) 55%); }
+  .w-nebuleuse {
+    background:
+      radial-gradient(circle at 20% 30%, color-mix(in srgb, var(--accent) 45%, transparent) 0, transparent 38%),
+      radial-gradient(circle at 78% 62%, color-mix(in oklch, var(--accent), #2b6cff 70%) 0, transparent 42%),
+      radial-gradient(circle at 55% 15%, color-mix(in oklch, var(--accent), #ffffff 35%) 0, transparent 18%),
+      radial-gradient(ellipse at 50% 120%, color-mix(in srgb, var(--accent) 30%, var(--bg)) 0, var(--bg) 60%);
+    filter: saturate(1.2);
+  }
+  .w-nebuleuse::after {
+    content: ""; position: absolute; inset: 0; opacity: .55;
+    background-image: radial-gradient(1px 1px at 10% 20%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 30% 70%, #fff 50%, transparent 51%),
+      radial-gradient(1.5px 1.5px at 70% 30%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 85% 80%, #fff 50%, transparent 51%),
+      radial-gradient(1px 1px at 50% 50%, #fff 50%, transparent 51%), radial-gradient(1.5px 1.5px at 15% 85%, #fff 50%, transparent 51%);
+    background-size: 340px 280px;
+  }
+  .w-aurore { background: var(--bg); filter: blur(60px) saturate(1.3); }
+  .w-aurore i { position: absolute; width: 60vmax; height: 60vmax; border-radius: 50%; opacity: .55; mix-blend-mode: screen; }
+  .w-aurore i:nth-child(1) { background: var(--accent); left: -15vmax; top: -20vmax; animation: drift1 22s ease-in-out infinite alternate; }
+  .w-aurore i:nth-child(2) { background: color-mix(in oklch, var(--accent), #00c8ff 75%); right: -20vmax; top: 10vmax; animation: drift2 28s ease-in-out infinite alternate; }
+  .w-aurore i:nth-child(3) { background: color-mix(in oklch, var(--accent), #8a2bff 70%); left: 20vmax; bottom: -30vmax; animation: drift3 25s ease-in-out infinite alternate; }
+  @keyframes drift1 { to { transform: translate(25vmax, 15vmax) scale(1.2); } }
+  @keyframes drift2 { to { transform: translate(-20vmax, 10vmax) scale(.85); } }
+  @keyframes drift3 { to { transform: translate(-15vmax, -20vmax) scale(1.15); } }
+
+  .w-synthwave { background: linear-gradient(#07030f 0%, color-mix(in srgb, var(--accent) 35%, #12051f) 55%, #07030f 55.2%); }
+  .w-synthwave .sun { position: absolute; left: 50%; top: 22%; width: 34vmin; height: 34vmin; transform: translateX(-50%); border-radius: 50%;
+    background: linear-gradient(#ffd36b, var(--accent) 70%);
+    -webkit-mask: repeating-linear-gradient(#000 0 14px, transparent 14px 18px); filter: drop-shadow(0 0 30px var(--accent)); }
+  .w-synthwave .floor { position: absolute; left: -50%; right: -50%; top: 55%; bottom: -60%;
+    transform: perspective(300px) rotateX(62deg); transform-origin: top;
+    background-image: linear-gradient(color-mix(in srgb, var(--accent) 85%, #fff) 2px, transparent 2px),
+                      linear-gradient(90deg, color-mix(in srgb, var(--accent) 85%, #fff) 2px, transparent 2px);
+    background-size: 60px 60px; animation: grid 1.6s linear infinite; filter: drop-shadow(0 0 6px var(--accent)); }
+  @keyframes grid { to { background-position: 0 60px; } }
+  #particles { position: absolute; inset: 0; }
+
+  /* ───── Contenu ───── */
+  main { position: relative; z-index: 2; height: 100%; display: flex; flex-direction: column; align-items: center;
+         padding: 9vh 24px 24px; overflow-y: auto; color: var(--wall-text); }
+  #clock { font-size: clamp(40px, 8vw, 76px); font-weight: 300; letter-spacing: 2px; text-shadow: 0 2px 18px var(--wall-shadow); }
+  #date { opacity: .8; margin-bottom: 26px; text-transform: capitalize; text-shadow: 0 1px 8px var(--wall-shadow); }
+  form#f { width: min(640px, 100%); margin-bottom: 38px; }
+  #q {
+    width: 100%; padding: 15px 20px; font: inherit; font-size: 17px;
+    background: color-mix(in srgb, var(--input) 82%, transparent); color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px; outline: none; backdrop-filter: blur(14px);
     transition: border-color .15s, box-shadow .15s;
   }
+  #q:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent), 0 0 24px color-mix(in srgb, var(--accent) 30%, transparent); }
+
+  #dial { display: grid; grid-template-columns: repeat(auto-fill, 170px); gap: 18px; justify-content: center; width: min(1100px, 100%); }
+  .tile {
+    position: relative; height: 108px; border-radius: 8px; text-decoration: none; color: var(--text);
+    background: color-mix(in srgb, var(--input) 72%, transparent); border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+    backdrop-filter: blur(12px); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+    transition: transform .14s, border-color .14s, box-shadow .14s; cursor: pointer; user-select: none;
+    clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+  }
+  .tile:hover { transform: translateY(-3px); border-color: var(--accent);
+                box-shadow: 0 0 0 1px var(--accent), 0 10px 26px color-mix(in srgb, var(--accent) 35%, transparent); }
+  .tile .ico { width: 40px; height: 40px; border-radius: 9px; display: grid; place-items: center; font-weight: 600; font-size: 20px;
+               background: color-mix(in srgb, var(--accent) 22%, var(--input)); color: var(--accent); overflow: hidden; }
+  .tile .ico img { width: 28px; height: 28px; }
+  .tile .name { font-size: 13px; max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile .del { position: absolute; top: 6px; right: 14px; width: 22px; height: 22px; border-radius: 50%; border: 0; display: none;
+               background: color-mix(in srgb, var(--bg) 80%, transparent); color: var(--dim); font-size: 14px; line-height: 22px; cursor: pointer; }
+  .tile:hover .del { display: block; }
+  .tile .del:hover { color: #fff; background: var(--accent); }
+  .tile.add { border-style: dashed; color: var(--dim); font-size: 34px; font-weight: 200; }
+  .tile.drag { opacity: .4; }
+
+  #addbox { position: fixed; inset: 0; z-index: 5; display: none; place-items: center; background: rgba(0,0,0,.45); }
+  #addbox.on { display: grid; }
+  #addbox form { width: min(420px, 92vw); background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 20px; }
+  #addbox h2 { margin: 0 0 14px; font-size: 16px; font-weight: 600; }
+  #addbox input { width: 100%; margin-bottom: 10px; padding: 10px 12px; font: inherit; background: var(--input); color: var(--text);
+                  border: 1px solid var(--border); border-radius: 6px; outline: none; }
+  #addbox input:focus { border-color: var(--accent); }
+  #addbox .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
+  #addbox button { font: inherit; padding: 8px 16px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--text); cursor: pointer; }
+  #addbox button.ok { background: var(--accent); border-color: var(--accent); color: #fff; }
+
   #private {
-    display: none; align-items: center; gap: 8px; margin-bottom: 18px; padding: 8px 14px;
-    border: 1px solid var(--border); border-radius: 999px; color: var(--dim); font-size: 13px;
+    display: none; align-items: center; gap: 8px; margin-bottom: 18px; padding: 8px 14px; backdrop-filter: blur(10px);
+    border: 1px solid var(--border); border-radius: 999px; color: var(--text); font-size: 13px; background: color-mix(in srgb, var(--bg) 60%, transparent);
   }
   #private b { font: 15px "Segoe Fluent Icons", "Segoe MDL2 Assets"; color: var(--accent); font-weight: normal; }
   body.private #private { display: flex; }
-  input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+  body.private #dial { display: none; }
 </style>
 </head>
 <body>
-  <div id="private"><b>&#xE727;</b>Onglet privé : historique, cookies et cache effacés à la fermeture</div>
-  <div id="clock">--:--</div>
-  <div id="date"></div>
-  <form id="f" autocomplete="off">
-    <input id="q" placeholder="Rechercher ou saisir une adresse" autofocus>
-  </form>
+  <div id="wall"></div>
+  <div id="shade"></div>
+  <main>
+    <div id="private"><b>&#xE727;</b>Onglet privé : historique, cookies et cache effacés à la fermeture</div>
+    <div id="clock">--:--</div>
+    <div id="date"></div>
+    <form id="f" autocomplete="off">
+      <input id="q" placeholder="Rechercher ou saisir une adresse" autofocus>
+    </form>
+    <div id="dial"></div>
+  </main>
+  <div id="addbox">
+    <form id="addform" autocomplete="off">
+      <h2>Ajouter un raccourci</h2>
+      <input id="addurl" placeholder="Adresse (ex. twitch.tv)" required>
+      <input id="addname" placeholder="Nom (facultatif)">
+      <div class="row"><button type="button" id="addcancel">Annuler</button><button class="ok">Ajouter</button></div>
+    </form>
+  </div>
 <script>
   const p = new URLSearchParams(location.search);
   // Seul un moteur de recherche web est accepté (jamais javascript:, data:…)
@@ -49,15 +143,18 @@
   const vars = { a: "--accent", bg: "--bg", in: "--input", bd: "--border", tx: "--text", dm: "--dim" };
   for (const [k, v] of Object.entries(vars))
     if (/^#[0-9a-f]{6}$/i.test(p.get(k) || "")) document.documentElement.style.setProperty(v, p.get(k));
-  if (p.get("l") === "1") document.querySelector('meta[name="color-scheme"]').content = "light";
+  const light = p.get("l") === "1";
+  if (light) {
+    document.querySelector('meta[name="color-scheme"]').content = "light";
+    document.documentElement.style.setProperty("--wall-text", p.get("tx") || "#1B1726");
+    document.documentElement.style.setProperty("--wall-shadow", "rgba(255,255,255,.6)");
+  }
   if (p.get("p") === "1") { document.body.classList.add("private"); document.title = "Onglet privé"; }
 
   function tick() {
     const d = new Date();
-    document.getElementById("clock").textContent =
-      d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
-    document.getElementById("date").textContent =
-      d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+    document.getElementById("clock").textContent = d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    document.getElementById("date").textContent = d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
   }
   tick(); setInterval(tick, 10000);
 
@@ -70,6 +167,107 @@
     const domain = !/^[a-z][a-z0-9+.-]*:/i.test(q) && /^[^\s]+\.[a-z]{2,}(\/.*)?$/i.test(q);
     location.href = web ? q : domain ? "https://" + q : search + encodeURIComponent(q);
   });
+
+  // Les actions (ajout, suppression, déplacement d'un raccourci) sont faites par Plume
+  const action = (name, args) => location.href = "/action/" + name + "?" + new URLSearchParams(args).toString();
+
+  function wallpaper(w, anim) {
+    const box = document.getElementById("wall");
+    if (!anim) document.body.classList.add("still");
+    if (w.text && /^#[0-9a-f]{3,8}$/i.test(w.text)) document.documentElement.style.setProperty("--wall-text", w.text);
+    if (w.shadow && /^#[0-9a-f]{3,8}$/i.test(w.shadow)) document.documentElement.style.setProperty("--wall-shadow", w.shadow);
+    if (w.kind === "image" || w.kind === "video") {
+      const el = document.createElement(w.kind === "video" && anim ? "video" : "img");
+      if (el.tagName === "VIDEO") {
+        Object.assign(el, { autoplay: true, muted: true, loop: true, playsInline: true });
+        if (w.poster) el.poster = w.poster;
+        el.src = w.src;
+      } else el.src = w.kind === "video" ? (w.poster || "") : w.src;
+      box.appendChild(el);
+      return;
+    }
+    const d = document.createElement("div");
+    d.className = "w-" + (w.id || "aurore");
+    if (w.id === "aurore") d.innerHTML = "<i></i><i></i><i></i>";
+    if (w.id === "synthwave") d.innerHTML = '<div class="sun"></div><div class="floor"></div>';
+    box.appendChild(d);
+    if (w.id === "particules") particles(d, anim);
+  }
+
+  function particles(host, anim) {
+    const c = document.createElement("canvas");
+    c.id = "particles";
+    host.appendChild(c);
+    const g = c.getContext("2d");
+    const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#FA1E4E";
+    let w, h, dots;
+    function size() {
+      w = c.width = innerWidth; h = c.height = innerHeight;
+      dots = Array.from({ length: Math.round(w * h / 16000) }, () => ({
+        x: Math.random() * w, y: Math.random() * h, vx: (Math.random() - .5) * .35, vy: (Math.random() - .5) * .35, r: Math.random() * 1.8 + .6 }));
+    }
+    function frame() {
+      g.clearRect(0, 0, w, h);
+      for (const d of dots) {
+        d.x = (d.x + d.vx + w) % w; d.y = (d.y + d.vy + h) % h;
+        g.globalAlpha = .8; g.fillStyle = accent; g.beginPath(); g.arc(d.x, d.y, d.r, 0, 7); g.fill();
+      }
+      g.strokeStyle = accent;
+      for (let i = 0; i < dots.length; i++) for (let j = i + 1; j < dots.length; j++) {
+        const a = dots[i], b = dots[j], dx = a.x - b.x, dy = a.y - b.y, q = dx * dx + dy * dy;
+        if (q < 12000) { g.globalAlpha = (1 - q / 12000) * .35; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke(); }
+      }
+      if (anim) requestAnimationFrame(frame);
+    }
+    size(); addEventListener("resize", size); frame();
+  }
+
+  function letter(name) { return (name || "?").trim().charAt(0).toUpperCase(); }
+
+  function dial(tiles) {
+    const box = document.getElementById("dial");
+    let dragFrom = -1;
+    tiles.forEach((t, i) => {
+      const a = document.createElement("a");
+      a.className = "tile"; a.draggable = true;
+      if (/^https?:\/\//i.test(t.u)) a.href = t.u;
+      a.title = t.u;
+      const ico = document.createElement("div"); ico.className = "ico";
+      if (t.i) { const img = document.createElement("img"); img.src = t.i; img.onerror = () => { ico.textContent = letter(t.t); }; ico.appendChild(img); }
+      else ico.textContent = letter(t.t);
+      const name = document.createElement("div"); name.className = "name"; name.textContent = t.t;
+      const del = document.createElement("button"); del.className = "del"; del.textContent = "×"; del.title = "Retirer";
+      del.onclick = e => { e.preventDefault(); e.stopPropagation(); action("dial-del", { i }); };
+      a.append(ico, name, del);
+      a.addEventListener("dragstart", () => { dragFrom = i; a.classList.add("drag"); });
+      a.addEventListener("dragend", () => a.classList.remove("drag"));
+      a.addEventListener("dragover", e => e.preventDefault());
+      a.addEventListener("drop", e => { e.preventDefault(); if (dragFrom >= 0 && dragFrom !== i) action("dial-move", { i: dragFrom, to: i }); });
+      box.appendChild(a);
+    });
+    const add = document.createElement("div");
+    add.className = "tile add"; add.textContent = "+"; add.title = "Ajouter un raccourci";
+    add.onclick = () => { document.getElementById("addbox").classList.add("on"); document.getElementById("addurl").focus(); };
+    box.appendChild(add);
+  }
+
+  document.getElementById("addcancel").onclick = () => document.getElementById("addbox").classList.remove("on");
+  document.getElementById("addbox").addEventListener("click", e => { if (e.target.id === "addbox") e.currentTarget.classList.remove("on"); });
+  document.getElementById("addform").addEventListener("submit", e => {
+    e.preventDefault();
+    action("dial-add", { u: document.getElementById("addurl").value, t: document.getElementById("addname").value });
+  });
+
+  function init() {
+    const c = window.PLUME_CONFIG || { tiles: [], wall: { kind: "css", id: "uni" }, anim: true };
+    wallpaper(c.wall || { kind: "css", id: "uni" }, c.anim !== false);
+    dial(c.tiles || []);
+  }
+  // Configuration écrite par Plume (raccourcis, fond d'écran), jamais servie depuis le cache
+  const s = document.createElement("script");
+  s.src = "config.js?" + Date.now();
+  s.onload = s.onerror = init;
+  document.head.appendChild(s);
 </script>
 </body>
 </html>

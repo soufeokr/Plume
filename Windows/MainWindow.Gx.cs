@@ -50,6 +50,9 @@ public partial class MainWindow
                     new CleanerPanel(() => MainProfile, FreeBackgroundTabs, _downloads.ClearFinished,
                         () => _downloads.Items.Sum(i => i.Received)), 400, 760, resizable: true);
                 break;
+            case "easysetup":
+                fly = new FlyoutWindow(this, "Easy Setup", "I_Sliders", EasySetup(), 380, 760, resizable: true) { DockRight = true };
+                break;
             default:
                 fly = new FlyoutWindow(this, "GX Control", "I_Gauge",
                     new ControlPanel(_gx!, ReapplyGxSettings, FreeTab, t => CloseTab(t)), 400, 760, resizable: true);
@@ -74,6 +77,7 @@ public partial class MainWindow
                 }
                 return;
             }
+            if (key == "easysetup") { _easySetupButton?.SetResourceReference(ForegroundProperty, visible ? "Accent" : "TextMain"); return; }
             var icon = key switch { "downloads" => DownloadsIcon, "cleaner" => CleanerIcon, _ => ControlIcon };
             icon.SetResourceReference(TextBlock.ForegroundProperty, visible ? "Accent" : "TextDim");
         };

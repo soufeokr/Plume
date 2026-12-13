@@ -17,6 +17,12 @@ public partial class BrowserTab
 {
     public const string StartHost = "plume.local";
 
+    /// <summary>Scripts ajoutés à chaque page de l'onglet, à sa création (fournis par la fenêtre).</summary>
+    public static Func<BrowserTab, IEnumerable<string>>? ExtraScripts;
+
+    /// <summary>Le document de la page est chargé (styles des GX Mods, shaders…).</summary>
+    public static event Action<BrowserTab>? PageReady;
+
     /// <summary>Page de nouvel onglet, aux couleurs du thème.</summary>
     public static string StartUrlFor(bool isPrivate)
     {
@@ -49,6 +55,8 @@ public partial class BrowserTab
     public Border Header { get; }
 
     public bool IsPrivate { get; }
+    /// <summary>La page a reçu une feuille de style de Plume (shader, GX Mod) qu'il faudra retirer si on les coupe.</summary>
+    public bool HasGxStyle { get; set; }
     public string Title { get; private set; } = "Nouvel onglet";
     public ImageSource? Favicon { get; private set; }
     public int BlockedCount { get; private set; }
@@ -419,15 +427,18 @@ public partial class BrowserTab
             return;
         }
         if (!IsReady) return;
-        if (App.Settings.SuspendTabsAfterMinutes > 0)
+        if (App.Settings.SuspendTabsAfterMinutes > 0 || BatterySaver.Active)
         {
-            _suspendTimer.Interval = TimeSpan.FromMinutes(App.Settings.SuspendTabsAfterMinutes);
+            // Économiseur de batterie : les onglets cachés s'endorment au bout d'une minute
+            _suspendTimer.Interval = TimeSpan.FromMinutes(BatterySaver.Active
+                ? Math.Min(1, Math.Max(1, App.Settings.SuspendTabsAfterMinutes)) : App.Settings.SuspendTabsAfterMinutes);
             _suspendTimer.Start();
         }
         // Les onglets privés ne sont jamais déchargés : leurs cookies (connexions) ne sont qu'en mémoire
-        if (App.Settings.UnloadTabsAfterMinutes > 0 && !IsPrivate)
+        if ((App.Settings.UnloadTabsAfterMinutes > 0 || BatterySaver.Active) && !IsPrivate)
         {
-            _unloadTimer.Interval = TimeSpan.FromMinutes(App.Settings.UnloadTabsAfterMinutes);
+            _unloadTimer.Interval = TimeSpan.FromMinutes(BatterySaver.Active
+                ? Math.Min(5, App.Settings.UnloadTabsAfterMinutes > 0 ? App.Settings.UnloadTabsAfterMinutes : 5) : App.Settings.UnloadTabsAfterMinutes);
             _unloadTimer.Start();
         }
     }
@@ -511,8 +522,12 @@ public partial class BrowserTab
         _youTubeScriptId = await YouTubeAdBlock.RegisterAsync(core, null);
         if (App.Settings.GlobalPrivacyControl) await core.AddScriptToExecuteOnDocumentCreatedAsync(Privacy.GpcScript);
 
-        core.SetVirtualHostNameToFolderMapping(StartHost,
-            System.IO.Path.Combine(AppContext.BaseDirectory, "start"), CoreWebView2HostResourceAccessKind.DenyCors);
+        // Page de démarrage (Speed Dial, fond d'écran) préparée dans %AppData%\Plume\start (StartPage.cs)
+        core.SetVirtualHostNameToFolderMapping(StartHost, StartPage.Folder, CoreWebView2HostResourceAccessKind.DenyCors);
+
+        // Scripts de Plume ajoutés à chaque page (Video Popout…)
+        if (ExtraScripts != null)
+            foreach (var script in ExtraScripts(this)) await core.AddScriptToExecuteOnDocumentCreatedAsync(script);
 
         // Toutes les requêtes (images, scripts, iframes, workers…) passent par le bloqueur
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
@@ -527,6 +542,15 @@ public partial class BrowserTab
             bool fromPlume = _plumeNavigating;
             if (!e.IsRedirected) _plumeNavigating = false;
             if (!InternalNavigationAllowed(core, e, fromPlume)) { e.Cancel = true; return; }
+            // Actions de la page de démarrage (raccourcis du Speed Dial), seulement depuis cette page
+            if (IsInternalUrl(e.Uri) && Uri.TryCreate(e.Uri, UriKind.Absolute, out var action) &&
+                action.AbsolutePath.StartsWith("/action/", StringComparison.Ordinal))
+            {
+                e.Cancel = true;
+                if (IsInternalUrl(core.Source) && StartPage.HandleAction(action.AbsolutePath, k => QueryValue(action, k)))
+                    Navigate(StartUrlFor(IsPrivate));
+                return;
+            }
             // Liens pistés (utm_…, fbclid, gclid…) : on ouvre la même page sans ces paramètres
             if (App.Settings.StripTrackingParams && Privacy.StripTracking(e.Uri) is { } clean && clean != e.Uri && clean != _lastStripped)
             {
@@ -564,7 +588,7 @@ public partial class BrowserTab
             Changed?.Invoke(this);
         };
         // Masque les emplacements de pub restés vides (BrowserTab.Cosmetic.cs)
-        core.DOMContentLoaded += (_, _) => _ = ApplyCosmeticAsync(core);
+        core.DOMContentLoaded += (_, _) => { _ = ApplyCosmeticAsync(core); PageReady?.Invoke(this); };
         core.SourceChanged += (_, _) => { _pageHost = TryHost(core.Source); UpdateIcon(); Changed?.Invoke(this); };
         core.HistoryChanged += (_, _) => Changed?.Invoke(this);
         core.IsDocumentPlayingAudioChanged += (_, _) => UpdateAudio();

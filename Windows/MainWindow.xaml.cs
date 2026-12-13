@@ -72,6 +72,7 @@ public partial class MainWindow : Window
         ApplyThemeVisuals();
         ThemeManager.Changed += OnThemeChanged;
         InitTopTabs();
+        InitGxPlus();
         InitTabs();
         InitMenu();
         RenderSidebarPanels();
@@ -127,6 +128,7 @@ public partial class MainWindow : Window
             }
             if (startArg != null) await NewTab(ToUrl(startArg));
         }
+        _sessionRestored = true;
     }
 
     void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
@@ -169,6 +171,7 @@ public partial class MainWindow : Window
         SyncTabStrips();
         WebHost.Children.Add(tab.WebView);
         tab.SetActive(false);
+        if (_sessionRestored) GxSounds.Play("TAB_INSERT");
         if (activate) Select(tab);
 
         // Onglet ouvert, ou fenêtre demandée par une page (elle a besoin de son moteur tout de suite)
@@ -236,6 +239,7 @@ public partial class MainWindow : Window
         }
 
         _tabs.RemoveAt(index);
+        GxSounds.Play("TAB_CLOSE");
         SyncTabStrips();
         WebHost.Children.Remove(tab.WebView);
         tab.Dispose();
@@ -269,6 +273,7 @@ public partial class MainWindow : Window
     {
         if (_active == null || _tabs.Count < 2) return;
         int i = (_tabs.IndexOf(_active) + direction + _tabs.Count) % _tabs.Count;
+        GxSounds.Play("TAB_SLASH");
         Select(_tabs[i]);
     }
 
@@ -279,7 +284,7 @@ public partial class MainWindow : Window
     internal void UpdateToolbar()
     {
         var tab = _active;
-        if (tab == null) return;
+        if (tab == null || _panic) return;
         var core = tab.WebView.CoreWebView2;
 
         if (!AddressBar.IsKeyboardFocused) AddressBar.Text = tab.Url;
@@ -710,6 +715,13 @@ public partial class MainWindow : Window
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         var alt = Keyboard.Modifiers.HasFlag(ModifierKeys.Alt);
 
+        // Panic Button : rien d'autre ne marche tant que la page sage est affichée
+        if (_panic)
+        {
+            if (key == Key.F12) { TogglePanic(); e.Handled = true; }
+            return;
+        }
+
         var ch = ctrl ? KeyChar(key) : '\0';
 
         bool handled = true;
@@ -739,6 +751,7 @@ public partial class MainWindow : Window
         else if (ctrl && !shift && key >= Key.NumPad1 && key <= Key.NumPad9) SelectTabByNumber(key - Key.NumPad0);
         else if (ctrl && key == Key.D) _ = ToggleFavorite();
         else if (key == Key.F5 || (ctrl && key == Key.R)) _active?.Reload();
+        else if (key == Key.F12 && !ctrl && !shift && App.Settings.PanicButton) TogglePanic();
         else if (alt && key == Key.Left) _active?.WebView.CoreWebView2?.GoBack();
         else if (alt && key == Key.Right) _active?.WebView.CoreWebView2?.GoForward();
         else if (key == Key.Escape && _fullscreen) _ = _active?.WebView.CoreWebView2?.ExecuteScriptAsync("document.exitFullscreen()");

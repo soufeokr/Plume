@@ -31,6 +31,58 @@ public record Theme(
         (byte)(a.G + (b.G - a.G) * t), (byte)(a.B + (b.B - a.B) * t));
 
     public static string Hex(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+
+    /// <summary>Couleur à partir de teinte (0-360), saturation et luminosité (0-100), comme dans les GX Mods.</summary>
+    public static Color FromHsl(double h, double s, double l)
+    {
+        h = ((h % 360) + 360) % 360;
+        s = Math.Clamp(s, 0, 100) / 100;
+        l = Math.Clamp(l, 0, 100) / 100;
+        double c = (1 - Math.Abs(2 * l - 1)) * s;
+        double x = c * (1 - Math.Abs(h / 60 % 2 - 1));
+        double m = l - c / 2;
+        var (r, g, b) = h switch
+        {
+            < 60 => (c, x, 0.0), < 120 => (x, c, 0.0), < 180 => (0.0, c, x),
+            < 240 => (0.0, x, c), < 300 => (x, 0.0, c), _ => (c, 0.0, x),
+        };
+        return Color.FromRgb((byte)Math.Round((r + m) * 255), (byte)Math.Round((g + m) * 255), (byte)Math.Round((b + m) * 255));
+    }
+
+    public static (double H, double S, double L) ToHsl(Color c)
+    {
+        double r = c.R / 255.0, g = c.G / 255.0, b = c.B / 255.0;
+        double max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b));
+        double l = (max + min) / 2, d = max - min, h = 0, s = 0;
+        if (d > 0)
+        {
+            s = d / (1 - Math.Abs(2 * l - 1));
+            if (max == r) h = 60 * (((g - b) / d) % 6);
+            else if (max == g) h = 60 * ((b - r) / d + 2);
+            else h = 60 * ((r - g) / d + 4);
+            if (h < 0) h += 360;
+        }
+        return (h, s * 100, l * 100);
+    }
+
+    /// <summary>Palette de l'interface calculée à partir d'une couleur secondaire (« gx_secondary_base »).</summary>
+    public Theme WithSecondary(Color secondary)
+    {
+        var (h, s, l) = ToHsl(secondary);
+        string C(double hh, double ss, double ll) => Hex(FromHsl(hh, ss, ll));
+        if (IsLight)
+            return this with
+            {
+                BgPanel = C(h, s * 0.5, 97), BgDeep = C(h, s * 0.45, 92), BgHover = C(h, s * 0.45, 87), BgInput = "#FFFFFF",
+                Border = C(h, s * 0.35, 82), TextMain = C(h, 25, 12), TextDim = C(h, 12, 42),
+            };
+        l = Math.Clamp(l, 5, 30);
+        return this with
+        {
+            BgPanel = C(h, s, l), BgDeep = C(h, s, l * 0.62), BgHover = C(h, s, l + 7), BgInput = C(h, s, l * 0.45),
+            Border = C(h, s * 0.7, l + 13), TextMain = C(h, 20, 94), TextDim = C(h, 12, 62),
+        };
+    }
 }
 
 /// <summary>Applique le thème choisi à toute l'interface (via les ressources DynamicResource).</summary>
@@ -46,12 +98,25 @@ public static class ThemeManager
 
     public static void Apply(Theme theme)
     {
-        Current = theme;
+        // Le thème choisi reste la référence (Theme.All) ; Current est la palette réellement affichée
+        theme = Theme.Find(theme.Key);
         Accent = Theme.Parse(theme.Accent);
         if (!string.IsNullOrWhiteSpace(App.Settings.AccentColor))
         {
             try { Accent = Theme.Parse(App.Settings.AccentColor); } catch { /* couleur invalide : celle du thème */ }
         }
+        // Couleur secondaire (Easy Setup) et GX Mods : le mod activé l'emporte
+        Color? secondary = null;
+        if (!string.IsNullOrWhiteSpace(App.Settings.SecondaryColor))
+        {
+            try { secondary = Theme.Parse(App.Settings.SecondaryColor); } catch { }
+        }
+        var (modAccent, modSecondary) = GxMods.Theme(theme.IsLight);
+        if (modAccent is { } ma) Accent = ma;
+        if (modSecondary is { } ms) secondary = ms;
+        if (secondary is { } sc) theme = theme.WithSecondary(sc);
+        theme = theme with { Accent = Theme.Hex(Accent) };
+        Current = theme;
 
         var r = Application.Current.Resources;
         void Brush(string key, Color c)

@@ -5,7 +5,9 @@ reprend. But : partir du résultat final d'Opera GX, **sans les jeux, sans les p
 des données à Opera**.
 
 Légende : ✅ présent dans Plume · 🆕 ajouté avec cette analyse · ≈ reproduit autrement (limite technique)
-· ⛔ volontairement exclu.
+· ✖ pas encore repris · ⛔ volontairement exclu.
+
+Rien de cette passe n'a encore été essayé sur Windows : seule la compilation est vérifiée.
 
 Sources : pages « features » d'opera.com/gx, documentation officielle des GX Mods
 (github.com/opera-gaming/gxmods), tests et revues de presse.
@@ -36,7 +38,7 @@ Sources : pages « features » d'opera.com/gx, documentation officielle des GX M
 | Sons de l'interface (Browser sounds) | Clic, survol, onglet ouvert/fermé, interrupteurs… | 🆕 sons d'origine Plume, synthétisés (aucun fichier d'Opera) |
 | Sons du clavier | Son à chaque touche (lettre, espace, Entrée, effacement) | 🆕 |
 | Musique d'ambiance (Background Music) | Musique adaptative : couches qui montent quand on tape/clique, redescendent quand on lit | 🆕 musique d'origine Plume, synthétisée, en couches (« vertical remixing ») |
-| Curseurs perso, polices, icônes, stickers | Éléments de mods du GX Store | ≈ partiel (curseurs et polices non repris) |
+| Curseurs perso, polices, icônes, stickers | Éléments de mods du GX Store | ✖ pas encore repris |
 | Force Dark Pages | Assombrit tous les sites | ✅ |
 | RGX Mode | Rehausse l'image des vidéos | ≈ shader « Netteté / contraste » |
 
@@ -65,7 +67,7 @@ Sources : pages « features » d'opera.com/gx, documentation officielle des GX M
 | `background_music` (pistes superposées) | 🆕 |
 | `page_styles` (CSS + `matches`, variables `env(-opera-gx-accent-color)`…) | 🆕 CSS injecté sur les sites concernés, variables remplacées par les vraies couleurs |
 | `shaders` (SkSL) | ≈ listés mais non exécutables hors du moteur d'Opera |
-| `splash_screen`, `app_icon`, curseurs, polices | ≈ non repris |
+| `splash_screen`, `app_icon`, curseurs, polices | ✖ pas encore repris |
 
 Les mods du GX Store sont téléchargés par Opera GX lui-même (le site n'expose pas de lien) : dans Plume,
 on installe un mod à partir de son fichier `.crx` ou `.zip`, ou d'un dossier contenant `manifest.json`.
@@ -80,7 +82,7 @@ on installe un mod à partir de son fichier `.crx` ou `.zip`, ou d'un dossier co
 | Split Screen | Deux onglets côte à côte | 🆕 |
 | Tab Traces | Les 5 onglets récents surlignés | 🆕 |
 | Recherche dans les onglets | Ctrl+Espace | ✅ |
-| Video Popout | Vidéo dans une fenêtre flottante toujours au-dessus | 🆕 (bouton « Détacher la vidéo » sur les vidéos ; utilise l'image dans l'image du moteur Edge) |
+| Video Popout | Vidéo dans une fenêtre flottante toujours au-dessus | 🆕 (bouton « Détacher la vidéo » sur les vidéos ; repose sur l'image dans l'image du moteur Edge WebView2 : si elle n'y est pas disponible, le bouton n'apparaît pas) |
 | Speed Dial | Page de démarrage avec raccourcis | 🆕 (tuiles modifiables, fond d'écran) |
 | Rouvrir l'onglet fermé, onglets épinglés, onglet privé | — | ✅ |
 

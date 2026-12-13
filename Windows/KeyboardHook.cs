@@ -5,7 +5,7 @@ namespace Plume;
 
 /// <summary>
 /// Écoute le clavier pendant que Plume est au premier plan, y compris quand une page web a le focus :
-/// sons du clavier (GX), et touche du Panic Button (F12), qui ne doit pas ouvrir les outils de développement.
+/// sons du clavier (GX). Posé seulement quand les sons du clavier sont activés.
 /// Rien n'est enregistré ni envoyé : seule la catégorie de la touche (lettre, espace, Entrée…) est utilisée.
 /// </summary>
 static class KeyboardHook

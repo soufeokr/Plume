@@ -38,13 +38,8 @@ public partial class MainWindow
             GxSounds.Key(kind);
             BackgroundMusic.Bump(0.035);
         }));
-        KeyboardHook.PanicKey = vk =>
-        {
-            if (vk != 0x7B || !App.Settings.PanicButton) return false; // F12
-            Dispatcher.BeginInvoke(new Action(TogglePanic));
-            return true;
-        };
-        KeyboardHook.Install();
+        // Le crochet clavier n'est posé que si les sons du clavier sont activés (F12 passe par les raccourcis de la fenêtre)
+        UpdateKeyboardHook();
 
         // Musique d'ambiance : elle se tait dès qu'autre chose joue du son ou que Plume n'est plus au premier plan
         BackgroundMusic.ShouldDuck = () =>
@@ -72,6 +67,13 @@ public partial class MainWindow
             BackgroundMusic.Stop();
             SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         };
+    }
+
+    /// <summary>Sons du clavier activés : on écoute les touches pendant que Plume est au premier plan ; sinon rien.</summary>
+    internal void UpdateKeyboardHook()
+    {
+        if (App.Settings.KeyboardSounds) KeyboardHook.Install();
+        else KeyboardHook.Remove();
     }
 
     void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e) =>

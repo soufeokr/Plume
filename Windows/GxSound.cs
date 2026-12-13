@@ -354,7 +354,15 @@ public static class BackgroundMusic
         foreach (var file in tracks)
         {
             var p = new MediaPlayer { Volume = 0 };
-            p.MediaEnded += (_, _) => { p.Position = TimeSpan.Zero; p.Play(); };
+            bool first = Layers.Count == 0;
+            // La première couche relance toutes les autres : elles restent calées ensemble, boucle après boucle
+            p.MediaEnded += (_, _) =>
+            {
+                if (first) foreach (var layer in Layers) { layer.Position = TimeSpan.Zero; layer.Play(); }
+                else if (Layers.Count > 0 && Layers[0].NaturalDuration.HasTimeSpan && p.NaturalDuration.HasTimeSpan &&
+                         p.NaturalDuration.TimeSpan > Layers[0].NaturalDuration.TimeSpan)
+                { p.Position = TimeSpan.Zero; p.Play(); } // piste plus longue que la première : boucle seule
+            };
             p.Open(new Uri(file));
             p.Play();
             Layers.Add(p);

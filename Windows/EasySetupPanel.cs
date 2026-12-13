@@ -168,13 +168,19 @@ public class EasySetupPanel : ScrollViewer
         Sub("Teinte personnalisée");
         var hue = new Slider { Minimum = 0, Maximum = 359, Value = h, IsMoveToPointEnabled = true, Height = 22 };
         hue.Background = HueBrush();
-        hue.ValueChanged += (_, e) =>
+        // Aperçu pendant le glissement ; la couleur n'est appliquée qu'au relâchement (tout Plume se recolore)
+        var preview = new Border { Height = 6, CornerRadius = new CornerRadius(3), Margin = new Thickness(0, 4, 0, 0), Background = new SolidColorBrush(ThemeManager.Accent) };
+        hue.ValueChanged += (_, e) => preview.Background = new SolidColorBrush(Theme.FromHsl(e.NewValue, 100, 56));
+        void ApplyHue()
         {
-            App.Settings.AccentColor = Theme.Hex(Theme.FromHsl(e.NewValue, 100, 56));
-            ThemeManager.Apply(Theme.Find(App.Settings.Theme));
-        };
-        hue.PreviewMouseLeftButtonUp += (_, _) => { App.Settings.Save(); _host.RefreshStartPages(); Dispatcher.BeginInvoke(new Action(Build)); };
+            var hex = Theme.Hex(Theme.FromHsl(hue.Value, 100, 56));
+            if (string.Equals(hex, App.Settings.AccentColor, StringComparison.OrdinalIgnoreCase)) return;
+            SetAccent(hex);
+        }
+        hue.PreviewMouseLeftButtonUp += (_, _) => ApplyHue();
+        hue.LostMouseCapture += (_, _) => ApplyHue();
         _stack.Children.Add(hue);
+        _stack.Children.Add(preview);
 
         Sub("Couleur secondaire (fonds)");
         var seconds = new WrapPanel();
@@ -400,7 +406,7 @@ public class EasySetupPanel : ScrollViewer
         _stack.Children.Add(buttons);
     }
 
-    void InstallMod()
+    async void InstallMod()
     {
         var dialog = new OpenFileDialog
         {
@@ -412,7 +418,11 @@ public class EasySetupPanel : ScrollViewer
         {
             var path = Path.GetFileName(dialog.FileName).Equals("manifest.json", StringComparison.OrdinalIgnoreCase)
                 ? Path.GetDirectoryName(dialog.FileName)! : dialog.FileName;
-            var mod = GxMods.Install(path);
+            // Décompression en arrière-plan : l'interface reste fluide, même pour un gros mod
+            IsEnabled = false;
+            GxMod mod;
+            try { mod = await Task.Run(() => GxMods.Install(path)); }
+            finally { IsEnabled = true; }
             if (mod.Has("wallpaper")) { App.Settings.Wallpaper = "mod"; App.Settings.Save(); }
             GxSounds.Reset();
             GxSounds.Play("LEVEL_UPGRADE");
@@ -427,7 +437,7 @@ public class EasySetupPanel : ScrollViewer
         Section("Sons et musique", "I_Volume");
         ToggleRow("Sons du navigateur", App.Settings.BrowserSounds, on => { App.Settings.BrowserSounds = on; App.Settings.Save(); },
             "Clic, survol, ouverture et fermeture d'onglets, interrupteurs");
-        ToggleRow("Sons du clavier", App.Settings.KeyboardSounds, on => { App.Settings.KeyboardSounds = on; App.Settings.Save(); },
+        ToggleRow("Sons du clavier", App.Settings.KeyboardSounds, on => { App.Settings.KeyboardSounds = on; App.Settings.Save(); _host.UpdateKeyboardHook(); },
             "Un son à chaque touche (lettre, espace, Entrée, effacement), dans Plume seulement");
         VolumeRow("Volume des sons", App.Settings.SoundVolume, v => App.Settings.SoundVolume = v);
         ToggleRow("Musique d'ambiance", App.Settings.BackgroundMusic, on =>

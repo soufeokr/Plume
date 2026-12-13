@@ -55,7 +55,7 @@ public sealed class WebPanelView : Grid
         // Fenêtres de connexion et liens externes : dans un onglet normal (même session)
         view.LifeSpanHandler = new PlumeLifeSpanHandler
         {
-            Popup = (target, _, gesture) => { if (gesture) Engine.OnUi(() => _ = openTab(target)); },
+            Popup = (target, background, gesture) => { if (gesture) Engine.OnUi(() => openTab(target)); },
         };
         view.DownloadHandler = Engine.Downloads;
         view.TitleChanged += (_, e) => TitleChanged?.Invoke(e.NewValue as string ?? "");

@@ -68,6 +68,23 @@ public class Settings
     /// <summary>Panic Button : F12 cache tout et affiche un site sage ; F12 à nouveau pour revenir.</summary>
     public bool PanicButton { get; set; } = true;
     public string PanicUrl { get; set; } = "https://fr.wikipedia.org/wiki/Wikip%C3%A9dia:Accueil_principal";
+    // ───── Onglets façon Opera GX ─────
+    /// <summary>Espaces de travail (Workspaces) : chacun a ses propres onglets.</summary>
+    public List<WorkspaceInfo> Workspaces { get; set; } = WorkspaceInfo.Defaults();
+    public int ActiveWorkspace { get; set; }
+    /// <summary>Tab Islands : les onglets ouverts depuis une page sont regroupés avec elle.</summary>
+    public bool TabIslands { get; set; } = true;
+    /// <summary>Tab Traces : les derniers onglets consultés sont marqués d'un point.</summary>
+    public bool TabTraces { get; set; } = true;
+    /// <summary>Historique de navigation de Plume (panneau Historique, Ctrl+H).</summary>
+    public bool KeepHistory { get; set; } = true;
+    /// <summary>Fake My History : remplace l'historique par un faux historique sage après 14 jours sans utiliser Plume.</summary>
+    public bool FakeHistoryAuto { get; set; } = false;
+    /// <summary>Dernière utilisation de Plume (pour Fake My History).</summary>
+    public DateTime LastUsed { get; set; } = DateTime.Now;
+    /// <summary>Écran de démarrage animé (logo aux couleurs du thème).</summary>
+    public bool SplashScreen { get; set; } = true;
+
     /// <summary>Économiseur de batterie : "auto" (sur batterie), "on" (toujours) ou "off".</summary>
     public string BatterySaverMode { get; set; } = "auto";
     /// <summary>Video Popout : bouton « Détacher la vidéo » sur les vidéos (fenêtre flottante toujours au-dessus).</summary>
@@ -246,5 +263,18 @@ public class SpeedDialTile
         new() { Title = "Reddit", Url = "https://www.reddit.com/" },
         new() { Title = "YouTube", Url = "https://www.youtube.com/" },
         new() { Title = "Wikipédia", Url = "https://fr.wikipedia.org/" },
+    };
+}
+
+/// <summary>Un espace de travail (Workspaces d'Opera GX).</summary>
+public class WorkspaceInfo
+{
+    public string Name { get; set; } = "";
+    public string Icon { get; set; } = "🏠";
+
+    public static List<WorkspaceInfo> Defaults() => new()
+    {
+        new() { Name = "Principal", Icon = "🏠" },
+        new() { Name = "Loisirs", Icon = "🎮" },
     };
 }

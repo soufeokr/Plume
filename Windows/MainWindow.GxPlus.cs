@@ -24,6 +24,7 @@ public partial class MainWindow
         StartPage.Prepare();
         BrowserTab.ExtraScripts = _ => App.Settings.VideoPopout ? new[] { GxPage.VideoPopoutScript } : Array.Empty<string>();
         BrowserTab.PageReady += ApplyPageStyles;
+        BrowserTab.PageReady += OnPageReadyHistory;
 
         // Sons de l'interface : tous les boutons de Plume (fenêtres flottantes comprises)
         _ = GxSounds.InitAsync();

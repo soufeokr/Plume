@@ -334,6 +334,7 @@ public class CleanerPanel : DockPanel
             if (profile != null && (int)kinds != 0) await profile.ClearBrowsingDataAsync(kinds);
             if (On("downloads")) _clearDownloadList?.Invoke();
             if (On("icons")) Storage.ClearSiteIcons();
+            if (On("history")) HistoryStore.Clear();
             int freed = On("tabs") ? _freeBackgroundTabs() : 0;
 
             long after = await CacheSizeAsync();

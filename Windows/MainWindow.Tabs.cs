@@ -119,6 +119,7 @@ public partial class MainWindow
             label.Visibility = shortcut.Visibility = expanded;
         }
         LayoutSidebarPanels();
+        LayoutExtraTools();
 
         PinnedStrip.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
         TabScroll.VerticalScrollBarVisibility = compact ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Auto;
@@ -254,6 +255,7 @@ public partial class MainWindow
         TabStrip.Children.Clear();
         foreach (var t in _tabs) (t.IsPinned ? (Panel)PinnedStrip : TabStrip).Children.Add(t.Header);
         PinnedSeparator.Visibility = PinnedStrip.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ApplyTabVisibility();
     }
 
     /// <summary>Place l'onglet à l'index voulu, sans le faire passer entre épinglés et non épinglés.</summary>
@@ -430,5 +432,6 @@ public partial class MainWindow
         });
         below.IsEnabled = _tabs.Skip(index + 1).Any(t => !t.IsPinned);
         menu.Items.Add(below);
+        FillGxTabMenu(menu, tab);
     }
 }

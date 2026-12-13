@@ -50,6 +50,12 @@ public partial class MainWindow
                     new CleanerPanel(() => MainProfile, FreeBackgroundTabs, _downloads.ClearFinished,
                         () => _downloads.Items.Sum(i => i.Received)), 400, 760, resizable: true);
                 break;
+            case "history":
+                fly = new FlyoutWindow(this, "Historique", "I_History", HistoryView(), 400, 720, resizable: true);
+                break;
+            case "bookmarks":
+                fly = new FlyoutWindow(this, "Favoris", "I_Star", BookmarksView(), 380, 720, resizable: true);
+                break;
             case "easysetup":
                 fly = new FlyoutWindow(this, "Easy Setup", "I_Sliders", EasySetup(), 380, 760, resizable: true) { DockRight = true };
                 break;
@@ -77,6 +83,7 @@ public partial class MainWindow
                 }
                 return;
             }
+            if (LightExtraTool(key, visible)) return;
             if (key == "easysetup") { _easySetupButton?.SetResourceReference(ForegroundProperty, visible ? "Accent" : "TextMain"); return; }
             var icon = key switch { "downloads" => DownloadsIcon, "cleaner" => CleanerIcon, _ => ControlIcon };
             icon.SetResourceReference(TextBlock.ForegroundProperty, visible ? "Accent" : "TextDim");

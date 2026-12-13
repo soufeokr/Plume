@@ -74,9 +74,13 @@ public partial class MainWindow : Window
         InitTopTabs();
         InitGxPlus();
         InitTabs();
+        InitWorkspaces();
+        AddSidebarTools();
         InitMenu();
         RenderSidebarPanels();
         InitMusicHover();
+        ShowSplash();
+        CheckFakeHistory();
         RenderFavorites();
         UpdateDarkButton();
         // Identité Windows : processus WebView2 rangés sous « Plume » dans le Gestionnaire des tâches
@@ -126,9 +130,11 @@ public partial class MainWindow : Window
                 var tab = await NewTab(url, activate: _tabs.Count == 0);
                 if (_tabs.Count <= pinned) PinTab(tab, true);
             }
+            RestoreTabMeta(); // espaces de travail, îlots et émojis des onglets
             if (startArg != null) await NewTab(ToUrl(startArg));
         }
         _sessionRestored = true;
+        await FinishFakeHistoryAsync();
     }
 
     void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
@@ -139,9 +145,13 @@ public partial class MainWindow : Window
             var saved = App.Settings.ClearDataOnExit ? new List<BrowserTab>() :
                 _tabs.Where(t => !t.IsPrivate && t.Url.StartsWith("http")).ToList();
             Storage.SaveSession(saved.Select(t => t.Url).ToList());
+            SaveTabMeta(saved);
             // Les onglets épinglés sont toujours en tête : on en garde le nombre
             Storage.SavePinnedCount(saved.TakeWhile(t => t.IsPinned).Count());
         }
+        App.Settings.LastUsed = DateTime.Now;
+        App.Settings.Save();
+        HistoryStore.Save();
         if (ClearDataBeforeClosing() || CleanCacheBeforeClosing()) { e.Cancel = true; return; }
         foreach (var fly in _flyouts.Values) fly.Close();
     }
@@ -153,12 +163,16 @@ public partial class MainWindow : Window
 
     async Task<BrowserTab> NewTab(string? url, bool activate = true, bool isPrivate = false, int? index = null)
     {
-        var tab = new BrowserTab(isPrivate);
-        tab.Changed += t => { if (t == _active) UpdateToolbar(); };
+        var tab = new BrowserTab(isPrivate) { Workspace = ActiveWorkspace };
+        tab.Changed += t =>
+        {
+            if (t == _active) UpdateToolbar();
+            if (!t.IsPrivate) HistoryStore.UpdateTitle(t.RawUrl, t.Title);
+        };
         tab.CloseRequested += CloseTab;
         tab.SelectRequested += Select;
         // Les fenêtres ouvertes depuis un onglet privé restent privées
-        tab.NewWindowHandler = e => OpenRequestedWindow(e, isPrivate);
+        tab.NewWindowHandler = e => OpenRequestedWindowFrom(tab, e, isPrivate);
 
         tab.Loader = LoadTab;
         // Onglet en arrière-plan : son moteur web n'est créé que lorsqu'on l'ouvre (mémoire et réseau)
@@ -217,8 +231,10 @@ public partial class MainWindow : Window
 
     void Select(BrowserTab tab)
     {
+        EnsureWorkspaceFor(tab);
         _active = tab;
         foreach (var t in _tabs) t.SetActive(t == tab);
+        AfterSelect(tab);
         UpdateToolbar();
         tab.Header.BringIntoView();
         // Sur un onglet vide, on place le curseur dans la barre d'adresse
@@ -245,7 +261,12 @@ public partial class MainWindow : Window
         tab.Dispose();
 
         if (_tabs.Count == 0) { Close(); return; }
-        if (tab == _active) Select(_tabs[Math.Min(index, _tabs.Count - 1)]);
+        var next = NextAfterClose(tab, index);
+        if (tab == _active)
+        {
+            if (next != null) Select(next);
+            else _ = NewTab(HomeUrl());
+        }
     }
 
     /// <summary>
@@ -271,10 +292,11 @@ public partial class MainWindow : Window
 
     void CycleTab(int direction)
     {
-        if (_active == null || _tabs.Count < 2) return;
-        int i = (_tabs.IndexOf(_active) + direction + _tabs.Count) % _tabs.Count;
+        var shown = _tabs.Where(t => t.Header.Visibility == Visibility.Visible || t == _active).ToList();
+        if (_active == null || shown.Count < 2) return;
+        int i = (shown.IndexOf(_active) + direction + shown.Count) % shown.Count;
         GxSounds.Play("TAB_SLASH");
-        Select(_tabs[i]);
+        Select(shown[i]);
     }
 
     async void NewTabButton_Click(object sender, RoutedEventArgs e) => await NewTab(HomeUrl());
@@ -732,6 +754,8 @@ public partial class MainWindow : Window
         else if (ctrl && shift && (key == Key.D5 || key == Key.NumPad5 || key == Key.S)) _ = TakeSnapshot();
         else if (ctrl && shift && key == Key.K) ToggleFlyout("cleaner");
         else if (ctrl && !shift && key == Key.J) ToggleFlyout("downloads");
+        else if (ctrl && !shift && key == Key.H) ToggleFlyout("history");
+        else if (ctrl && shift && key == Key.O) ToggleFlyout("bookmarks");
         else if (ctrl && shift && key == Key.N) _ = NewPrivateTab();
         else if (ctrl && shift && key == Key.Delete) ShowClearDataMenu();
         else if (ctrl && shift && key == Key.T) _ = ReopenClosedTab();

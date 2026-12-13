@@ -502,6 +502,11 @@ public class EasySetupPanel : ScrollViewer
             BatterySaver.Update();
         });
 
+        ToggleRow("Tab Islands (îlots d'onglets)", App.Settings.TabIslands, on => { App.Settings.TabIslands = on; App.Settings.Save(); },
+            "Les onglets ouverts depuis une page sont regroupés avec elle, d'une même couleur (repliables par clic droit).");
+        ToggleRow("Tab Traces (derniers onglets vus)", App.Settings.TabTraces, on => { App.Settings.TabTraces = on; App.Settings.Save(); },
+            "Un point marque les cinq derniers onglets consultés.");
+        ToggleRow("Écran de démarrage animé", App.Settings.SplashScreen, on => { App.Settings.SplashScreen = on; App.Settings.Save(); });
         ToggleRow("Barre des favoris", App.Settings.ShowFavoritesBar, _ => _host.GxToggleFavoritesBar());
         ToggleRow("Onglets en haut (au redémarrage)", App.Settings.TabsOnTop, on => { App.Settings.TabsOnTop = on; App.Settings.Save(); });
     }

@@ -359,6 +359,7 @@ public partial class BrowserTab
         _privateIcon.Visibility = !IsLoading && !showFavicon && IsPrivate ? Visibility.Visible : Visibility.Collapsed;
         _pageIcon.Visibility = !IsLoading && !showFavicon && !IsPrivate ? Visibility.Visible : Visibility.Collapsed;
         _pageIcon.Text = IsInternalPage && PendingUrl == null ? "" : "";
+        ApplyEmoji();
     }
 
     /// <summary>Onglet affiché en ce moment.</summary>
@@ -415,6 +416,7 @@ public partial class BrowserTab
         _active = active;
         ApplyBackgroundMode();
         UpdateHeader();
+        if (_traceDot != null) UpdateTrace();
         WebView.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
 
         _suspendTimer.Stop();

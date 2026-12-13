@@ -49,7 +49,7 @@ Sources : pages « features » d'opera.com/gx, documentation officielle des GX M
 | Network Limiter | Limite de bande passante | ✅ |
 | Hot Tabs Killer | Onglets les plus gourmands, fermeture | ✅ |
 | GX Cleaner | Cache, cookies, historique, téléchargements, onglets | ✅ |
-| Battery Saver | Sur batterie : onglets en veille plus vite, animations et sons coupés | 🆕 |
+| Battery Saver | Sur batterie : onglets en veille plus vite, animations coupées | 🆕 (onglets endormis après 1 min, fonds animés et musique d'ambiance arrêtés ; auto / toujours / jamais) |
 
 ## 4. GX Mods — format repris
 
@@ -80,7 +80,7 @@ on installe un mod à partir de son fichier `.crx` ou `.zip`, ou d'un dossier co
 | Split Screen | Deux onglets côte à côte | 🆕 |
 | Tab Traces | Les 5 onglets récents surlignés | 🆕 |
 | Recherche dans les onglets | Ctrl+Espace | ✅ |
-| Video Popout | Vidéo dans une fenêtre flottante toujours au-dessus | 🆕 (bouton sur les vidéos ; image dans l'image) |
+| Video Popout | Vidéo dans une fenêtre flottante toujours au-dessus | 🆕 (bouton « Détacher la vidéo » sur les vidéos ; utilise l'image dans l'image du moteur Edge) |
 | Speed Dial | Page de démarrage avec raccourcis | 🆕 (tuiles modifiables, fond d'écran) |
 | Rouvrir l'onglet fermé, onglets épinglés, onglet privé | — | ✅ |
 
@@ -114,3 +114,14 @@ tuiles sponsorisées du Speed Dial, liens d'affiliation : ⛔ tout retiré, comm
 
 Cette passe vise l'édition principale (WebView2, avec les extensions). Plume Chromium (CefSharp) garde
 ses fonctions actuelles ; les nouveautés pourront y être portées ensuite.
+
+## 10. Où trouver chaque fonction dans Plume
+
+- **Easy Setup** : bouton à curseurs en haut à droite, ou « … » en bas de la barre latérale.
+- **Workspaces** : icônes en haut de la barre latérale (clic droit : renommer, icône, supprimer ; « + » pour en créer).
+- **Historique / Fake My History** : Ctrl+H ou icône horloge de la barre latérale.
+- **Favoris** : Ctrl+Maj+O ou icône étoile de la barre latérale.
+- **Shaders** : icône éclair de la barre latérale, ou Easy Setup.
+- **Split Screen, îlots, émojis, déplacer vers un espace** : clic droit sur un onglet.
+- **Panic Button** : F12 (site réglable dans Easy Setup).
+- **GX Mods** : Easy Setup → « Installer un mod… ».

@@ -73,6 +73,10 @@ Le fichier `Plume.exe` se trouve dans `bin/Release/net8.0-windows/win-x64/publis
 | Ctrl+Maj+K | GX Cleaner |
 | Ctrl+Maj+G | GX Control |
 | Ctrl+Maj+E | Extensions (page de gestion) |
+| Ctrl+H | Historique (avec Fake My History) |
+| Ctrl+Maj+O | Favoris (panneau de la barre latérale) |
+| F12 | Panic Button : tout cacher derrière un site sage ; F12 à nouveau pour revenir |
+| Ctrl+Maj+I | Outils de développement (F12 sert au Panic Button) |
 | Touches multimédia ⏯ ⏭ ⏮ | Plume Music (pendant qu'un titre est chargé) |
 | Espace (dans Plume Music) | Lecture / pause |
 
@@ -172,6 +176,25 @@ Pas de pub, pas de jeux, rien envoyé à Plume. En plus du bloqueur (uBlock Orig
 - **Onglets en arrière-plan** : mode économe (moins de mémoire) et délai de mise en veille.
 - **Onglets les plus gourmands** : mémoire de chaque onglet, avec boutons pour le décharger ou le fermer.
 Les mesures ne tournent que quand la fenêtre est ouverte, ou toutes les 5 secondes si un limiteur est actif.
+
+### Tout Opera GX, sans les jeux ni les pubs
+L'analyse complète d'Opera GX, fonction par fonction, est dans [docs/OPERA-GX.md](docs/OPERA-GX.md).
+
+**Easy Setup** (bouton à curseurs en haut à droite, ou « … » en bas de la barre latérale) : mode clair ou sombre, couleur principale (pastilles ou teinte libre), couleur secondaire des fonds, thèmes Plume, fond d'écran, GX Mods, sons, musique d'ambiance, shaders et fonctions principales.
+
+**GX Mods.** « Installer un mod… » accepte le fichier `.crx` ou `.zip` d'un mod (format officiel d'Opera GX), ou son `manifest.json`. Sont repris : couleurs du thème, fond d'écran (image ou vidéo), sons du navigateur et du clavier, musique d'ambiance et styles de sites (avec les couleurs `env(-opera-gx-…)`). Les shaders des mods sont écrits pour le moteur d'Opera : ils sont listés mais ne peuvent pas tourner.
+
+**Sons et musique.** Sons de l'interface (clic, survol, onglets, interrupteurs), sons du clavier, et musique d'ambiance en couches qui s'intensifie quand tu tapes et cliques. Sons et musique par défaut sont créés par Plume (aucun fichier d'Opera). La musique se tait quand une page joue du son ou que Plume passe en arrière-plan.
+
+**Page de démarrage (Speed Dial).** Raccourcis à ajouter (« + »), retirer (×) et réordonner (glisser-déposer), fonds animés (Aurore, Synthwave, Particules) ou fixes, ou ta propre image ou vidéo.
+
+**Barre latérale.** Espaces de travail (Workspaces) en haut, chacun avec ses onglets (clic droit : renommer, icône, supprimer), puis Music Player, GX Control, GX Cleaner, Téléchargements, messageries, Historique, Favoris, Extensions et Shaders.
+
+**Onglets.** Clic droit sur un onglet : écran partagé avec l'onglet affiché (Split Screen), déplacer vers un autre espace, îlot d'onglets (replier, retirer, fermer), émoji à la place de l'icône. Les liens ouverts depuis une page la rejoignent dans un îlot de couleur (Tab Islands). Un point marque les derniers onglets vus (Tab Traces).
+
+**Panic Button (F12)**, **Fake My History** (bouton « Redeem my soul » de l'Historique, ou automatique après 14 jours sans Plume), **Video Popout** (bouton « Détacher la vidéo » en haut des vidéos), **Shaders** (filtres sur tous les sites), **économiseur de batterie** (sur batterie : onglets endormis plus vite, fonds animés et musique arrêtés), **écran de démarrage** animé.
+
+Exclus volontairement : GX Corner, jeux, promos et tuiles sponsorisées ; VPN, Flow, Aria et portefeuille crypto, qui passent par les serveurs d'Opera.
 
 ### uBlock Origin
 Au premier lancement, Plume télécharge **uBlock Origin** depuis sa page GitHub officielle et l'installe comme extension (dans `%AppData%\Plume\Extensions\uBlock0`), puis le met à jour chaque semaine. Il s'ajoute au bloqueur intégré. Son état est affiché dans le menu du bouclier, où on peut aussi le désactiver. Son panneau s'ouvre depuis le bouton Extensions.

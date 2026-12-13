@@ -77,5 +77,18 @@ public partial class MainWindow
         DockPanel.SetDock(button, Dock.Bottom);
         // Avant le dernier élément (la liste des onglets, qui remplit le reste)
         TabPanel.Children.Insert(Math.Max(0, TabPanel.Children.Count - 1), button);
+
+        // « … » au-dessus : configuration rapide (Easy Setup), comme le bouton du bas de la barre d'Opera GX
+        var dots = Ui.Icon("I_Dots", "IcoSm");
+        dots.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "TextDim");
+        var more = new Button
+        {
+            Content = dots, Height = 34, Width = 40, ToolTip = "Configurer la barre latérale et Plume (Easy Setup)",
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
+        };
+        more.SetResourceReference(StyleProperty, "FlatButton");
+        more.Click += (_, _) => ToggleFlyout("easysetup");
+        DockPanel.SetDock(more, Dock.Bottom);
+        TabPanel.Children.Insert(Math.Max(0, TabPanel.Children.Count - 1), more);
     }
 }

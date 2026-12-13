@@ -139,27 +139,17 @@ Si tu refuses l'autorisation, Plume ne la redemande plus et fonctionne normaleme
 
 Pour tout retirer : désinstaller « Plume » depuis le menu Démarrer, puis supprimer le certificat « Plume – identité Windows » dans `certlm.msc` → Personnes autorisées → Certificats.
 
-### Plume Music
-L'icône **♪** en haut de la barre des onglets (ou **Ctrl+Maj+M**) ouvre **Plume Music**, une fenêtre flottante qui affiche ta bibliothèque YouTube Music, Spotify ou Deezer **sans charger les sites** : la liste de tes playlists, titres likés et artistes est dessinée par Plume (liste virtualisée, mise en cache dans `%AppData%\Plume\music`), et la lecture passe par **un seul** petit lecteur local de quelques Ko, créé à la première lecture et fermé par le bouton ✕ de la barre de lecture.
+### Music Player (comme Opera GX)
+L'icône **♪** de la barre latérale (ou **Ctrl+Maj+M**) ouvre le **Music Player** : choisis ton service (Spotify, Apple Music, YouTube Music, Deezer, Tidal ou SoundCloud), connecte-toi une fois, et il joue pendant que tu navigues. Le menu ▾ en haut change de service. **Survole l'icône ♪** pour les commandes rapides (pochette, titre, précédent / lecture / suivant). Il se **met en pause quand une vidéo joue dans un onglet** puis reprend, et répond aux **touches multimédia** du clavier. Les pubs sont bloquées comme dans les onglets. Le bouton ⏻ ferme le lecteur et rend sa mémoire.
 
-**La fenêtre** se redimensionne en tirant ses bords, s'**agrandit sur toute la page** avec le bouton d'agrandissement (ou un double-clic sur son titre) et revient à sa taille avec Échap. Une fois agrandie ou redimensionnée, elle reste ouverte (elle ne se range plus d'elle-même) ; la taille choisie est retenue.
+### Messageries dans la barre latérale
+WhatsApp, Discord, Telegram (et au choix Messenger, Instagram, X, Bluesky, Twitch, Slack dans Paramètres → Barre latérale) s'ouvrent au-dessus de la page, restent connectées et affichent le nombre de messages non lus.
 
-**Connexion directe (sans clé) : YouTube Music et Deezer.** « Se connecter avec mon compte » ouvre le site dans un onglet de Plume ; une fois connecté (ou si tu l'es déjà), Plume lit les cookies de cette session au moment de la synchronisation (jamais copiés sur le disque) et importe ta bibliothèque. Pour YouTube Music, c'est la vraie bibliothèque (playlists, titres likés et enregistrés, artistes) lue comme le fait le site, avec une méthode **non officielle** qui peut cesser de fonctionner si YouTube change son site (une copie de la réponse brute est alors gardée dans `%AppData%\Plume\music\debug-ytm-*.json`). Pour Deezer, la connexion sert seulement à retrouver ton numéro d'utilisateur : l'import ne voit que ce qui est public. Si Google refuse la connexion dans Plume, connecte-toi depuis l'onglet « Lecteur web » (même session). Si Plume efface tes données à la fermeture, il faudra te reconnecter. **Spotify n'a pas de connexion sans clé** : il garde son Client ID, ou passe par « Lecteur web ».
+### Vie privée
+Pas de pub, pas de jeux, rien envoyé à Plume. En plus du bloqueur (uBlock Origin) et de la prévention du pistage stricte : **Global Privacy Control** et « Ne pas me suivre » envoyés aux sites, **liens nettoyés** (utm_…, fbclid, gclid… retirés), **adresse IP locale masquée** à WebRTC, et **SmartScreen désactivé par défaut** (il envoie les adresses visitées à Microsoft ; réactivable dans les Paramètres).
 
-**Connexions par clés** (méthode officielle, sous « Avancé » ; un service à la fois, au choix) :
-
-| Service | Import | Lecture |
-|---|---|---|
-| **Spotify** | playlists que tu possèdes, titres likés, artistes suivis | complète, **compte Premium requis** (Web Playback SDK) |
-| **YouTube Music** | tes playlists, vidéos likées, abonnements | complète, **vidéo visible** (règle de l'API YouTube : le lecteur n'est jamais masqué ni réduit sous 200×200 px) |
-| **Deezer** | playlists, titres et artistes favoris **publics** | **extraits de 30 s** (Deezer ne propose pas de lecteur officiel) |
-
-Rien n'est livré avec Plume : chaque service demande **ta propre clé** (gratuite). Plume Music affiche les étapes dans le service concerné. Les clés et les jetons de connexion sont chiffrés avec ton compte Windows (`%AppData%\Plume\music\auth.dat`, jamais dans `settings.json`). La connexion se fait dans **ton navigateur habituel** (Plume ne voit jamais ton mot de passe).
-- **Spotify** (Premium obligatoire pour créer l'app) : developer.spotify.com/dashboard → créer une app, cocher « Web API » et « Web Playback SDK », ajouter l'adresse de redirection `http://127.0.0.1:53682/callback`, copier le *Client ID*. Spotify limite une app en mode développeur à 5 comptes et, depuis février 2026, ne livre plus le contenu des playlists que tu ne possèdes pas (elles sont listées mais grisées).
-- **YouTube** : console.cloud.google.com → nouveau projet → activer « YouTube Data API v3 » → écran de consentement (Externe, ton adresse en utilisateur test, portée `youtube.readonly`, puis « En production » pour ne pas te reconnecter chaque semaine) → Identifiants → ID client OAuth « Application de bureau » → copier l'ID et le code secret. L'API officielle ne donne pas les « titres enregistrés » ni les artistes de la bibliothèque YouTube Music : tu obtiens tes playlists, tes vidéos likées et tes abonnements.
-- **Deezer** : Deezer ne crée plus de clés d'API pour les particuliers (depuis octobre 2025). Colle l'adresse de ton profil (`…/profile/123456`), après avoir rendu playlists et favoris publics dans les réglages de confidentialité de Deezer.
-
-**Éco** (activé par défaut) : pas de pochettes, seulement du texte. **Lecteur web** : l'ancien lecteur (les sites complets YouTube Music, Deezer et Spotify dans la fenêtre, avec leurs réglages) reste disponible en un clic, il n'est chargé que si tu l'ouvres. Le son continue quand la fenêtre est rangée et l'icône ♪ prend la couleur du thème tant qu'il joue.
+### Outils
+**Ctrl+Espace** : rechercher dans les onglets ouverts. **Ctrl+Maj+S** : capture de la page (copiée et enregistrée dans Images\Plume).
 
 ### Fonctions Opera GX
 **Fenêtres flottantes.** Musique, Téléchargements, GX Cleaner et GX Control s'ouvrent **au-dessus de la page, sans la pousser**. Elles se rangent quand tu cliques ailleurs (la musique continue). L'épingle de leur en-tête les garde ouvertes, et on les déplace par leur titre.

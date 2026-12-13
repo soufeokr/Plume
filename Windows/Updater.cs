@@ -25,7 +25,7 @@ public sealed record UpdateInfo(Version Version, string Tag, long AssetId, long 
 ///
 /// Le dépôt est public : aucun jeton n'est nécessaire. Un jeton d'accès en lecture seule reste possible
 /// (Paramètres → Mises à jour) si le dépôt devient privé ou si GitHub limite les requêtes ; il est conservé
-/// chiffré par Windows (même coffre que Plume Music) et n'est envoyé qu'à api.github.com.
+/// chiffré par Windows (même coffre que Music Player) et n'est envoyé qu'à api.github.com.
 /// </summary>
 public static class Updater
 {

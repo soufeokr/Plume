@@ -4,8 +4,8 @@ using System.Windows.Interop;
 namespace Plume;
 
 /// <summary>
-/// Touches multimédia du clavier (lecture/pause, suivant, précédent) pour Plume Music.
-/// Elles ne sont prises que pendant qu'un titre est chargé dans Plume Music, puis rendues aux autres applications.
+/// Touches multimédia du clavier (lecture/pause, suivant, précédent) pour Music Player.
+/// Elles ne sont prises que pendant qu'un titre est chargé dans Music Player, puis rendues aux autres applications.
 /// </summary>
 public partial class MainWindow
 {

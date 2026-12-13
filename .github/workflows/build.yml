@@ -183,6 +183,15 @@ jobs:
             Copy-Item "$env:WINDIR\System32\$f" chromium/ -ErrorAction SilentlyContinue
           }
           Remove-Item chromium/*.xml -ErrorAction SilentlyContinue
+          # Allègement : fichiers de débogage, traductions de Chromium autres que le français et l'anglais,
+          # et moteurs pour d'autres processeurs (x86, ARM) que le paquet NuGet ajoute parfois
+          Get-ChildItem chromium -Recurse -Include *.pdb | Remove-Item -Force
+          Get-ChildItem chromium/locales -Filter *.pak -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -notin 'fr.pak', 'en-US.pak' } | Remove-Item -Force
+          foreach ($d in 'x86', 'arm64', 'runtimes') { Remove-Item "chromium/$d" -Recurse -Force -ErrorAction SilentlyContinue }
+          Get-ChildItem chromium -Recurse -File | Sort-Object Length -Descending | Select-Object -First 15 |
+            ForEach-Object { "{0,10:N0} Ko  {1}" -f ($_.Length / 1KB), $_.FullName.Substring((Resolve-Path chromium).Path.Length) }
+          "Total : {0:N0} Mo" -f ((Get-ChildItem chromium -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)
           if (-not (Test-Path chromium/PlumeChromium.exe)) { throw "PlumeChromium.exe manquant" }
           if (-not (Test-Path chromium/libcef.dll)) { throw "libcef.dll manquant" }
 

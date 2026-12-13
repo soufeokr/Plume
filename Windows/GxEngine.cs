@@ -9,6 +9,8 @@ public class TabUsage
 {
     public BrowserTab Tab { get; init; } = null!;
     public long Memory { get; init; }
+    /// <summary>Processeur utilisé par le processus de l'onglet, en % de l'ensemble du processeur.</summary>
+    public double Cpu { get; init; }
 }
 
 public class GxSnapshot
@@ -58,7 +60,7 @@ public class GxEngine
     public void Reconfigure()
     {
         if (!PanelVisible && !AnyLimiter && !_cpuCapActive) { _timer.Stop(); return; }
-        _timer.Interval = TimeSpan.FromSeconds(PanelVisible ? 2 : 5);
+        _timer.Interval = TimeSpan.FromSeconds(PanelVisible ? 2 : App.Settings.RamLimiter && App.Settings.RamHardLimit ? 2 : 5);
         if (!_timer.IsEnabled) { _timer.Start(); _ = TickAsync(); }
     }
 
@@ -73,6 +75,7 @@ public class GxEngine
             var infos = await env.GetProcessExtendedInfosAsync();
             var pids = new HashSet<int>();
             var memByPid = new Dictionary<int, long>();
+            var cpuByPid = new Dictionary<int, double>();
             var frameToPid = new Dictionary<uint, int>();
             double cpuSeconds = 0;
 
@@ -84,7 +87,9 @@ public class GxEngine
                 {
                     using var p = Process.GetProcessById(pid);
                     memByPid[pid] = p.WorkingSet64;
-                    cpuSeconds += CpuDelta(pid, p.TotalProcessorTime);
+                    var delta = CpuDelta(pid, p.TotalProcessorTime);
+                    cpuByPid[pid] = delta;
+                    cpuSeconds += delta;
                 }
                 catch { /* le processus vient de se terminer */ }
 
@@ -106,6 +111,8 @@ public class GxEngine
             double elapsed = Math.Max(0.5, now - _lastClock);
             _lastClock = now;
             double cpu = Math.Clamp(cpuSeconds / elapsed / Environment.ProcessorCount * 100, 0, 100);
+            // Processus terminés : on oublie leurs mesures
+            foreach (var gone in _lastCpu.Keys.Where(k => !pids.Contains(k) && k != Environment.ProcessId).ToList()) _lastCpu.Remove(gone);
 
             // Réseau : trafic de la machine (pas seulement de Plume)
             var (rx, tx) = NetworkTotals();
@@ -122,7 +129,11 @@ public class GxEngine
                 {
                     uint fid = tab.WebView.CoreWebView2.FrameId;
                     if (frameToPid.TryGetValue(fid, out var pid) && memByPid.TryGetValue(pid, out var m))
-                        usages.Add(new TabUsage { Tab = tab, Memory = m });
+                        usages.Add(new TabUsage
+                        {
+                            Tab = tab, Memory = m,
+                            Cpu = Math.Clamp((cpuByPid.TryGetValue(pid, out var cs) ? cs : 0) / elapsed / Environment.ProcessorCount * 100, 0, 100),
+                        });
                 }
                 catch { }
             }
@@ -142,14 +153,24 @@ public class GxEngine
             }
 
             long total = memByPid.Values.Sum();
-            if (App.Settings.RamLimiter && total > App.Settings.RamLimitMb * 1024L * 1024L)
+            long limit = App.Settings.RamLimitMb * 1024L * 1024L;
+            if (App.Settings.RamLimiter && total > limit)
             {
-                // On décharge l'onglet caché le moins récemment utilisé (jamais celui qui joue du son)
-                var victim = _tabs()
-                    .Where(t => !t.IsActive && t.IsReady && !t.IsPlayingAudio && !t.IsPinned && !t.IsPrivate)
-                    .OrderBy(t => t.LastActive)
-                    .FirstOrDefault();
-                if (victim != null) _free(victim);
+                // On décharge l'onglet caché le moins récemment utilisé (jamais celui qui joue du son).
+                // Limite matérielle : autant d'onglets que nécessaire, y compris ceux qui jouent du son ou épinglés.
+                bool hard = App.Settings.RamHardLimit;
+                var victims = _tabs()
+                    .Where(t => !t.IsActive && t.IsReady && !t.IsPrivate && (hard || (!t.IsPlayingAudio && !t.IsPinned)))
+                    .OrderBy(t => t.IsPlayingAudio).ThenBy(t => t.LastActive)
+                    .ToList();
+                long excess = total - limit;
+                foreach (var victim in victims)
+                {
+                    long freed = usages.FirstOrDefault(u => u.Tab == victim)?.Memory ?? 0;
+                    _free(victim);
+                    excess -= freed;
+                    if (!hard || excess <= 0) break;
+                }
             }
 
             var snap = new GxSnapshot

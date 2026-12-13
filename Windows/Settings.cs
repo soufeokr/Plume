@@ -121,6 +121,12 @@ public class Settings
 
     public bool RamLimiter { get; set; } = false;
     public int RamLimitMb { get; set; } = 2048;
+    /// <summary>Limite matérielle : la limite de mémoire n'est jamais dépassée (onglets cachés déchargés sans attendre, même s'ils jouent du son).</summary>
+    public bool RamHardLimit { get; set; } = false;
+    /// <summary>Hot Tabs Killer : tri par "cpu" ou "ram".</summary>
+    public string HotTabsSort { get; set; } = "cpu";
+    /// <summary>GX Cleaner : catégories choisies dans « Configuration avancée ».</summary>
+    public List<string> CleanerChoices { get; set; } = new() { "cache" };
 
     public bool CpuLimiter { get; set; } = false;
     /// <summary>Part maximale du processeur (en %) que le navigateur peut utiliser.</summary>

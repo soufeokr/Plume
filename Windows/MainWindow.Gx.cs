@@ -62,11 +62,12 @@ public partial class MainWindow
                 break;
             case "cleaner":
                 fly = new FlyoutWindow(this, "GX Cleaner", "I_Broom",
-                    new CleanerPanel(() => MainProfile, FreeBackgroundTabs, _downloads.ClearFinished), 370, 640);
+                    new CleanerPanel(() => MainProfile, FreeBackgroundTabs, _downloads.ClearFinished,
+                        () => _downloads.Items.Sum(i => i.Received)), 400, 760, resizable: true);
                 break;
             default:
                 fly = new FlyoutWindow(this, "GX Control", "I_Gauge",
-                    new ControlPanel(_gx!, ReapplyGxSettings, FreeTab, t => CloseTab(t)), 390, 720);
+                    new ControlPanel(_gx!, ReapplyGxSettings, FreeTab, t => CloseTab(t)), 400, 760, resizable: true);
                 break;
         }
 

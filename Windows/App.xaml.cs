@@ -10,8 +10,17 @@ public partial class App : Application
 
     public App()
     {
-        // Affiche toute erreur imprévue au lieu de fermer Plume sans rien dire
-        DispatcherUnhandledException += (_, e) => { ShowCrash(e.Exception); e.Handled = true; Shutdown(1); };
+        // Une erreur imprévue n'arrête plus Plume : elle est notée, signalée, et la navigation continue.
+        // Seule une série d'erreurs rapprochées (Plume dans un état incohérent) le ferme.
+        DispatcherUnhandledException += (_, e) =>
+        {
+            e.Handled = true;
+            var now = DateTime.UtcNow;
+            _errors.RemoveAll(t => now - t > TimeSpan.FromSeconds(15));
+            _errors.Add(now);
+            if (_errors.Count >= 4) { ShowCrash(e.Exception, fatal: true); Shutdown(1); return; }
+            ShowCrash(e.Exception, fatal: false);
+        };
         AppDomain.CurrentDomain.UnhandledException += (_, e) => ShowCrash(e.ExceptionObject as Exception);
     }
 
@@ -33,13 +42,26 @@ public partial class App : Application
         base.OnStartup(e);
     }
 
-    static void ShowCrash(Exception? ex)
+    static readonly List<DateTime> _errors = new();
+    static bool _showing;
+
+    static void ShowCrash(Exception? ex, bool fatal = true)
     {
         var text = ex?.ToString() ?? "Erreur inconnue";
         var log = Path.Combine(Settings.Folder, "crash.txt");
         try { Directory.CreateDirectory(Settings.Folder); File.WriteAllText(log, text); } catch { }
         try { Clipboard.SetText(text); } catch { }
-        MessageBox.Show(text + "\n\n(Ce message est copié dans le presse-papiers et enregistré dans " + log + ")",
-                        "Plume – erreur", MessageBoxButton.OK, MessageBoxImage.Error);
+        if (_showing) return; // une seule fenêtre d'erreur à la fois
+        _showing = true;
+        try
+        {
+            var first = (ex?.GetType().Name ?? "Erreur") + " : " + (ex?.Message ?? "");
+            MessageBox.Show((fatal
+                    ? "Plume a rencontré plusieurs erreurs d'affilée et doit se fermer.\n\n"
+                    : "Une erreur est survenue, mais Plume continue de fonctionner.\n\n") + first +
+                "\n\nLe détail est copié dans le presse-papiers et enregistré dans " + log,
+                "Plume – erreur", MessageBoxButton.OK, fatal ? MessageBoxImage.Error : MessageBoxImage.Warning);
+        }
+        finally { _showing = false; }
     }
 }

@@ -99,7 +99,7 @@ public partial class MainWindow
         dots.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "Accent");
         var more = new Button
         {
-            Content = dots, Height = 34, Width = 40, ToolTip = "Configurer la barre latérale et Plume (Easy Setup)",
+            Content = dots, Height = 34, Width = 40, ToolTip = "Configurer la barre latérale et Plume (Configuration facile)",
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
         };
         more.SetResourceReference(StyleProperty, "FlatButton");

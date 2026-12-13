@@ -102,7 +102,7 @@ public partial class MainWindow
     {
         if (DarkButton.Parent is not Panel parent) return;
         var icon = Ui.Icon("I_Sliders");
-        _easySetupButton = new Button { Content = icon, ToolTip = "Easy Setup : thème, fond d'écran, mods, sons, shaders" };
+        _easySetupButton = new Button { Content = icon, ToolTip = "Configuration facile : thème, fond d'écran, mods, sons, shaders" };
         _easySetupButton.SetResourceReference(StyleProperty, "ToolButton");
         _easySetupButton.Click += (_, _) => ToggleFlyout("easysetup");
         parent.Children.Insert(parent.Children.IndexOf(DarkButton), _easySetupButton);

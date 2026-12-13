@@ -57,7 +57,7 @@ public partial class MainWindow
                 fly = new FlyoutWindow(this, "Favoris", "I_Star", BookmarksView(), 380, 720, resizable: true);
                 break;
             case "easysetup":
-                fly = new FlyoutWindow(this, "Easy Setup", "I_Sliders", EasySetup(), 380, 760, resizable: true) { DockRight = true };
+                fly = new FlyoutWindow(this, "Configuration facile", "I_Sliders", EasySetup(), 380, 760, resizable: true) { DockRight = true };
                 break;
             default:
                 fly = new FlyoutWindow(this, "GX Control", "I_Gauge",

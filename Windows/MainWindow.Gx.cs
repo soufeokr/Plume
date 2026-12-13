@@ -86,7 +86,7 @@ public partial class MainWindow
             if (LightExtraTool(key, visible)) return;
             if (key == "easysetup") { _easySetupButton?.SetResourceReference(ForegroundProperty, visible ? "Accent" : "TextMain"); return; }
             var icon = key switch { "downloads" => DownloadsIcon, "cleaner" => CleanerIcon, _ => ControlIcon };
-            icon.SetResourceReference(TextBlock.ForegroundProperty, visible ? "Accent" : "TextDim");
+            icon.SetResourceReference(TextBlock.ForegroundProperty, visible ? "TextMain" : "Accent");
         };
         _flyouts[key] = fly;
         return fly;
@@ -158,7 +158,7 @@ public partial class MainWindow
         bool active = _downloads.ActiveCount > 0;
         DownloadsLabel.Text = active ? $"Téléchargements ({_downloads.OverallProgress:P0})" : "Téléchargements";
         if (!(_flyouts.TryGetValue("downloads", out var fly) && fly.IsVisible))
-            DownloadsIcon.SetResourceReference(TextBlock.ForegroundProperty, active ? "Accent" : "TextDim");
+            DownloadsIcon.SetResourceReference(TextBlock.ForegroundProperty, active ? "TextMain" : "Accent");
     }
 
     // ───────── Mémoire des onglets ─────────

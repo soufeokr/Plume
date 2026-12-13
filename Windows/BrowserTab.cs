@@ -94,7 +94,7 @@ public partial class BrowserTab
     string? _pendingUrl;
 
     /// <summary>Adresse réelle de la page (y compris les pages internes de Plume).</summary>
-    public string RawUrl => PendingUrl ?? _address ?? "";
+    public string RawUrl => _internalUrl ?? PendingUrl ?? _address ?? "";
     string? _address;
 
     /// <summary>Adresse affichée : vide pour les pages internes (nouvel onglet), l'adresse demandée pour l'avertissement HTTPS.</summary>
@@ -112,7 +112,7 @@ public partial class BrowserTab
     }
 
     /// <summary>Page interne de Plume (nouvel onglet, avertissement…).</summary>
-    public bool IsInternalPage => IsInternalUrl(RawUrl) || RawUrl == "about:blank" || RawUrl == "";
+    public bool IsInternalPage => _internalUrl != null || IsInternalUrl(RawUrl) || RawUrl == "about:blank" || RawUrl == "";
 
     /// <summary>Page « Ce site ne propose pas de connexion sécurisée ».</summary>
     public bool IsHttpsWarning => IsWarningUrl(RawUrl);
@@ -288,6 +288,20 @@ public partial class BrowserTab
     void UpdateHeader()
     {
         bool hover = Header.IsMouseOver;
+        if (Horizontal && !_compact)
+        {
+            // Onglets d'Opera GX : rectangles plats ; l'onglet affiché est rempli de la couleur d'accent
+            Header.CornerRadius = new CornerRadius(3);
+            Header.BorderBrush = Brushes.Transparent;
+            Header.SetResourceReference(Border.BackgroundProperty, _active ? "Accent" : hover ? "BgHover" : "BgPanel");
+            var text = _active ? "OnAccent" : "TextMain";
+            _title.SetResourceReference(TextBlock.ForegroundProperty, text);
+            _close.SetResourceReference(Control.ForegroundProperty, text);
+            _pageIcon.SetResourceReference(TextBlock.ForegroundProperty, _active ? "OnAccent" : "TextDim");
+            _title.Opacity = _active || hover ? 1 : 0.8;
+            _close.Visibility = _active || hover ? Visibility.Visible : Visibility.Hidden;
+            return;
+        }
         if (_active || hover) Header.SetResourceReference(Border.BackgroundProperty, "BgHover");
         else Header.Background = Brushes.Transparent;
         if (_active) Header.SetResourceReference(Border.BorderBrushProperty, "Border");
@@ -394,6 +408,7 @@ public partial class BrowserTab
         _pageIcon.Visibility = !IsLoading && !showFavicon && !IsPrivate ? Visibility.Visible : Visibility.Collapsed;
         _pageIcon.Text = IsInternalPage && PendingUrl == null ? "" : "";
         ApplyEmoji();
+        ApplyInternalIcon();
     }
 
     /// <summary>Onglet affiché en ce moment.</summary>
@@ -944,6 +959,7 @@ public partial class BrowserTab
 
     public void Navigate(string url)
     {
+        LeaveInternal();
         // Moteur pas encore prêt : l'adresse attend (chargée dès que la page est prête)
         if (Browser == null || !Browser.IsBrowserInitialized)
         {

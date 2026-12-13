@@ -91,7 +91,7 @@ public partial class MainWindow
     void UpdateMusicIndicator()
     {
         bool playing = _player?.IsPlaying == true;
-        MusicIcon.SetResourceReference(TextBlock.ForegroundProperty, _musicOpen || playing ? "Accent" : "TextDim");
+        MusicIcon.SetResourceReference(TextBlock.ForegroundProperty, _musicOpen || playing ? "TextMain" : "Accent");
         MusicLabel.Text = playing ? "Music Player · en cours" : "Music Player";
         MusicButton.ToolTip = null; // les commandes apparaissent au survol
     }

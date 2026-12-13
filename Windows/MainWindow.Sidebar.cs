@@ -25,11 +25,12 @@ public partial class MainWindow
                  {
                      ("history", "I_History", "Historique", "Ctrl H", () => ToggleFlyout("history")),
                      ("bookmarks", "I_Star", "Favoris", "Ctrl Maj O", () => ToggleFlyout("bookmarks")),
+                     ("extensions", "I_Puzzle", "Extensions", "Ctrl Maj E", () => OpenExtensionsPage()),
                      ("shaders", "I_Bolt", "Shaders", "", () => OpenShaderMenu()),
                  })
         {
             var icon = Ui.Icon(iconKey, "IcoSm");
-            icon.SetResourceReference(TextElement.ForegroundProperty, key == "shaders" && App.Settings.Shader != "" ? "Accent" : "TextDim");
+            icon.SetResourceReference(TextElement.ForegroundProperty, key == "shaders" && App.Settings.Shader != "" ? "TextMain" : "Accent");
             var text = new TextBlock { Text = label, Margin = new Thickness(10, 0, 0, 0), FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
             text.SetResourceReference(TextBlock.ForegroundProperty, "TextMain");
             var keys = new TextBlock { Text = shortcut, FontSize = 12, Margin = new Thickness(10, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -73,7 +74,7 @@ public partial class MainWindow
         foreach (var tool in _extraTools)
             if (tool.Key == key)
             {
-                tool.Icon.SetResourceReference(TextElement.ForegroundProperty, visible ? "Accent" : "TextDim");
+                tool.Icon.SetResourceReference(TextElement.ForegroundProperty, visible ? "TextMain" : "Accent");
                 return true;
             }
         return false;

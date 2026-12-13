@@ -17,7 +17,7 @@
 
     <!-- Disposition de Brave : barre d'outils et favoris sur toute la largeur, puis les onglets
          à gauche et la page à droite -->
-    <Border x:Name="RootBorder" BorderBrush="{DynamicResource Border}" BorderThickness="1">
+    <Border x:Name="RootBorder" BorderBrush="{DynamicResource Accent}" BorderThickness="1">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition x:Name="TopTabRow" Height="0"/>
@@ -36,7 +36,7 @@
             </Border>
 
             <!-- ===== Barre d'outils + boutons de fenêtre ===== -->
-            <Border Grid.Row="1" Background="{DynamicResource BgPanel}">
+            <Border Grid.Row="1" Background="{DynamicResource BgDeep}">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
@@ -70,9 +70,9 @@
                     </StackPanel>
 
                     <!-- Barre d'adresse : cadenas (infos du site) + adresse -->
-                    <Border x:Name="AddressFrame" Grid.Column="2" Height="34" Margin="8,0" MaxWidth="900"
-                            CornerRadius="17" BorderThickness="1"
-                            Background="{DynamicResource BgInput}" BorderBrush="{DynamicResource Border}"
+                    <Border x:Name="AddressFrame" Grid.Column="2" Height="32" Margin="8,0"
+                            CornerRadius="3" BorderThickness="1"
+                            Background="{DynamicResource BgPanel}" BorderBrush="{DynamicResource BgPanel}"
                             WindowChrome.IsHitTestVisibleInChrome="True">
                         <DockPanel>
                             <Button x:Name="SiteButton" DockPanel.Dock="Left" Style="{StaticResource FlatButton}"
@@ -87,11 +87,17 @@
                                                Text="Non sécurisé"/>
                                 </StackPanel>
                             </Button>
-                            <TextBox x:Name="AddressBar" Style="{StaticResource BareTextBox}" Padding="2,0,14,0"
-                                     KeyDown="AddressBar_KeyDown"
-                                     GotKeyboardFocus="AddressBar_GotKeyboardFocus"
-                                     LostKeyboardFocus="AddressBar_LostKeyboardFocus"
-                                     PreviewMouseLeftButtonDown="AddressBar_PreviewMouseLeftButtonDown"/>
+                            <Grid>
+                                <!-- Texte d'invite, comme Opera GX -->
+                                <TextBlock x:Name="AddressHint" Text="Saisir une recherche ou une adresse Web" FontSize="13.5"
+                                           Margin="4,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                                           Foreground="{DynamicResource TextDim}"/>
+                                <TextBox x:Name="AddressBar" Style="{StaticResource BareTextBox}" Padding="2,0,14,0"
+                                         KeyDown="AddressBar_KeyDown" TextChanged="AddressBar_TextChanged"
+                                         GotKeyboardFocus="AddressBar_GotKeyboardFocus"
+                                         LostKeyboardFocus="AddressBar_LostKeyboardFocus"
+                                         PreviewMouseLeftButtonDown="AddressBar_PreviewMouseLeftButtonDown"/>
+                            </Grid>
                         </DockPanel>
                     </Border>
                     <Popup x:Name="SitePopup" PlacementTarget="{Binding ElementName=AddressFrame}"
@@ -127,7 +133,8 @@
                                 ToolTip="Ajouter aux favoris (Ctrl+D)" Click="Star_Click">
                             <Path x:Name="StarIcon" Style="{StaticResource Ico}" Data="{StaticResource I_Star}"/>
                         </Button>
-                        <Border Width="1" Height="20" Margin="5,0" Background="{DynamicResource Border}"/>
+                        <!-- Trait d'accent, comme entre les boutons de la barre d'Opera GX -->
+                        <Border Width="2" Height="22" Margin="6,0" Background="{DynamicResource Accent}"/>
 
                         <Button x:Name="DarkButton" Style="{StaticResource ToolButton}"
                                 Click="DarkButton_Click">
@@ -182,8 +189,8 @@
             </Border>
 
             <!-- ===== Barre des favoris : logos seuls (MainWindow.Favorites.cs) ===== -->
-            <Border x:Name="FavBar" Grid.Row="2" Background="{DynamicResource BgPanel}"
-                    BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Padding="10,0,10,6"
+            <Border x:Name="FavBar" Grid.Row="2" Background="{DynamicResource BgDeep}"
+                    BorderBrush="{DynamicResource Border}" BorderThickness="0" Padding="10,0,10,6"
                     SizeChanged="FavBar_SizeChanged">
                 <Border.ContextMenu>
                     <ContextMenu>
@@ -207,8 +214,8 @@
 
                 <!-- Barre des onglets (MainWindow.Tabs.cs) : icônes seules, la liste complète se déploie
                      au survol ; ou liste toujours ouverte -->
-                <Border x:Name="TabBar" Background="{DynamicResource BgPanel}"
-                        BorderBrush="{DynamicResource Border}" BorderThickness="0,0,1,0">
+                <Border x:Name="TabBar" Background="{DynamicResource BgDeep}"
+                        BorderBrush="{DynamicResource Border}" BorderThickness="0">
                     <Grid>
                     <Border x:Name="TabAreaHost" Background="Transparent"
                             MouseEnter="TabArea_MouseEnter" MouseLeave="TabArea_MouseLeave">
@@ -223,7 +230,7 @@
                                     ToolTip="Musique (Ctrl+Maj+M)" Click="MusicButton_Click">
                                 <DockPanel>
                                     <Path x:Name="MusicIcon" Style="{StaticResource IcoSm}" Data="{StaticResource I_Music}"
-                                          TextElement.Foreground="{DynamicResource TextDim}"/>
+                                          TextElement.Foreground="{DynamicResource Accent}"/>
                                     <TextBlock x:Name="MusicShortcut" DockPanel.Dock="Right" Text="Ctrl Maj M"
                                                FontSize="12" VerticalAlignment="Center" Margin="10,0,2,0"
                                                Foreground="{DynamicResource TextDim}"/>
@@ -237,7 +244,7 @@
                                     ToolTip="Téléchargements (Ctrl+J)" Click="DownloadsButton_Click">
                                 <DockPanel>
                                     <Path x:Name="DownloadsIcon" Style="{StaticResource IcoSm}" Data="{StaticResource I_Download}"
-                                          TextElement.Foreground="{DynamicResource TextDim}"/>
+                                          TextElement.Foreground="{DynamicResource Accent}"/>
                                     <TextBlock x:Name="DownloadsShortcut" DockPanel.Dock="Right" Text="Ctrl J"
                                                FontSize="12" VerticalAlignment="Center" Margin="10,0,2,0"
                                                Foreground="{DynamicResource TextDim}"/>
@@ -251,7 +258,7 @@
                                     ToolTip="GX Cleaner (Ctrl+Maj+K)" Click="CleanerButton_Click">
                                 <DockPanel>
                                     <Path x:Name="CleanerIcon" Style="{StaticResource IcoSm}" Data="{StaticResource I_Broom}"
-                                          TextElement.Foreground="{DynamicResource TextDim}"/>
+                                          TextElement.Foreground="{DynamicResource Accent}"/>
                                     <TextBlock x:Name="CleanerShortcut" DockPanel.Dock="Right" Text="Ctrl Maj K"
                                                FontSize="12" VerticalAlignment="Center" Margin="10,0,2,0"
                                                Foreground="{DynamicResource TextDim}"/>
@@ -265,7 +272,7 @@
                                     ToolTip="GX Control (Ctrl+Maj+G)" Click="ControlButton_Click">
                                 <DockPanel>
                                     <Path x:Name="ControlIcon" Style="{StaticResource IcoSm}" Data="{StaticResource I_Gauge}"
-                                          TextElement.Foreground="{DynamicResource TextDim}"/>
+                                          TextElement.Foreground="{DynamicResource Accent}"/>
                                     <TextBlock x:Name="ControlShortcut" DockPanel.Dock="Right" Text="Ctrl Maj G"
                                                FontSize="12" VerticalAlignment="Center" Margin="10,0,2,0"
                                                Foreground="{DynamicResource TextDim}"/>

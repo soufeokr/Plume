@@ -195,6 +195,7 @@ public partial class MainWindow : Window
         // Listes de filtres prêtes avant la première page (attente courte au démarrage seulement)
         await Task.WhenAny(AdBlocker.Ready, Task.Delay(3000));
         if (!_tabs.Contains(tab)) return; // fermé pendant l'attente
+        if (tab.IsInternalView) return;   // page de Plume (Paramètres, Extensions) : pas de moteur
         tab.CreateBrowser();
         if (tab == _active) UpdateToolbar();
     }
@@ -324,7 +325,10 @@ public partial class MainWindow : Window
     }
 
     void AddressBar_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) =>
-        AddressFrame.SetResourceReference(Border.BorderBrushProperty, "Border");
+        AddressFrame.SetResourceReference(Border.BorderBrushProperty, "BgPanel");
+
+    void AddressBar_TextChanged(object sender, TextChangedEventArgs e) =>
+        AddressHint.Visibility = AddressBar.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
 
     void AddressBar_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
@@ -516,14 +520,24 @@ public partial class MainWindow : Window
 
     SettingsWindow? _settingsWindow;
 
-
-    /// <summary>Fenêtre Paramètres (une seule à la fois).</summary>
-    void OpenSettings()
+    /// <summary>Paramètres : un onglet, comme sur Opera GX (un seul à la fois).</summary>
+    void OpenSettings() => _ = OpenInternalTab("plume://parametres", "Paramètres", "\uE713", () =>
     {
-        if (_settingsWindow != null) { _settingsWindow.Activate(); return; }
-        _settingsWindow = new SettingsWindow(this) { Owner = this };
-        _settingsWindow.Closed += (_, _) => _settingsWindow = null;
-        _settingsWindow.Show();
+        _settingsWindow = new SettingsWindow(this);
+        return _settingsWindow;
+    });
+
+    /// <summary>Extensions : page de Plume (le moteur Chromium embarqué ne fait pas tourner les extensions Chrome).</summary>
+    internal void OpenExtensionsPage() => _ = OpenInternalTab("plume://extensions", "Extensions", "\uEA86", () => new ExtensionsPage(this));
+
+    /// <summary>Ouvre (ou retrouve) l'onglet d'une page de Plume.</summary>
+    async Task OpenInternalTab(string url, string title, string glyph, Func<UIElement> create)
+    {
+        var existing = _tabs.FirstOrDefault(t => t.InternalUrl == url);
+        if (existing != null) { Select(existing); return; }
+        var tab = await NewTab(url, activate: false, index: _active != null ? _tabs.IndexOf(_active) + 1 : null);
+        tab.ShowInternal(url, title, glyph, create());
+        Select(tab);
     }
 
     // ───────────────────────── Fenêtre ─────────────────────────
@@ -682,6 +696,7 @@ public partial class MainWindow : Window
         else if (alt && key == Key.Right) _active?.GoForward();
         else if (key == Key.Escape && _fullscreen) _active?.RunScript("document.exitFullscreen()");
         else if (ctrl && shift && key == Key.I) _active?.ShowDevTools();
+        else if (ctrl && shift && key == Key.E) OpenExtensionsPage();
         else if (ctrl && !shift && key == Key.P) _active?.Print();
         else handled = false;
 

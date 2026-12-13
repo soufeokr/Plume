@@ -43,8 +43,10 @@ public class EasySetupPanel : ScrollViewer
     public void Build()
     {
         _stack.Children.Clear();
+        BuildPresets();
         BuildTheme();
         BuildWallpaper();
+        BuildAppearance();
         BuildMods();
         BuildSounds();
         BuildShaders();
@@ -133,57 +135,212 @@ public class EasySetupPanel : ScrollViewer
 
     // ───────── Thème ─────────
 
+    // ───────── Éléments de Configuration facile (comme Opera GX) ─────────
+
+    /// <summary>Titre de section en capitales, avec à droite « mélanger » et « Afficher tout » (facultatifs).</summary>
+    void Header(string title, Action? shuffle = null, Action? showAll = null, bool expanded = false, UIElement? extra = null)
+    {
+        var row = new DockPanel { Margin = new Thickness(0, 22, 0, 8) };
+        var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        if (extra != null) right.Children.Add(extra);
+        if (shuffle != null)
+        {
+            var b = Ui.IconButton("I_Shuffle", "Au hasard", (_, _) => shuffle(), 26);
+            b.Margin = new Thickness(0, 0, 10, 0);
+            right.Children.Add(b);
+        }
+        if (showAll != null)
+        {
+            var link = new TextBlock
+            {
+                Text = expanded ? "Afficher moins" : "Afficher tout", FontSize = 13, TextDecorations = TextDecorations.Underline,
+                Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center,
+            };
+            link.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
+            link.MouseLeftButtonUp += (_, _) => showAll();
+            right.Children.Add(link);
+        }
+        DockPanel.SetDock(right, Dock.Right);
+        row.Children.Add(right);
+        row.Children.Add(Ui.Text(title.ToUpperInvariant(), 12, "TextDim", head: true, weight: FontWeights.SemiBold));
+        _stack.Children.Add(row);
+    }
+
+    /// <summary>Carte (fond un peu plus clair, coins à peine arrondis).</summary>
+    Border Box(UIElement child, double padding = 16)
+    {
+        var b = new Border { Child = child, Padding = new Thickness(padding), CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1) };
+        b.SetResourceReference(Border.BackgroundProperty, "BgHover");
+        b.SetResourceReference(Border.BorderBrushProperty, "Border");
+        _stack.Children.Add(b);
+        return b;
+    }
+
+    static RadioButton Radio(bool on, Action picked, string group)
+    {
+        var r = new RadioButton { IsChecked = on, GroupName = group, VerticalAlignment = VerticalAlignment.Center };
+        r.Checked += (_, _) => picked();
+        return r;
+    }
+
+    bool _allPresets, _allWallpapers;
+
+    // ───────── Préréglages ─────────
+
+    sealed record Preset(string Name, string Theme, string Accent, string Secondary, string Wallpaper);
+
+    static readonly Preset[] Presets =
+    {
+        new("Plume", "rubis", "", "", "vagues"),
+        new("GX Classic", "rubis", "#FA1E4E", "#1A0C12", "vagues"),
+        new("Lambda", "ambre", "#FF9F1C", "#16120C", "vagues"),
+        new("After Eight", "neon", "#3EE6B5", "#0E1C18", "nebuleuse"),
+        new("Pay-To-Win", "ambre", "#FFC23D", "#1E160A", "synthwave"),
+        new("Ultraviolet", "amethyste", "#A970FF", "#140E22", "particules"),
+        new("Sakura", "sakura", "#FF5FA8", "#1E1119", "aurore"),
+        new("Glacier", "glacier", "#6DB6FF", "#0E1622", "aurore"),
+    };
+
+    void ApplyPreset(Preset p)
+    {
+        var s = App.Settings;
+        s.AccentColor = p.Accent;
+        s.SecondaryColor = p.Secondary;
+        s.Wallpaper = p.Wallpaper;
+        s.ShowWallpaper = true;
+        s.ThemeMode = "dark";
+        s.Save();
+        StartPage.WriteConfig();
+        if (ThemeManager.Current.Key != p.Theme) _host.SelectTheme(Theme.Find(p.Theme));
+        else _host.GxApplyLook();
+        Dispatcher.BeginInvoke(new Action(Build));
+    }
+
+    void BuildPresets()
+    {
+        Header("Préréglages", () => ApplyPreset(Presets[Random.Shared.Next(Presets.Length)]),
+            () => { _allPresets = !_allPresets; Build(); }, _allPresets);
+        var wrap = new WrapPanel();
+        foreach (var p in _allPresets ? Presets : Presets.Take(4))
+        {
+            var preset = p;
+            var accent = Theme.Parse(p.Accent != "" ? p.Accent : Theme.Find(p.Theme).Accent);
+            var logo = Logo.Create(Theme.Find(p.Theme), accent, 34, withBackground: false);
+            var tile = new Border
+            {
+                Width = 64, Height = 64, Margin = new Thickness(0, 0, 12, 8), CornerRadius = new CornerRadius(4),
+                Child = logo, Cursor = Cursors.Hand, ToolTip = p.Name, BorderThickness = new Thickness(1),
+                Background = new SolidColorBrush(Theme.Parse(p.Secondary != "" ? p.Secondary : Theme.Find(p.Theme).BgDeep)),
+            };
+            tile.BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, accent.R, accent.G, accent.B));
+            tile.MouseEnter += (_, _) => tile.BorderBrush = new SolidColorBrush(accent);
+            tile.MouseLeave += (_, _) => tile.BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, accent.R, accent.G, accent.B));
+            tile.MouseLeftButtonUp += (_, _) => { GxSounds.Play("FEATURE_SWITCH_ON"); ApplyPreset(preset); };
+            var label = Ui.Text(p.Name, 11, "TextDim");
+            label.HorizontalAlignment = HorizontalAlignment.Center;
+            var cell = new StackPanel();
+            cell.Children.Add(tile);
+            cell.Children.Add(label);
+            cell.Margin = new Thickness(0, 0, 4, 4);
+            wrap.Children.Add(cell);
+        }
+        Box(wrap, 14);
+    }
+
+    // ───────── Thèmes ─────────
+
     void BuildTheme()
     {
-        Section("Thème", "I_Moon");
-        bool light = ThemeManager.Current.IsLight;
-        Segments("mode", new[] { ("dark", "Sombre"), ("light", "Clair") }, light ? "light" : "dark", key =>
+        Header("Thèmes", () =>
         {
-            var s = App.Settings;
-            if (key == "light" && !ThemeManager.Current.IsLight)
-            {
-                s.LastDarkTheme = ThemeManager.Current.Key;
-                _host.SelectTheme(Theme.Find("nacre"));
-            }
-            else if (key == "dark" && ThemeManager.Current.IsLight)
-                _host.SelectTheme(Theme.Find(Theme.All.Any(t => t.Key == s.LastDarkTheme && !t.IsLight) ? s.LastDarkTheme : "rubis"));
+            var dark = Theme.All.Where(t => !t.IsLight).ToArray();
+            App.Settings.AccentColor = "";
+            App.Settings.SecondaryColor = "";
+            App.Settings.Save();
+            _host.SelectTheme(dark[Random.Shared.Next(dark.Length)]);
             Dispatcher.BeginInvoke(new Action(Build));
         });
+
+        var stack = new StackPanel();
+        // Cartes en forme d'onglet, avec trois pastilles de la couleur d'accent (comme Opera GX)
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var theme in Theme.All)
+        {
+            var t = theme;
+            var accent = Theme.Parse(t.Accent);
+            var dots = new StackPanel { Margin = new Thickness(10, 12, 0, 0) };
+            for (int i = 0; i < 3; i++)
+                dots.Children.Add(new Border { Width = 9, Height = 9, Margin = new Thickness(0, 0, 0, 6), Background = new SolidColorBrush(accent) });
+            var shape = new Border
+            {
+                Width = 132, Height = 74, BorderThickness = new Thickness(1, 1, 1, 1), CornerRadius = new CornerRadius(3, 10, 3, 3),
+                BorderBrush = new SolidColorBrush(accent), Child = dots, Cursor = Cursors.Hand,
+                Background = new LinearGradientBrush(Theme.Parse(t.BgPanel), Theme.Parse(t.BgDeep), 90),
+            };
+            bool selected = ThemeManager.Current.Key == t.Key;
+            var name = Ui.Text(t.Name, 12.5);
+            var radio = Radio(selected, () => { if (ThemeManager.Current.Key != t.Key) { _host.SelectTheme(t); Dispatcher.BeginInvoke(new Action(Build)); } }, "theme" + GetHashCode());
+            var foot = new DockPanel { Margin = new Thickness(12, 8, 4, 0) };
+            DockPanel.SetDock(radio, Dock.Right);
+            foot.Children.Add(radio);
+            foot.Children.Add(name);
+            var cell = new StackPanel { Margin = new Thickness(0, 0, 14, 0), Width = 140 };
+            cell.Children.Add(shape);
+            cell.Children.Add(foot);
+            shape.MouseLeftButtonUp += (_, _) => radio.IsChecked = true;
+            row.Children.Add(cell);
+        }
+        stack.Children.Add(new ScrollViewer
+        {
+            Content = row, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Padding = new Thickness(0, 0, 0, 8),
+        });
+
+        // Clair / Auto / Sombre
+        var modes = new UniformGrid { Rows = 1, Margin = new Thickness(0, 14, 0, 0) };
+        foreach (var (key, label) in new[] { ("light", "Clair"), ("auto", "Auto"), ("dark", "Sombre") })
+        {
+            var k = key;
+            var rb = new RadioButton { Content = label, GroupName = "mode" + GetHashCode(), IsChecked = App.Settings.ThemeMode == key, Height = 40 };
+            rb.SetResourceReference(StyleProperty, "GxSegment");
+            rb.Checked += (_, _) => { _host.SetThemeMode(k); Dispatcher.BeginInvoke(new Action(Build)); };
+            modes.Children.Add(rb);
+        }
+        stack.Children.Add(modes);
+        Box(stack, 16);
 
         var modTheme = GxMods.Enabled.LastOrDefault(m => m.Has("theme"));
         if (modTheme != null) Note($"Le mod « {modTheme.Name} » impose ses couleurs (désactive-le dans GX Mods pour choisir les tiennes).");
 
-        Sub("Couleur principale");
-        var accents = new WrapPanel();
+        // Couleurs
+        var colors = new StackPanel();
+        colors.Children.Add(Ui.Text("Couleur principale", 12.5, "TextDim"));
+        var accents = new WrapPanel { Margin = new Thickness(0, 8, 0, 4) };
         var currentAccent = App.Settings.AccentColor;
         accents.Children.Add(Swatch(new SolidColorBrush(Theme.Parse(Theme.Find(App.Settings.Theme).Accent)), currentAccent == "",
             "Couleur du thème", () => SetAccent("")));
         foreach (var hex in AccentPresets)
             accents.Children.Add(Swatch(new SolidColorBrush(Theme.Parse(hex)),
                 string.Equals(currentAccent, hex, StringComparison.OrdinalIgnoreCase), hex, () => SetAccent(hex)));
-        _stack.Children.Add(accents);
+        colors.Children.Add(accents);
 
-        // Teinte libre (comme la roue de couleurs d'Opera GX)
+        // Teinte libre : aperçu pendant le glissement, appliquée au relâchement
         var (h, _, _) = Theme.ToHsl(ThemeManager.Accent);
-        Sub("Teinte personnalisée");
-        var hue = new Slider { Minimum = 0, Maximum = 359, Value = h, IsMoveToPointEnabled = true, Height = 22 };
-        hue.Background = HueBrush();
-        // Aperçu pendant le glissement ; la couleur n'est appliquée qu'au relâchement (tout Plume se recolore)
-        var preview = new Border { Height = 6, CornerRadius = new CornerRadius(3), Margin = new Thickness(0, 4, 0, 0), Background = new SolidColorBrush(ThemeManager.Accent) };
+        var hue = new Slider { Minimum = 0, Maximum = 359, Value = h, IsMoveToPointEnabled = true, Height = 22, Background = HueBrush() };
+        var preview = new Border { Height = 6, CornerRadius = new CornerRadius(3), Margin = new Thickness(0, 4, 0, 10), Background = new SolidColorBrush(ThemeManager.Accent) };
         hue.ValueChanged += (_, e) => preview.Background = new SolidColorBrush(Theme.FromHsl(e.NewValue, 100, 56));
         void ApplyHue()
         {
             var hex = Theme.Hex(Theme.FromHsl(hue.Value, 100, 56));
-            if (string.Equals(hex, App.Settings.AccentColor, StringComparison.OrdinalIgnoreCase)) return;
-            SetAccent(hex);
+            if (!string.Equals(hex, App.Settings.AccentColor, StringComparison.OrdinalIgnoreCase)) SetAccent(hex);
         }
         hue.PreviewMouseLeftButtonUp += (_, _) => ApplyHue();
         hue.LostMouseCapture += (_, _) => ApplyHue();
-        _stack.Children.Add(hue);
-        _stack.Children.Add(preview);
+        colors.Children.Add(hue);
+        colors.Children.Add(preview);
 
-        Sub("Couleur secondaire (fonds)");
-        var seconds = new WrapPanel();
+        colors.Children.Add(Ui.Text("Couleur secondaire (fonds)", 12.5, "TextDim"));
+        var seconds = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
         foreach (var (hex, name) in SecondaryPresets)
         {
             Brush fill = hex == "" ? new SolidColorBrush(Theme.Parse(Theme.Find(App.Settings.Theme).BgPanel)) : new SolidColorBrush(Theme.Parse(hex));
@@ -195,12 +352,9 @@ public class EasySetupPanel : ScrollViewer
                 Dispatcher.BeginInvoke(new Action(Build));
             }));
         }
-        _stack.Children.Add(seconds);
-
-        Sub("Thèmes Plume");
-        var cards = new WrapPanel();
-        _host.FillThemeCards(cards);
-        _stack.Children.Add(cards);
+        colors.Children.Add(seconds);
+        var colorBox = Box(colors, 16);
+        colorBox.Margin = new Thickness(0, 12, 0, 0);
     }
 
     void SetAccent(string hex)
@@ -218,81 +372,131 @@ public class EasySetupPanel : ScrollViewer
         return brush;
     }
 
-    // ───────── Fond d'écran ─────────
+    // ───────── Fonds d'écran ─────────
 
     void BuildWallpaper()
     {
-        Section("Fond d'écran", "I_Globe");
-        var wrap = new WrapPanel();
-        var accent = ThemeManager.Accent;
-        var bg = Theme.Parse(ThemeManager.Current.BgDeep);
-        Brush Preview(string id) => id switch
+        var toggle = Gx.Toggle(App.Settings.ShowWallpaper, on =>
         {
-            "aurore" => new LinearGradientBrush(accent, Theme.FromHsl(Theme.ToHsl(accent).H + 150, 90, 45), 35),
-            "synthwave" => new LinearGradientBrush(Color.FromRgb(0x12, 0x05, 0x1F), accent, 90),
-            "particules" => new RadialGradientBrush(Theme.Mix(bg, accent, 0.35), bg),
-            "nebuleuse" => new RadialGradientBrush(accent, Color.FromRgb(0x10, 0x10, 0x30)),
-            _ => new SolidColorBrush(bg),
-        };
+            App.Settings.ShowWallpaper = on;
+            App.Settings.Save();
+            StartPage.WriteConfig();
+            _host.RefreshStartPages();
+        }, "Afficher le fond d'écran sur la page de démarrage");
+        toggle.Margin = new Thickness(0, 0, 14, 0);
+        Header("Fonds d'écran", null, () => { _allWallpapers = !_allWallpapers; Build(); }, _allWallpapers, toggle);
 
-        foreach (var (id, name, animated) in StartPage.BuiltIn)
-            wrap.Children.Add(WallTile(Preview(id), name + (animated ? " (animé)" : ""), App.Settings.Wallpaper == id, () => SetWallpaper(id)));
-
-        var modWall = GxMods.Wallpaper(ThemeManager.Current.IsLight);
-        if (modWall != null)
+        var list = new StackPanel();
+        void Line(string label, bool selected, Action pick, string? hint = null)
         {
-            Brush fill = new SolidColorBrush(accent);
-            var image = modWall.Poster ?? modWall.File;
-            if (Path.GetExtension(image).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".gif")
-            {
-                try
-                {
-                    var bmp = new BitmapImage();
-                    bmp.BeginInit();
-                    bmp.CacheOption = BitmapCacheOption.OnLoad;
-                    bmp.DecodePixelWidth = 200;
-                    bmp.UriSource = new Uri(image);
-                    bmp.EndInit();
-                    fill = new ImageBrush(bmp) { Stretch = Stretch.UniformToFill };
-                }
-                catch { }
-            }
-            wrap.Children.Add(WallTile(fill, "Fond du mod", App.Settings.Wallpaper == "mod", () => SetWallpaper("mod")));
+            var row = new DockPanel { Margin = new Thickness(8, 6, 8, 6), Background = Brushes.Transparent, Cursor = Cursors.Hand };
+            var radio = Radio(selected, pick, "wall" + GetHashCode());
+            DockPanel.SetDock(radio, Dock.Right);
+            row.Children.Add(radio);
+            var text = Ui.Text(label, 13.5);
+            if (hint != null) text.ToolTip = hint;
+            row.Children.Add(text);
+            row.MouseLeftButtonUp += (_, _) => radio.IsChecked = true;
+            list.Children.Add(row);
         }
-        if (App.Settings.WallpaperFile != "")
-            wrap.Children.Add(WallTile(new SolidColorBrush(Theme.Mix(bg, accent, 0.2)), "Mon fond", App.Settings.Wallpaper == "custom",
-                () => SetWallpaper("custom")));
-        _stack.Children.Add(wrap);
-
-        var pick = Ui.TextButton("Choisir une image ou une vidéo…", "OutlineButton", (_, _) =>
+        var w = App.Settings.Wallpaper;
+        Line("Fond d'écran GX", w == "vagues", () => SetWallpaper("vagues"), "Vagues de lignes aux couleurs du thème");
+        if (_allWallpapers)
         {
-            var dialog = new OpenFileDialog
-            {
-                Title = "Fond de la page de démarrage",
-                Filter = "Images et vidéos|*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.mp4;*.webm;*.m4v|Tous les fichiers|*.*",
-            };
-            if (!Pick(dialog)) return;
-            try
-            {
-                if (new FileInfo(dialog.FileName).Length > 500L * 1024 * 1024) { MessageBox.Show("Fichier trop gros (500 Mo au plus).", "Plume"); return; }
-                StartPage.SetCustomWallpaper(dialog.FileName);
-                _host.RefreshStartPages();
-                Build();
-            }
-            catch (Exception ex) { MessageBox.Show("Impossible d'utiliser ce fichier : " + ex.Message, "Plume"); }
-        });
-        pick.Height = 32;
-        pick.HorizontalAlignment = HorizontalAlignment.Stretch;
-        pick.Margin = new Thickness(0, 4, 0, 6);
-        _stack.Children.Add(pick);
-
-        ToggleRow("Fonds d'écran animés", App.Settings.LiveWallpaper, on =>
+            foreach (var (id, name, animated) in StartPage.BuiltIn.Where(b => b.Id != "vagues"))
+                Line(name + (animated ? " (animé)" : ""), w == id, () => SetWallpaper(id));
+            if (GxMods.Wallpaper(ThemeManager.Current.IsLight) != null) Line("Fond du GX Mod", w == "mod", () => SetWallpaper("mod"));
+        }
+        Line("Personnalisée", w == "custom", () =>
+        {
+            if (App.Settings.WallpaperFile != "") SetWallpaper("custom");
+            else ChooseWallpaperFile();
+        }, "Ton image ou ta vidéo");
+        var pick = Ui.TextButton("Choisir une image ou une vidéo…", "OutlineButton", (_, _) => ChooseWallpaperFile());
+        pick.Height = 30;
+        pick.Margin = new Thickness(8, 8, 8, 4);
+        list.Children.Add(pick);
+        var live = new DockPanel { Margin = new Thickness(8, 8, 8, 2) };
+        var liveToggle = Gx.Toggle(App.Settings.LiveWallpaper, on =>
         {
             App.Settings.LiveWallpaper = on;
             App.Settings.Save();
             StartPage.WriteConfig();
             _host.RefreshStartPages();
-        }, "Fonds animés et vidéos sur la page de démarrage (arrêtés par l'économiseur de batterie)");
+        });
+        DockPanel.SetDock(liveToggle, Dock.Right);
+        live.Children.Add(liveToggle);
+        live.Children.Add(Ui.Text("Fonds animés", 13));
+        list.Children.Add(live);
+        Box(list, 8);
+    }
+
+    void ChooseWallpaperFile()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Fond de la page de démarrage",
+            Filter = "Images et vidéos|*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.mp4;*.webm;*.m4v|Tous les fichiers|*.*",
+        };
+        if (!Pick(dialog)) return;
+        try
+        {
+            if (new FileInfo(dialog.FileName).Length > 500L * 1024 * 1024) { MessageBox.Show("Fichier trop gros (500 Mo au plus).", "Plume"); return; }
+            StartPage.SetCustomWallpaper(dialog.FileName);
+            _host.RefreshStartPages();
+            Build();
+        }
+        catch (Exception ex) { MessageBox.Show("Impossible d'utiliser ce fichier : " + ex.Message, "Plume"); }
+    }
+
+    // ───────── Apparence de la page de démarrage ─────────
+
+    void BuildAppearance()
+    {
+        Header("Apparence");
+        var s = App.Settings;
+        var stack = new StackPanel();
+        var row = new DockPanel();
+        var combo = new ComboBox { Width = 200, Height = 34 };
+        combo.SetResourceReference(StyleProperty, "GxCombo");
+        combo.Items.Add("Par défaut");
+        combo.Items.Add("Personnalisée");
+        combo.SelectedIndex = s.StartUi == "custom" ? 1 : 0;
+        combo.SelectionChanged += (_, _) =>
+        {
+            s.StartUi = combo.SelectedIndex == 1 ? "custom" : "default";
+            s.Save();
+            StartPage.WriteConfig();
+            _host.RefreshStartPages();
+            Dispatcher.BeginInvoke(new Action(Build));
+        };
+        DockPanel.SetDock(combo, Dock.Right);
+        row.Children.Add(combo);
+        row.Children.Add(Ui.Text("Interface", 13.5));
+        stack.Children.Add(row);
+
+        if (s.StartUi == "custom")
+        {
+            var sliders = new StackPanel { Margin = new Thickness(0, 14, 0, 0) };
+            void AddSlider(string label, double min, double max, double value, Action<double> set)
+            {
+                var line = new DockPanel { Margin = new Thickness(0, 6, 0, 6) };
+                var slider = new Slider { Minimum = min, Maximum = max, Value = value, Width = 200, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center };
+                slider.ValueChanged += (_, e) => set(e.NewValue);
+                slider.PreviewMouseLeftButtonUp += (_, _) => { s.Save(); StartPage.WriteConfig(); _host.RefreshStartPages(); };
+                DockPanel.SetDock(slider, Dock.Right);
+                line.Children.Add(slider);
+                line.Children.Add(Ui.Text(label, 13));
+                sliders.Children.Add(line);
+            }
+            AddSlider("Opacité", 0.2, 1, s.StartOpacity, v => s.StartOpacity = v);
+            AddSlider("Flouter", 0, 30, s.StartBlur, v => s.StartBlur = v);
+            AddSlider("Arrière-plan des éléments", 0, 0.9, s.StartElementBg, v => s.StartElementBg = v);
+            var inner = new Border { Child = sliders, Padding = new Thickness(14, 4, 14, 8), CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 12, 0, 0) };
+            inner.SetResourceReference(Border.BackgroundProperty, "BgPanel");
+            stack.Children.Add(inner);
+        }
+        Box(stack, 16);
     }
 
     Border WallTile(Brush fill, string name, bool selected, Action click)

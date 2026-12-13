@@ -106,6 +106,38 @@ public partial class MainWindow
         _easySetupButton.SetResourceReference(StyleProperty, "ToolButton");
         _easySetupButton.Click += (_, _) => ToggleFlyout("easysetup");
         parent.Children.Insert(parent.Children.IndexOf(DarkButton), _easySetupButton);
+
+        // Économiseur de batterie (allumé quand il est actif) et capture de la page, comme dans la barre d'Opera GX
+        var battery = new Button { Content = Ui.Icon("I_Eco"), ToolTip = "Économiseur de batterie" };
+        battery.SetResourceReference(StyleProperty, "ToolButton");
+        void ShowBattery()
+        {
+            battery.Tag = BatterySaver.Active ? "on" : null;
+            battery.ToolTip = "Économiseur de batterie : " + (App.Settings.BatterySaverMode switch
+            {
+                "on" => "toujours", "off" => "jamais", _ => "sur batterie",
+            }) + (BatterySaver.Active ? " (actif)" : "") + "\nClic : changer";
+        }
+        battery.Click += (_, _) =>
+        {
+            App.Settings.BatterySaverMode = App.Settings.BatterySaverMode switch { "auto" => "on", "on" => "off", _ => "auto" };
+            App.Settings.Save();
+            BatterySaver.Update();
+            ShowBattery();
+        };
+        BatterySaver.Changed += ShowBattery;
+        ShowBattery();
+        parent.Children.Insert(parent.Children.IndexOf(_easySetupButton), battery);
+
+        var snapshot = new Button { Content = Ui.Icon("I_Camera"), ToolTip = "Capture de la page (Ctrl+Maj+S)" };
+        snapshot.SetResourceReference(StyleProperty, "ToolButton");
+        snapshot.Click += (_, _) => _ = TakeSnapshot();
+        var bar = parent.Children.OfType<Border>().FirstOrDefault(b => b.Width == 2);
+        parent.Children.Insert(bar != null ? parent.Children.IndexOf(bar) : 0, snapshot);
+
+        var endBar = new Border { Width = 2, Height = 22, Margin = new Thickness(6, 0, 2, 0) };
+        endBar.SetResourceReference(Border.BackgroundProperty, "Accent");
+        parent.Children.Add(endBar);
     }
 
     UIElement EasySetup() => _easySetupPanel ??= new EasySetupPanel(this);
@@ -123,6 +155,17 @@ public partial class MainWindow
     }
 
     internal void GxToggleFavoritesBar() => ToggleFavoritesBar();
+    internal void GxOpenEasySetup() => ShowFlyout("easysetup");
+
+    /// <summary>Clair, Sombre, ou Auto (comme le thème des applications de Windows).</summary>
+    internal void SetThemeMode(string mode)
+    {
+        var s = App.Settings;
+        if (!ThemeManager.Current.IsLight) s.LastDarkTheme = ThemeManager.Current.Key;
+        s.ThemeMode = mode;
+        s.Save();
+        SelectTheme(Theme.Find(App.ThemeForMode()));
+    }
 
     /// <summary>Couleurs changées (accent, couleur secondaire, mod) : toute l'interface et les pages suivent.</summary>
     internal void GxApplyLook() => ThemeManager.Apply(Theme.Find(App.Settings.Theme));

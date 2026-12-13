@@ -3,6 +3,7 @@ using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shell;
@@ -12,10 +13,10 @@ using System.Threading.Tasks;
 namespace Plume;
 
 /// <summary>
-/// Fenêtre Paramètres : menu à gauche, réglages par sections à droite (comme Brave). Chaque
-/// changement est enregistré et appliqué tout de suite, sans bouton « Valider ».
+/// Page Paramètres, ouverte dans un onglet comme sur Opera GX : menu à gauche, recherche, réglages par sections.
+/// Chaque changement est enregistré et appliqué tout de suite, sans bouton « Valider ».
 /// </summary>
-public class SettingsWindow : Window
+public class SettingsWindow : Border
 {
     readonly MainWindow _main;
     readonly StackPanel _nav = new() { Margin = new Thickness(10, 4, 10, 10) };
@@ -38,29 +39,18 @@ public class SettingsWindow : Window
     public SettingsWindow(MainWindow main)
     {
         _main = main;
-        Title = "Paramètres – Plume";
-        Width = 940; Height = 700; MinWidth = 720; MinHeight = 460;
-        WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        ShowInTaskbar = false;
-        WindowStyle = WindowStyle.None;
-        ResizeMode = ResizeMode.CanResize;
-        WindowChrome.SetWindowChrome(this, new WindowChrome
-        {
-            CaptionHeight = 46, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(0),
-            CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false,
-        });
         SetResourceReference(BackgroundProperty, "BgDeep");
-        SetResourceReference(ForegroundProperty, "TextMain");
-        FontFamily = (FontFamily)FindResource("UiFont");
+        SetResourceReference(TextElement.ForegroundProperty, "TextMain");
+        SetResourceReference(TextElement.FontFamilyProperty, "UiFont");
+        Focusable = true;
 
         _scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _page };
         _scroll.ScrollChanged += (_, _) => HighlightSection();
-        Content = BuildLayout();
+        Child = BuildLayout();
         Build();
 
-        ThemeManager.Changed += Refresh;
-        Closed += (_, _) => ThemeManager.Changed -= Refresh;
-        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
+        Loaded += (_, _) => ThemeManager.Changed += Refresh;
+        Unloaded += (_, _) => ThemeManager.Changed -= Refresh;
     }
 
     UIElement BuildLayout()
@@ -77,13 +67,26 @@ public class SettingsWindow : Window
         title.Children.Add(new TextBlock { Text = "Paramètres", FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(10, 0, 0, 0) });
         grid.Children.Add(title);
 
-        // Bouton fermer
-        var close = new Button { Content = "", Height = 46, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, ToolTip = "Fermer (Échap)" };
-        close.SetResourceReference(StyleProperty, "CloseCaptionButton");
-        close.Click += (_, _) => Close();
-        WindowChrome.SetIsHitTestVisibleInChrome(close, true);
-        Grid.SetColumn(close, 1);
-        grid.Children.Add(close);
+        // Recherche dans les paramètres (comme la page Paramètres d'Opera GX)
+        var searchIcon = Ui.Icon("I_Search", "IcoSm");
+        searchIcon.SetResourceReference(TextElement.ForegroundProperty, "TextDim");
+        searchIcon.Margin = new Thickness(10, 0, 8, 0);
+        var search = new TextBox { VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "Rechercher dans les paramètres" };
+        search.SetResourceReference(StyleProperty, "BareTextBox");
+        var hint = Ui.Text("Rechercher dans les paramètres", 13, "TextDim");
+        hint.IsHitTestVisible = false;
+        search.TextChanged += (_, _) => { hint.Visibility = search.Text == "" ? Visibility.Visible : Visibility.Collapsed; Filter(search.Text); };
+        var searchGrid = new Grid();
+        searchGrid.Children.Add(hint);
+        searchGrid.Children.Add(search);
+        var searchRow = new DockPanel();
+        DockPanel.SetDock(searchIcon, Dock.Left);
+        searchRow.Children.Add(searchIcon);
+        searchRow.Children.Add(searchGrid);
+        var searchFrame = new Border { Child = searchRow, Height = 32, Width = 360, CornerRadius = new CornerRadius(4), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(32, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        searchFrame.SetResourceReference(Border.BackgroundProperty, "BgPanel");
+        Grid.SetColumn(searchFrame, 1);
+        grid.Children.Add(searchFrame);
 
         // Menu
         var navHost = new Border { BorderThickness = new Thickness(0, 0, 1, 0), Child = new ScrollViewer { Content = _nav, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
@@ -96,9 +99,7 @@ public class SettingsWindow : Window
         Grid.SetColumn(_scroll, 1);
         grid.Children.Add(_scroll);
 
-        var root = new Border { BorderThickness = new Thickness(1), Child = grid };
-        root.SetResourceReference(Border.BorderBrushProperty, "Border");
-        return root;
+        return grid;
     }
 
     /// <summary>Reconstruit la page (après un changement fait ailleurs, ou de thème), sans perdre la position.</summary>
@@ -108,6 +109,32 @@ public class SettingsWindow : Window
         Build();
         _scroll.UpdateLayout();
         _scroll.ScrollToVerticalOffset(offset);
+    }
+
+    /// <summary>Recherche : seules les sections qui contiennent le texte restent affichées.</summary>
+    void Filter(string text)
+    {
+        text = text.Trim();
+        foreach (var (button, section) in _sections)
+        {
+            bool show = text == "" || TextOf(section).Contains(text, StringComparison.CurrentCultureIgnoreCase);
+            section.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            button.Visibility = section.Visibility;
+        }
+    }
+
+    static string TextOf(DependencyObject root)
+    {
+        var sb = new System.Text.StringBuilder();
+        void Walk(DependencyObject d)
+        {
+            if (d is TextBlock t) sb.Append(t.Text).Append(' ');
+            else if (d is ContentControl { Content: string c }) sb.Append(c).Append(' ');
+            foreach (var child in LogicalTreeHelper.GetChildren(d))
+                if (child is DependencyObject o) Walk(o);
+        }
+        Walk(root);
+        return sb.ToString();
     }
 
     void Build()

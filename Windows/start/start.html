@@ -61,39 +61,45 @@
   #particles { position: absolute; inset: 0; }
 
   /* ───── Contenu ───── */
+  :root { --tile-op: 1; --blur: 12px; --elem: 0; }
   main { position: relative; z-index: 2; height: 100%; display: flex; flex-direction: column; align-items: center;
-         padding: 9vh 24px 24px; overflow-y: auto; color: var(--wall-text); }
-  #clock { font-size: clamp(40px, 8vw, 76px); font-weight: 300; letter-spacing: 2px; text-shadow: 0 2px 18px var(--wall-shadow); }
-  #date { opacity: .8; margin-bottom: 26px; text-transform: capitalize; text-shadow: 0 1px 8px var(--wall-shadow); }
-  form#f { width: min(640px, 100%); margin-bottom: 38px; }
-  #q {
-    width: 100%; padding: 15px 20px; font: inherit; font-size: 17px;
-    background: color-mix(in srgb, var(--input) 82%, transparent); color: var(--text);
-    border: 1px solid var(--border); border-radius: 8px; outline: none; backdrop-filter: blur(14px);
-    transition: border-color .15s, box-shadow .15s;
-  }
-  #q:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent), 0 0 24px color-mix(in srgb, var(--accent) 30%, transparent); }
+         padding: 15vh 24px 24px; overflow-y: auto; color: var(--wall-text); }
+  /* Recherche, comme sur Opera GX : un rectangle plat, le moteur dans un carré blanc à gauche */
+  form#f { width: min(724px, 100%); margin-bottom: 54px; display: flex; align-items: center; gap: 0;
+           background: color-mix(in srgb, var(--input) calc(var(--tile-op) * 100%), transparent); backdrop-filter: blur(var(--blur));
+           border: 1px solid color-mix(in srgb, var(--border) 70%, transparent); border-radius: 3px; height: 54px; padding: 0 10px;
+           transition: border-color .15s, box-shadow .15s; }
+  form#f:focus-within { border-color: var(--accent); box-shadow: 0 0 22px color-mix(in srgb, var(--accent) 30%, transparent); }
+  #engine { width: 36px; height: 36px; flex: none; border-radius: 3px; background: #fff; display: grid; place-items: center; }
+  #engine svg { width: 20px; height: 20px; }
+  #q { flex: 1; height: 100%; padding: 0 16px; font: inherit; font-size: 17px; background: transparent; color: var(--text); border: 0; outline: none; }
+  #q::placeholder { color: color-mix(in srgb, var(--text) 85%, transparent); }
 
-  #dial { display: grid; grid-template-columns: repeat(auto-fill, 170px); gap: 18px; justify-content: center; width: min(1100px, 100%); }
+  #clock, #date { display: none; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, 164px); gap: 23px; justify-content: center; width: min(1100px, 100%);
+          padding: 18px; border-radius: 6px; background: color-mix(in srgb, var(--bg) calc(var(--elem) * 100%), transparent); }
+  /* Tuiles d'Opera GX : pleines, coin inférieur droit coupé */
   .tile {
-    position: relative; height: 108px; border-radius: 8px; text-decoration: none; color: var(--text);
-    background: color-mix(in srgb, var(--input) 72%, transparent); border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-    backdrop-filter: blur(12px); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
-    transition: transform .14s, border-color .14s, box-shadow .14s; cursor: pointer; user-select: none;
-    clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+    position: relative; height: 100px; text-decoration: none; color: #fff; overflow: hidden;
+    background: var(--tile, color-mix(in srgb, var(--input) 80%, transparent)); opacity: var(--tile-op);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+    transition: transform .14s, filter .14s, opacity .14s; cursor: pointer; user-select: none;
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%);
   }
-  .tile:hover { transform: translateY(-3px); border-color: var(--accent);
-                box-shadow: 0 0 0 1px var(--accent), 0 10px 26px color-mix(in srgb, var(--accent) 35%, transparent); }
-  .tile .ico { width: 40px; height: 40px; border-radius: 9px; display: grid; place-items: center; font-weight: 600; font-size: 20px;
-               background: color-mix(in srgb, var(--accent) 22%, var(--input)); color: var(--accent); overflow: hidden; }
-  .tile .ico img { width: 28px; height: 28px; }
-  .tile .name { font-size: 13px; max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .tile .del { position: absolute; top: 6px; right: 14px; width: 22px; height: 22px; border-radius: 50%; border: 0; display: none;
-               background: color-mix(in srgb, var(--bg) 80%, transparent); color: var(--dim); font-size: 14px; line-height: 22px; cursor: pointer; }
+  .tile::after { content: ""; position: absolute; inset: 0; background: linear-gradient(160deg, rgba(255,255,255,.14), transparent 45%, rgba(0,0,0,.18)); pointer-events: none; }
+  .tile:hover { transform: translateY(-3px); opacity: 1; filter: brightness(1.12) drop-shadow(0 0 10px color-mix(in srgb, var(--accent) 60%, transparent)); }
+  .tile .ico { width: 44px; height: 44px; border-radius: 10px; display: grid; place-items: center; font-weight: 700; font-size: 22px;
+               background: rgba(255,255,255,.92); color: #222; overflow: hidden; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+  .tile .ico img { width: 30px; height: 30px; }
+  .tile .name { font-size: 13px; font-weight: 600; max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 6px rgba(0,0,0,.45); }
+  .tile .del { position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; border-radius: 3px; border: 0; display: none; z-index: 2;
+               background: rgba(0,0,0,.55); color: #fff; font-size: 14px; line-height: 22px; cursor: pointer; }
   .tile:hover .del { display: block; }
-  .tile .del:hover { color: #fff; background: var(--accent); }
-  .tile.add { border-style: dashed; color: var(--dim); font-size: 34px; font-weight: 200; }
+  .tile .del:hover { background: var(--accent); }
+  .tile.add { --tile: color-mix(in srgb, var(--input) 85%, transparent); color: var(--text); font-size: 34px; font-weight: 200; }
   .tile.drag { opacity: .4; }
+  h3 { width: min(1100px, 100%); margin: 26px 0 0; padding: 0 18px; font-size: 15px; font-weight: 600; color: var(--wall-text); text-shadow: 0 1px 8px var(--wall-shadow); }
+  h3:empty { display: none; }
 
   #addbox { position: fixed; inset: 0; z-index: 5; display: none; place-items: center; background: rgba(0,0,0,.45); }
   #addbox.on { display: grid; }
@@ -123,9 +129,12 @@
     <div id="clock">--:--</div>
     <div id="date"></div>
     <form id="f" autocomplete="off">
-      <input id="q" placeholder="Rechercher ou saisir une adresse" autofocus>
+      <div id="engine"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="#333" stroke-width="2.6"/><path d="M15.5 15.5 21 21" stroke="#333" stroke-width="2.6" stroke-linecap="round"/></svg></div>
+      <input id="q" placeholder="Rechercher sur le Web" autofocus>
     </form>
-    <div id="dial"></div>
+    <div id="dial" class="grid"></div>
+    <h3 id="sugtitle"></h3>
+    <div id="sugg" class="grid"></div>
   </main>
   <div id="addbox">
     <form id="addform" autocomplete="off">
@@ -192,6 +201,7 @@
     if (w.id === "synthwave") d.innerHTML = '<div class="sun"></div><div class="floor"></div>';
     box.appendChild(d);
     if (w.id === "particules") particles(d, anim);
+    if (w.id === "vagues") waves(d, anim);
   }
 
   function particles(host, anim) {
@@ -222,7 +232,82 @@
     size(); addEventListener("resize", size); frame();
   }
 
+  // « Fond d'écran GX » : une surface de lignes ondulantes, quelques bandes aux couleurs de l'accent
+  function waves(host, anim) {
+    const c = document.createElement("canvas");
+    c.id = "particles";
+    host.appendChild(c);
+    const g = c.getContext("2d");
+    const css = getComputedStyle(document.documentElement);
+    const accent = css.getPropertyValue("--accent").trim() || "#FF9F1C";
+    const bg = css.getPropertyValue("--bg").trim() || "#0E0C15";
+    let w, h, t = 0;
+    function height(x, row, time) {
+      const k = row / 90;
+      return Math.sin(x * 0.0042 + k * 3.1 + time * 0.25) * 46 * (0.4 + k)
+           + Math.sin(x * 0.011 - k * 5.3 + time * 0.4) * 16 * (0.3 + k)
+           + Math.sin(x * 0.0019 + k * 1.7) * 70 * k;
+    }
+    function frame() {
+      w = c.width = innerWidth; h = c.height = innerHeight;
+      g.fillStyle = bg; g.fillRect(0, 0, w, h);
+      const rows = 90;
+      for (let r = 0; r < rows; r++) {
+        const k = r / rows;
+        const base = h * 0.42 + Math.pow(k, 1.6) * h * 0.75;
+        g.beginPath();
+        for (let x = -20; x <= w + 20; x += 8) {
+          const y = base - height(x, r, t) * (0.6 + k);
+          x === -20 ? g.moveTo(x, y) : g.lineTo(x, y);
+        }
+        // Le dessous de chaque ligne cache celles de derrière : effet de relief
+        g.lineTo(w + 20, h + 10); g.lineTo(-20, h + 10); g.closePath();
+        g.fillStyle = bg; g.fill();
+        const band = (r % 23 === 7 || r % 23 === 8 || r % 31 === 15);
+        g.strokeStyle = band ? accent : `rgba(${150 + k * 60}, ${155 + k * 60}, ${165 + k * 60}, ${0.18 + k * 0.5})`;
+        g.lineWidth = band ? 2.2 + k * 2 : 0.8 + k * 1.4;
+        g.globalAlpha = band ? 0.55 + k * 0.4 : 1;
+        g.stroke();
+        g.globalAlpha = 1;
+      }
+      // Assombrit le haut, comme sur le fond d'Opera GX
+      const fade = g.createLinearGradient(0, 0, 0, h * 0.55);
+      fade.addColorStop(0, bg); fade.addColorStop(1, "transparent");
+      g.fillStyle = fade; g.fillRect(0, 0, w, h * 0.55);
+      if (anim) { t += 0.016; setTimeout(() => requestAnimationFrame(frame), 66); }
+    }
+    addEventListener("resize", () => { if (!anim) frame(); });
+    frame();
+  }
+
+  // Couleur de tuile propre à chaque site (stable), quand on n'a pas mieux
+  function tileColor(url) {
+    let host = url; try { host = new URL(url).hostname; } catch (e) {}
+    let n = 0; for (const ch of host) n = (n * 31 + ch.charCodeAt(0)) >>> 0;
+    const hue = n % 360;
+    return `linear-gradient(135deg, hsl(${hue} 70% 48%), hsl(${(hue + 25) % 360} 75% 36%))`;
+  }
+
   function letter(name) { return (name || "?").trim().charAt(0).toUpperCase(); }
+
+  function suggestions(list) {
+    const box = document.getElementById("sugg");
+    if (!list || !list.length || document.body.classList.contains("private")) { box.style.display = "none"; return; }
+    document.getElementById("sugtitle").textContent = "Suggestions";
+    for (const t of list) {
+      const a = document.createElement("a");
+      a.className = "tile"; a.href = t.u; a.title = t.u;
+      a.style.setProperty("--tile", tileColor(t.u));
+      const ico = document.createElement("div"); ico.className = "ico";
+      if (t.i) { const img = document.createElement("img"); img.src = t.i; img.onerror = () => { ico.textContent = letter(t.t); }; ico.appendChild(img); }
+      else ico.textContent = letter(t.t);
+      const name = document.createElement("div"); name.className = "name"; name.textContent = t.t;
+      const add = document.createElement("button"); add.className = "del"; add.textContent = "+"; add.title = "Ajouter aux raccourcis";
+      add.onclick = e => { e.preventDefault(); e.stopPropagation(); action("dial-add", { u: t.u, t: t.t }); };
+      a.append(ico, name, add);
+      box.appendChild(a);
+    }
+  }
 
   function dial(tiles) {
     const box = document.getElementById("dial");
@@ -230,6 +315,7 @@
     tiles.forEach((t, i) => {
       const a = document.createElement("a");
       a.className = "tile"; a.draggable = true;
+      a.style.setProperty("--tile", tileColor(t.u));
       if (/^https?:\/\//i.test(t.u)) a.href = t.u;
       a.title = t.u;
       const ico = document.createElement("div"); ico.className = "ico";
@@ -259,9 +345,15 @@
   });
 
   function init() {
-    const c = window.PLUME_CONFIG || { tiles: [], wall: { kind: "css", id: "uni" }, anim: true };
-    wallpaper(c.wall || { kind: "css", id: "uni" }, c.anim !== false);
+    const c = window.PLUME_CONFIG || { tiles: [], wall: { kind: "css", id: "vagues" }, anim: true };
+    const ui = c.ui || {};
+    const root = document.documentElement.style;
+    if (typeof ui.opacity === "number") root.setProperty("--tile-op", ui.opacity);
+    if (typeof ui.blur === "number") root.setProperty("--blur", ui.blur + "px");
+    if (typeof ui.elem === "number") root.setProperty("--elem", ui.elem);
+    wallpaper(c.wall || { kind: "css", id: "vagues" }, c.anim !== false);
     dial(c.tiles || []);
+    suggestions(c.suggestions);
   }
   // Configuration écrite par Plume (raccourcis, fond d'écran), jamais servie depuis le cache
   const s = document.createElement("script");

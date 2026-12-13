@@ -16,6 +16,7 @@ public static class StartPage
     /// <summary>Fonds générés par la page elle-même (CSS / canvas) : aucun fichier.</summary>
     public static readonly (string Id, string Name, bool Animated)[] BuiltIn =
     {
+        ("vagues", "Vagues GX", true),
         ("aurore", "Aurore", true),
         ("synthwave", "Synthwave", true),
         ("particules", "Particules", true),
@@ -62,10 +63,27 @@ public static class StartPage
             else if (s.Wallpaper == "custom" && s.WallpaperFile != "" && File.Exists(Path.Combine(WallFolder, s.WallpaperFile)))
                 wall = new { kind = IsVideo(s.WallpaperFile) ? "video" : "image", src = "wall/" + s.WallpaperFile };
             else
-                wall = new { kind = "css", id = BuiltIn.Any(b => b.Id == s.Wallpaper) ? s.Wallpaper : "aurore" };
+                wall = new { kind = "css", id = BuiltIn.Any(b => b.Id == s.Wallpaper) ? s.Wallpaper : "vagues" };
+            if (!s.ShowWallpaper) wall = new { kind = "css", id = "uni" };
 
             var tiles = s.SpeedDial.Select(t => new { t = t.Title, u = t.Url, i = TileIcon(t.Url) }).ToList();
-            var config = new { tiles, wall, anim = s.LiveWallpaper && !BatterySaver.Active };
+            // « Suggestions » : les sites les plus visités qui ne sont pas déjà des raccourcis
+            var dialHosts = s.SpeedDial.Select(t => Uri.TryCreate(t.Url, UriKind.Absolute, out var u) ? u.Host : "").ToHashSet();
+            var suggestions = HistoryStore.Items.AsEnumerable().Reverse().Take(1500)
+                .Where(e => Uri.TryCreate(e.Url, UriKind.Absolute, out _))
+                .GroupBy(e => new Uri(e.Url).Host)
+                .Where(g => g.Key != "" && !dialHosts.Contains(g.Key))
+                .OrderByDescending(g => g.Count()).Take(5)
+                .Select(g => new { t = g.Key.StartsWith("www.") ? g.Key[4..] : g.Key, u = "https://" + g.Key + "/", i = TileIcon("https://" + g.Key + "/") })
+                .ToList();
+            bool custom = s.StartUi == "custom";
+            var ui = new
+            {
+                opacity = custom ? s.StartOpacity : 1.0,
+                blur = custom ? s.StartBlur : 12,
+                elem = custom ? s.StartElementBg : 0,
+            };
+            var config = new { tiles, suggestions, wall, ui, anim = s.LiveWallpaper && !BatterySaver.Active };
             File.WriteAllText(Path.Combine(Folder, "config.js"),
                 "window.PLUME_CONFIG = " + JsonSerializer.Serialize(config) + ";\n");
         }

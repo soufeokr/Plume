@@ -57,8 +57,20 @@ public class Settings
     public string SecondaryColor { get; set; } = "";
     /// <summary>Dernier thème sombre choisi (pour revenir du mode clair).</summary>
     public string LastDarkTheme { get; set; } = "rubis";
-    /// <summary>Fond de la page de démarrage : aurore, synthwave, nebuleuse, particules, uni, custom ou mod.</summary>
-    public string Wallpaper { get; set; } = "aurore";
+    /// <summary>Fond de la page de démarrage : vagues (fond GX), aurore, synthwave, nebuleuse, particules, uni, custom ou mod.</summary>
+    public string Wallpaper { get; set; } = "vagues";
+    /// <summary>Fond d'écran affiché sur la page de démarrage (interrupteur de Configuration facile).</summary>
+    public bool ShowWallpaper { get; set; } = true;
+    /// <summary>Mode : "dark", "light" ou "auto" (comme Windows).</summary>
+    public string ThemeMode { get; set; } = "dark";
+    /// <summary>Apparence de la page de démarrage : "default" ou "custom" (réglages ci-dessous).</summary>
+    public string StartUi { get; set; } = "default";
+    /// <summary>Opacité des tuiles et de la recherche (0 à 1).</summary>
+    public double StartOpacity { get; set; } = 1.0;
+    /// <summary>Flou derrière la recherche et les tuiles (pixels).</summary>
+    public double StartBlur { get; set; } = 12;
+    /// <summary>Arrière-plan des éléments (fond derrière les tuiles, 0 à 1).</summary>
+    public double StartElementBg { get; set; } = 0.25;
     /// <summary>Fichier du fond personnalisé (dans %AppData%\Plume\start\wall).</summary>
     public string WallpaperFile { get; set; } = "";
     /// <summary>Animations des fonds d'écran animés.</summary>

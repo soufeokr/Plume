@@ -38,6 +38,7 @@ public partial class App : Application
 
         // Couleurs du thème choisi (et couleur d'accent forcée dans settings.json, s'il y en a une)
         GxMods.Load(); // un GX Mod activé peut changer les couleurs
+        if (Settings.ThemeMode == "auto") Settings.Theme = ThemeForMode();
         ThemeManager.Apply(Theme.Find(Settings.Theme));
 
         // Moteur Chromium : démarré avant la fenêtre (la page de démarrage doit être prête avant lui)
@@ -58,6 +59,31 @@ public partial class App : Application
         Task.Run(LegacyIdentity.RemoveOnce); // ancienne version WebView2 : paquet d'identité retiré une fois
 
         base.OnStartup(e);
+    }
+
+    /// <summary>Thème selon le mode choisi : clair (Nacre), sombre (le dernier thème sombre), ou comme Windows.</summary>
+    public static string ThemeForMode()
+    {
+        var s = Settings;
+        bool light = s.ThemeMode switch
+        {
+            "light" => true,
+            "dark" => false,
+            _ => WindowsUsesLightTheme(),
+        };
+        if (light) return "nacre";
+        var dark = Theme.All.FirstOrDefault(t => t.Key == s.LastDarkTheme && !t.IsLight) ?? Theme.All[0];
+        return dark.Key;
+    }
+
+    static bool WindowsUsesLightTheme()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return key?.GetValue("AppsUseLightTheme") is int v && v == 1;
+        }
+        catch { return false; }
     }
 
     protected override void OnExit(ExitEventArgs e)

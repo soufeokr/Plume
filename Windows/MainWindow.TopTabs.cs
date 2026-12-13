@@ -19,12 +19,28 @@ public partial class MainWindow
         if (!BrowserTab.Horizontal) return;
 
         TopTabBar.Visibility = Visibility.Visible;
+        LogoHost.Visibility = Visibility.Hidden; // le logo est dans la rangée des onglets
         PinTabsButton.Visibility = Visibility.Collapsed;
 
-        // Boutons de fenêtre dans la rangée des onglets
+        // Boutons de fenêtre dans la rangée des onglets, aux couleurs de l'accent (comme Opera GX)
         if (CaptionButtons.Parent is Panel captionParent) captionParent.Children.Remove(CaptionButtons);
-        foreach (var child in CaptionButtons.Children.OfType<Button>()) child.Height = 40;
+        foreach (var child in CaptionButtons.Children.OfType<Button>())
+        {
+            child.Height = 40;
+            child.SetResourceReference(ForegroundProperty, "Accent");
+        }
+        // Recherche dans les onglets (loupe en haut à droite)
+        var tabSearch = new Button { Content = Ui.Icon("I_Search", "IcoSm"), Height = 40, ToolTip = "Rechercher dans les onglets (Ctrl+Espace)" };
+        tabSearch.SetResourceReference(StyleProperty, "CaptionButton");
+        tabSearch.SetResourceReference(ForegroundProperty, "Accent");
+        tabSearch.Click += (_, _) => OpenTabSearch();
+        WindowChrome.SetIsHitTestVisibleInChrome(tabSearch, true);
+        CaptionButtons.Children.Insert(0, tabSearch);
         TopCaptionHost.Child = CaptionButtons;
+
+        // Logo à gauche de la rangée des onglets
+        TopLogoHost.Child = Logo.Create(ThemeManager.Current, ThemeManager.Accent, 22, withBackground: false);
+        ThemeManager.Changed += () => TopLogoHost.Child = Logo.Create(ThemeManager.Current, ThemeManager.Accent, 22, withBackground: false);
 
         // Onglets épinglés et liste des onglets : en ligne
         TabPanel.Children.Remove(PinnedStrip);
@@ -66,7 +82,7 @@ public partial class MainWindow
     void AddSidebarSettingsButton()
     {
         var icon = Ui.Icon("I_Settings", "IcoSm");
-        icon.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "TextDim");
+        icon.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "Accent");
         var button = new Button
         {
             Content = icon, Height = 40, Width = 40, ToolTip = "Paramètres", Margin = new Thickness(0, 4, 0, 8),
@@ -80,7 +96,7 @@ public partial class MainWindow
 
         // « … » au-dessus : configuration rapide (Easy Setup), comme le bouton du bas de la barre d'Opera GX
         var dots = Ui.Icon("I_Dots", "IcoSm");
-        dots.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "TextDim");
+        dots.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "Accent");
         var more = new Button
         {
             Content = dots, Height = 34, Width = 40, ToolTip = "Configurer la barre latérale et Plume (Easy Setup)",

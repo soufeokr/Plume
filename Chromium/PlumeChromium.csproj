@@ -18,6 +18,10 @@
     <ApplicationIcon>..\Windows\Plume.ico</ApplicationIcon>
     <StartupObject>Plume.Program</StartupObject>
     <Version>1.0.0</Version>
+    <!-- Nom affiché par Windows (Gestionnaire des tâches) pour Plume Chromium et tous ses processus -->
+    <AssemblyTitle>Plume</AssemblyTitle>
+    <Product>Plume</Product>
+    <Company>Plume</Company>
   </PropertyGroup>
 
   <ItemGroup>
@@ -30,6 +34,17 @@
     <Compile Include="..\Windows\Settings.cs" Link="Shared\Settings.cs" />
     <Compile Include="..\Windows\Privacy.cs" Link="Shared\Privacy.cs" />
     <Compile Include="..\Windows\Theme.cs" Link="Shared\Theme.cs" />
+    <Compile Include="..\Windows\Ui.cs" Link="Shared\Ui.cs" />
+    <Compile Include="..\Windows\Native.cs" Link="Shared\Native.cs" />
+    <Compile Include="..\Windows\Favorites.cs" Link="Shared\Favorites.cs" />
+    <Compile Include="..\Windows\GxControls.cs" Link="Shared\GxControls.cs" />
+    <Compile Include="..\Windows\FlyoutWindow.cs" Link="Shared\FlyoutWindow.cs" />
+    <Compile Include="..\Windows\ServiceIcons.cs" Link="Shared\ServiceIcons.cs" />
+    <Compile Include="..\Windows\MediaScripts.cs" Link="Shared\MediaScripts.cs" />
+    <Page Include="..\Windows\BaseStyles.xaml" Link="Shared\BaseStyles.xaml" />
+    <Page Include="..\Windows\Icons.xaml" Link="Shared\Icons.xaml" />
+    <Page Include="..\Windows\GxStyles.xaml" Link="Shared\GxStyles.xaml" />
+    <Page Include="..\Windows\MusicStyles.xaml" Link="Shared\MusicStyles.xaml" />
     <EmbeddedResource Include="..\Windows\blocklist-base.txt" LogicalName="Plume.blocklist-base.txt" />
     <Resource Include="..\Windows\Plume.ico" Link="Plume.ico" />
   </ItemGroup>

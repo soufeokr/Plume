@@ -10,10 +10,14 @@ namespace Plume;
 public static class Program
 {
     [STAThread]
-    public static void Main()
+    public static int Main(string[] args)
     {
+        // Les processus de Chromium (pages, GPU, réseau…) sont ce même programme relancé : dans le Gestionnaire
+        // des tâches, tout apparaît sous « Plume » au lieu de « CefSharp.BrowserSubprocess ».
+        int exit = CefSharp.BrowserSubprocess.SelfHost.Main(args);
+        if (exit >= 0) return exit;
         var app = new App();
-        app.Run();
+        return app.Run();
     }
 }
 
@@ -32,10 +36,11 @@ public class App : Application
             try { File.AppendAllText(Path.Combine(Settings.Folder, "chromium-erreurs.txt"), DateTime.Now + " " + ex.Exception + "\n\n"); } catch { }
         };
 
+        // Mêmes styles, icônes et thème que Plume
+        foreach (var name in new[] { "BaseStyles", "Icons", "GxStyles", "MusicStyles" })
+            Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri($"pack://application:,,,/PlumeChromium;component/Shared/{name}.xaml") });
         var theme = Theme.All.FirstOrDefault(t => t.Key == Settings.Theme) ?? Theme.All[0];
         ThemeManager.Apply(theme);
-        Resources["UiFont"] = new FontFamily("Segoe UI Variable Text, Segoe UI");
-        Resources["IconFont"] = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
 
         // Moteur Chromium embarqué : profil séparé de celui de Plume (WebView2)
         var root = Path.Combine(Settings.Folder, "Chromium");
@@ -47,6 +52,7 @@ public class App : Application
             AcceptLanguageList = "fr-FR,fr,en-US,en",
             PersistSessionCookies = true,
             LogSeverity = LogSeverity.Disable,
+            BrowserSubprocessPath = Environment.ProcessPath!,
         };
         // Vie privée : pas d'adresse IP locale révélée par WebRTC (les appels vidéo marchent toujours)
         if (Settings.WebRtcProtection) cef.CefCommandLineArgs["force-webrtc-ip-handling-policy"] = "default_public_interface_only";

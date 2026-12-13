@@ -117,6 +117,15 @@
                                 ToolTip="Ajouter aux favoris (Ctrl+D)" Click="Star_Click">
                             <Path x:Name="StarIcon" Style="{StaticResource Ico}" Data="{StaticResource I_Star}"/>
                         </Button>
+                        <Button x:Name="StoreButton" Style="{StaticResource AccentButton}" Height="30" FontSize="12.5"
+                                Margin="4,0,6,0" Visibility="Collapsed" Click="StoreButton_Click"
+                                ToolTip="Installer cette extension dans Plume">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Style="{StaticResource IcoSm}" Data="{StaticResource I_Plus}" Margin="0,0,6,0"
+                                      TextElement.Foreground="{DynamicResource OnAccent}"/>
+                                <TextBlock x:Name="StoreButtonText" Text="Ajouter à Plume" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
                         <Button x:Name="ExtensionsButton" Style="{StaticResource FlatButton}"
                                 ToolTip="Extensions" Click="ExtensionsButton_Click">
                             <Path Style="{StaticResource Ico}" Data="{StaticResource I_Puzzle}"/>

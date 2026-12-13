@@ -299,6 +299,7 @@ public partial class MainWindow : Window
         ZoomText.Text = $"{zoom} %";
 
         UpdateSiteIndicator(tab);
+        StoreButton.Visibility = !tab.IsPrivate && ExtensionStore.Recognize(tab.Url) != null ? Visibility.Visible : Visibility.Collapsed;
         Title = (tab.Url == "" ? "Plume" : $"{tab.Title} – Plume") + (tab.IsPrivate ? " (privé)" : "");
     }
 
@@ -425,22 +426,20 @@ public partial class MainWindow : Window
 
     void ExtensionsButton_Click(object sender, RoutedEventArgs e)
     {
-        var menu = new ContextMenu();
-        foreach (var ext in Extensions.Loaded)
+        var menu = new ContextMenu { MinWidth = 260 };
+        foreach (var ext in Extensions.Loaded.Where(x => x.IsEnabled))
         {
             var item = MakeItem(ext.Name, async () => await OpenExtension(ext));
             item.IsEnabled = ext.PopupPage != null;
             menu.Items.Add(item);
         }
-        if (Extensions.Loaded.Count == 0)
-            menu.Items.Add(new MenuItem { Header = "Aucune extension installée", IsEnabled = false });
+        if (!Extensions.Loaded.Any(x => x.IsEnabled))
+            menu.Items.Add(new MenuItem { Header = "Aucune extension active", IsEnabled = false });
 
         menu.Items.Add(new Separator());
-        menu.Items.Add(MakeItem("Ouvrir le dossier des extensions", () =>
-        {
-            Directory.CreateDirectory(Extensions.Folder);
-            Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), $"\"{Extensions.Folder}\"") { UseShellExecute = true });
-        }));
+        menu.Items.Add(MakeItem("Gérer les extensions…  (Ctrl+Maj+E)", OpenExtensionsWindow));
+        menu.Items.Add(MakeItem("Obtenir des extensions (Opera addons)", async () => await NewTab(ExtensionStore.OperaAddons)));
+        menu.Items.Add(MakeItem("Chrome Web Store", async () => await NewTab(ExtensionStore.ChromeStore)));
 
         menu.PlacementTarget = ExtensionsButton;
         menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
@@ -711,6 +710,7 @@ public partial class MainWindow : Window
         bool handled = true;
         if (ctrl && shift && key == Key.M) await ToggleMusicPanel();
         else if (ctrl && shift && key == Key.G) ToggleFlyout("control");
+        else if (ctrl && shift && key == Key.E) OpenExtensionsWindow();
         else if (ctrl && shift && key == Key.K) ToggleFlyout("cleaner");
         else if (ctrl && !shift && key == Key.J) ToggleFlyout("downloads");
         else if (ctrl && shift && key == Key.N) await NewPrivateTab();

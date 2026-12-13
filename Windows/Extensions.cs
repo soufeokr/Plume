@@ -7,12 +7,26 @@ using Microsoft.Web.WebView2.Core;
 namespace Plume;
 
 /// <summary>
-/// Extensions de navigateur (Chrome / Edge), installées depuis %AppData%\Plume\Extensions.
-/// Chaque sous-dossier contient une extension décompressée (avec son manifest.json).
+/// Extensions de navigateur (Chrome / Edge / Opera), installées depuis %AppData%\Plume\Extensions.
+/// Chaque sous-dossier contient une extension décompressée (avec son manifest.json). Les extensions
+/// ajoutées depuis Opera addons, le Chrome Web Store ou Edge Add-ons y sont déposées par ExtensionStore.
 /// </summary>
 public static class Extensions
 {
-    public record Info(string Id, string Name, string? PopupPage);
+    public sealed class Info
+    {
+        public string Id { get; init; } = "";
+        public string Name { get; init; } = "";
+        public string? PopupPage { get; init; }
+        public string? OptionsPage { get; init; }
+        public string Dir { get; init; } = "";
+        public string Version { get; init; } = "";
+        public string Description { get; init; } = "";
+        public string? IconPath { get; init; }
+        public bool IsEnabled { get; set; } = true;
+        /// <summary>uBlock Origin installé par Plume.</summary>
+        public bool IsBuiltIn { get; init; }
+    }
 
     public static string Folder => Path.Combine(Settings.Folder, "Extensions");
 
@@ -20,6 +34,9 @@ public static class Extensions
     static string IndexFile => Path.Combine(Settings.Folder, "extensions.json");
 
     public static List<Info> Loaded { get; } = new();
+
+    /// <summary>La liste a changé (installation, suppression, activation).</summary>
+    public static event Action? Changed;
 
     static Task? _loading;
 
@@ -79,7 +96,7 @@ public static class Extensions
                     catch (Exception ex) { UBlock.Status = "refusé par Edge : " + ex.Message; index.Remove(dir); continue; }
                     index[dir] = ext.Id;
                 }
-                Loaded.Add(new Info(ext.Id, ext.Name, ReadPopupPage(dir)));
+                Loaded.Add(Describe(dir, ext));
             }
 
             WriteIndex(index);
@@ -88,6 +105,133 @@ public static class Extensions
         {
             Debug.WriteLine(ex);
         }
+        Changed?.Invoke();
+    }
+
+    /// <summary>Informations affichées pour une extension (nom traduit, version, description, icône…).</summary>
+    static Info Describe(string dir, CoreWebView2BrowserExtension ext)
+    {
+        JsonNode? manifest = null;
+        try { manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "manifest.json"))); } catch { }
+
+        string name = Localize(dir, manifest, (string?)manifest?["name"]) ;
+        if (string.IsNullOrWhiteSpace(name)) name = ext.Name;
+        string? icon = null;
+        try
+        {
+            var icons = manifest?["icons"] as JsonObject;
+            var best = icons?
+                .Select(kv => (Size: int.TryParse(kv.Key, out var n) ? n : 0, Path: (string?)kv.Value))
+                .Where(i => i.Path != null)
+                .OrderBy(i => Math.Abs(i.Size - 48)).FirstOrDefault();
+            if (best?.Path is { } relative)
+            {
+                var full = Path.GetFullPath(Path.Combine(dir, relative.TrimStart('/')));
+                if (full.StartsWith(Path.GetFullPath(dir), StringComparison.OrdinalIgnoreCase) && File.Exists(full)) icon = full;
+            }
+        }
+        catch { }
+
+        string? options = null;
+        try
+        {
+            options = (string?)(manifest?["options_ui"]?["page"] ?? manifest?["options_page"]);
+            options = string.IsNullOrWhiteSpace(options) ? null : options.TrimStart('/');
+        }
+        catch { }
+
+        bool enabled = true;
+        try { enabled = ext.IsEnabled; } catch { }
+
+        return new Info
+        {
+            Id = ext.Id,
+            Name = name,
+            PopupPage = ReadPopupPage(manifest),
+            OptionsPage = options,
+            Dir = dir,
+            Version = (string?)manifest?["version"] ?? "",
+            Description = Localize(dir, manifest, (string?)manifest?["description"]),
+            IconPath = icon,
+            IsEnabled = enabled,
+            IsBuiltIn = UBlock.IsOwnFolder(dir),
+        };
+    }
+
+    /// <summary>Remplace « __MSG_nom__ » par le texte traduit (_locales/fr, puis la langue par défaut).</summary>
+    public static string Localize(string dir, JsonNode? manifest, string? text)
+    {
+        if (string.IsNullOrEmpty(text) || !text.StartsWith("__MSG_") || !text.EndsWith("__")) return text ?? "";
+        var key = text[6..^2];
+        var locales = new List<string> { "fr", "fr_FR" };
+        if ((string?)manifest?["default_locale"] is { } def) locales.Add(def);
+        locales.Add("en");
+        foreach (var locale in locales)
+        {
+            try
+            {
+                var file = Path.Combine(dir, "_locales", locale, "messages.json");
+                if (!File.Exists(file)) continue;
+                var messages = JsonNode.Parse(File.ReadAllText(file)) as JsonObject;
+                var entry = messages?.FirstOrDefault(kv => kv.Key.Equals(key, StringComparison.OrdinalIgnoreCase)).Value;
+                if ((string?)entry?["message"] is { Length: > 0 } message) return message;
+            }
+            catch { }
+        }
+        return key;
+    }
+
+    /// <summary>Installe (ou met à jour) l'extension d'un dossier déjà approuvé par l'utilisateur.</summary>
+    public static async Task<Info> InstallAsync(CoreWebView2Profile profile, string dir)
+    {
+        await (_loading ?? Task.CompletedTask);
+        var index = ReadIndex();
+        if (index.TryGetValue(dir, out var oldId) && oldId != Refused)
+        {
+            var old = (await profile.GetBrowserExtensionsAsync()).FirstOrDefault(e => e.Id == oldId);
+            if (old != null) await TryAsync(old.RemoveAsync());
+            Loaded.RemoveAll(i => i.Id == oldId);
+        }
+        var ext = await profile.AddBrowserExtensionAsync(dir);
+        index[dir] = ext.Id;
+        WriteIndex(index);
+        var info = Describe(dir, ext);
+        Loaded.RemoveAll(i => i.Id == ext.Id);
+        Loaded.Add(info);
+        Changed?.Invoke();
+        return info;
+    }
+
+    public static async Task SetEnabledAsync(CoreWebView2Profile profile, Info info, bool enabled)
+    {
+        var ext = (await profile.GetBrowserExtensionsAsync()).FirstOrDefault(e => e.Id == info.Id);
+        if (ext == null) return;
+        await ext.EnableAsync(enabled);
+        info.IsEnabled = enabled;
+        Changed?.Invoke();
+    }
+
+    /// <summary>Désinstalle l'extension et supprime son dossier (uBlock Origin : désactivé dans les réglages).</summary>
+    public static async Task RemoveAsync(CoreWebView2Profile profile, Info info)
+    {
+        var ext = (await profile.GetBrowserExtensionsAsync()).FirstOrDefault(e => e.Id == info.Id);
+        if (ext != null) await TryAsync(ext.RemoveAsync());
+        if (info.IsBuiltIn)
+        {
+            App.Settings.UBlockOrigin = false;
+            App.Settings.Save();
+        }
+        var index = ReadIndex();
+        index.Remove(info.Dir);
+        WriteIndex(index);
+        try
+        {
+            if (Path.GetFullPath(info.Dir).StartsWith(Path.GetFullPath(Folder), StringComparison.OrdinalIgnoreCase) && Directory.Exists(info.Dir))
+                Directory.Delete(info.Dir, true);
+        }
+        catch { /* encore utilisé : sera retiré au prochain démarrage */ }
+        Loaded.Remove(info);
+        Changed?.Invoke();
     }
 
     /// <summary>La version de uBlock Origin dans le dossier n'est plus celle installée dans le profil.</summary>
@@ -120,8 +264,8 @@ public static class Extensions
         try
         {
             var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "manifest.json")));
-            var declared = (string?)manifest?["name"];
-            if (!string.IsNullOrWhiteSpace(declared) && !declared.StartsWith("__MSG_")) name = declared;
+            var declared = Localize(dir, manifest, (string?)manifest?["name"]);
+            if (!string.IsNullOrWhiteSpace(declared)) name = declared;
         }
         catch { }
         return System.Windows.MessageBox.Show(
@@ -134,11 +278,10 @@ public static class Extensions
     }
 
     /// <summary>Page affichée quand on clique sur l'icône de l'extension (manifest : action.default_popup).</summary>
-    static string? ReadPopupPage(string dir)
+    static string? ReadPopupPage(JsonNode? manifest)
     {
         try
         {
-            var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(dir, "manifest.json")));
             var popup = (string?)(manifest?["action"]?["default_popup"] ?? manifest?["browser_action"]?["default_popup"]);
             return string.IsNullOrWhiteSpace(popup) ? null : popup.TrimStart('/');
         }

@@ -27,6 +27,19 @@ public class FlyoutWindow : Window
 
     /// <summary>Moment où la fenêtre a été masquée (sert à ignorer le clic qui la referme).</summary>
     public DateTime HiddenAt { get; private set; } = DateTime.MinValue;
+
+    /// <summary>Largeur choisie en tirant le bord droit (0 = largeur de départ).</summary>
+    public double UserWidth { get; set; }
+
+    /// <summary>
+    /// Range la fenêtre. Si elle a le focus, on le rend d'abord à la fenêtre principale : sinon Windows le donne
+    /// à une autre application, qui passe devant Plume (Plume semblait se réduire).
+    /// </summary>
+    public new void Hide()
+    {
+        if (IsActive && Owner is { IsVisible: true } owner) owner.Activate();
+        base.Hide();
+    }
     DateTime _shownAt = DateTime.MinValue;
     public bool IsPinned => _pinned;
     public bool IsExpanded => _expanded;
@@ -92,8 +105,7 @@ public class FlyoutWindow : Window
         {
             if (e.ButtonState != MouseButtonState.Pressed) return;
             if (_resizable && e.ClickCount == 2) { ToggleExpanded(); return; }
-            if (_expanded) return; // agrandie : on ne la déplace pas
-            try { DragMove(); } catch { }
+            // Panneau ancré contre la barre latérale (comme Opera GX) : il ne se déplace pas
         };
 
         var divider = new Border { Height = 1 };
@@ -142,20 +154,11 @@ public class FlyoutWindow : Window
             SizeChanged += (_, _) =>
             {
                 // Seul un glissement à la souris compte (pas un recalcul de place par Plume)
-                if (_internalChange || !IsLoaded || !IsVisible || Mouse.LeftButton != MouseButtonState.Pressed) return;
-                _userLayout = true;
-                if (_expanded)
-                {
-                    _expanded = false;
-                    UpdateExpandButton();
-                }
-                SetPinned(true);
-            };
-            LocationChanged += (_, _) =>
-            {
                 if (_internalChange || !IsLoaded || !IsVisible || _expanded || Mouse.LeftButton != MouseButtonState.Pressed) return;
+                // Seule la largeur se choisit : on remet le panneau contre la barre, sur toute la hauteur
                 _userLayout = true;
-                SetPinned(true);
+                UserWidth = ActualWidth;
+                if (Area != null) Dispatcher.BeginInvoke(new Action(() => PlaceOver(Area)), System.Windows.Threading.DispatcherPriority.Background);
             };
         }
     }
@@ -227,11 +230,16 @@ public class FlyoutWindow : Window
                 Width = Math.Max(MinWidth, area.ActualWidth - margin * 2);
                 Height = Math.Max(MinHeight, area.ActualHeight - margin * 2);
             }
-            else if (!_userLayout)
+            else
             {
-                Left = topLeft.X + margin;
-                Top = topLeft.Y + margin;
-                MaxHeight = Math.Max(300, area.ActualHeight - margin * 2);
+                // Ancré contre la barre latérale, sur toute la hauteur de la page (comme les panneaux d'Opera GX)
+                MaxHeight = double.PositiveInfinity;
+                MinHeight = Math.Min(MinHeight, Math.Max(100, area.ActualHeight));
+                Left = topLeft.X;
+                Top = topLeft.Y;
+                Height = Math.Max(100, area.ActualHeight);
+                if (UserWidth > 0) Width = UserWidth;
+                Width = Math.Min(Width, Math.Max(MinWidth, area.ActualWidth - 40));
             }
         }
         finally { _internalChange = before; }

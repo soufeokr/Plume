@@ -47,10 +47,11 @@ public partial class MainWindow
             var p = info;
             var badge = new Border
             {
-                Width = 18, Height = 18, CornerRadius = new CornerRadius(5),
+                Width = 18, Height = 18, CornerRadius = new CornerRadius(5), ClipToBounds = true,
                 Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(p.Color)),
                 Child = new TextBlock { Text = p.Letter, Foreground = Brushes.White, FontSize = 10.5, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
             };
+            ServiceIcons.Apply(badge, p.Url); // vrai logo du service
             var count = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(5, 0, 5, 0), Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
             count.SetResourceReference(Border.BackgroundProperty, "Accent");
             count.Child = new TextBlock { FontSize = 10.5, FontWeight = FontWeights.Bold };

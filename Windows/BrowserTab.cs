@@ -275,14 +275,20 @@ public partial class BrowserTab
     /// <summary>
     /// Liste réduite (icône seule) ou déployée (icône, titre et bouton fermer).
     /// </summary>
+    /// <summary>Onglets en haut de la fenêtre (comme Opera GX) plutôt que dans la barre de gauche.</summary>
+    public static bool Horizontal { get; set; }
+
     public void SetCompact(bool compact)
     {
+        // En haut : toujours le titre (sauf onglet épinglé)
+        if (Horizontal) compact = false;
         // Onglet épinglé : toujours son icône seule
         compact |= IsPinned;
         _compact = compact;
-        Header.Width = compact ? 40 : double.NaN;
-        Header.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
-        Header.Margin = compact ? new Thickness(0, 1, 0, 1) : new Thickness(6, 1, 6, 1);
+        Header.Width = compact ? 40 : Horizontal ? 210 : double.NaN;
+        Header.Height = Horizontal ? 32 : 36;
+        Header.HorizontalAlignment = compact ? HorizontalAlignment.Center : Horizontal ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
+        Header.Margin = Horizontal ? new Thickness(2, 4, 2, 4) : compact ? new Thickness(0, 1, 0, 1) : new Thickness(6, 1, 6, 1);
         _row.Margin = compact ? new Thickness(11, 0, 0, 0) : new Thickness(10, 0, 4, 0);
         _iconBox.Margin = compact ? new Thickness(0) : new Thickness(0, 0, 9, 0);
         _title.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;

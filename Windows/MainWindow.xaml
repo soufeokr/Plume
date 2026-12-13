@@ -20,13 +20,23 @@
     <Border x:Name="RootBorder" BorderBrush="{DynamicResource Border}" BorderThickness="1">
         <Grid>
             <Grid.RowDefinitions>
+                <RowDefinition x:Name="TopTabRow" Height="0"/>
                 <RowDefinition x:Name="ToolRow" Height="46"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
 
+            <!-- ===== Onglets en haut, comme Opera GX (MainWindow.TopTabs.cs) ===== -->
+            <Border x:Name="TopTabBar" Grid.Row="0" Background="{DynamicResource BgDeep}" Visibility="Collapsed">
+                <DockPanel>
+                    <Border x:Name="TopCaptionHost" DockPanel.Dock="Right"/>
+                    <Border x:Name="TopLogoHost" DockPanel.Dock="Left" Width="48"/>
+                    <Border x:Name="TopTabHost"/>
+                </DockPanel>
+            </Border>
+
             <!-- ===== Barre d'outils + boutons de fenêtre ===== -->
-            <Border Grid.Row="0" Background="{DynamicResource BgPanel}">
+            <Border Grid.Row="1" Background="{DynamicResource BgPanel}">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
@@ -169,7 +179,7 @@
                         </Popup>
                     </StackPanel>
 
-                    <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Top"
+                    <StackPanel x:Name="CaptionButtons" Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Top"
                                 WindowChrome.IsHitTestVisibleInChrome="True">
                         <Button Style="{StaticResource CaptionButton}" Height="46" Click="Minimize_Click">
                             <Path Style="{StaticResource IcoSm}" Data="{StaticResource I_Min}"/>
@@ -186,7 +196,7 @@
             </Border>
 
             <!-- ===== Barre des favoris : logos seuls (MainWindow.Favorites.cs) ===== -->
-            <Border x:Name="FavBar" Grid.Row="1" Background="{DynamicResource BgPanel}"
+            <Border x:Name="FavBar" Grid.Row="2" Background="{DynamicResource BgPanel}"
                     BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" Padding="10,0,10,6"
                     SizeChanged="FavBar_SizeChanged">
                 <Border.ContextMenu>
@@ -202,8 +212,8 @@
                 </DockPanel>
             </Border>
 
-            <!-- ===== Onglets à gauche, page à droite ===== -->
-            <Grid Grid.Row="2">
+            <!-- ===== Barre latérale à gauche, page à droite ===== -->
+            <Grid Grid.Row="3">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition x:Name="TabsCol" Width="48"/>
                                         <ColumnDefinition Width="*"/>

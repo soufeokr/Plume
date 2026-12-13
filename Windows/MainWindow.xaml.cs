@@ -71,6 +71,7 @@ public partial class MainWindow : Window
         AdBlocker.Init();
         ApplyThemeVisuals();
         ThemeManager.Changed += OnThemeChanged;
+        InitTopTabs();
         InitTabs();
         InitMenu();
         RenderSidebarPanels();

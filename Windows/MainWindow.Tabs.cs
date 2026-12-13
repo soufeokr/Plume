@@ -65,7 +65,9 @@ public partial class MainWindow
     {
         CloseTabPopup();
         bool pinned = App.Settings.TabsPinned;
+        if (BrowserTab.Horizontal) pinned = false; // onglets en haut : la barre de gauche reste étroite (outils)
         TabsCol.Width = new GridLength(_fullscreen ? 0 : pinned ? TabsWidth : CompactTabsWidth);
+        TopTabRow.Height = new GridLength(BrowserTab.Horizontal && !_fullscreen ? 40 : 0);
         TabBar.Visibility = _fullscreen ? Visibility.Collapsed : Visibility.Visible;
         TabResizer.Visibility = pinned ? Visibility.Visible : Visibility.Collapsed;
         MoveTabPanel(TabAreaHost);
@@ -148,7 +150,7 @@ public partial class MainWindow
 
     void TabArea_MouseEnter(object sender, MouseEventArgs e)
     {
-        if (App.Settings.TabsPinned || _fullscreen) return;
+        if (App.Settings.TabsPinned || _fullscreen || BrowserTab.Horizontal) return;
         _tabOpenTimer.Start();
     }
 
@@ -366,7 +368,8 @@ public partial class MainWindow
             var child = (FrameworkElement)panel.Children[i];
             if (child == tab.Header) continue;
             var box = child.TransformToAncestor(panel).TransformBounds(new Rect(child.RenderSize));
-            if (box.Contains(p) || (!tab.IsPinned && p.Y >= box.Top && p.Y <= box.Bottom))
+            bool across = BrowserTab.Horizontal ? p.X >= box.Left && p.X <= box.Right : p.Y >= box.Top && p.Y <= box.Bottom;
+            if (box.Contains(p) || (!tab.IsPinned && across))
             {
                 MoveTab(tab, offset + i);
                 return;
@@ -375,8 +378,9 @@ public partial class MainWindow
         // Au-dessus du premier ou sous le dernier
         if (!tab.IsPinned && panel.Children.Count > 0)
         {
-            if (p.Y < 0) MoveTab(tab, offset);
-            else if (p.Y > panel.ActualHeight) MoveTab(tab, offset + panel.Children.Count - 1);
+            double along = BrowserTab.Horizontal ? p.X : p.Y, length = BrowserTab.Horizontal ? panel.ActualWidth : panel.ActualHeight;
+            if (along < 0) MoveTab(tab, offset);
+            else if (along > length) MoveTab(tab, offset + panel.Children.Count - 1);
         }
     }
 

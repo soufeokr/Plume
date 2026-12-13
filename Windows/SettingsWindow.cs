@@ -173,7 +173,10 @@ public class SettingsWindow : Window
         Section("", "Apparence",
             Card(
                 Row("Thème", "Couleurs de Plume, de son logo et de la page de nouvel onglet.", themes, stacked: true),
-                Row("Liste des onglets", "À gauche de la fenêtre. Réduite, elle n'affiche que les icônes et se déploie quand la souris s'en approche.",
+                Row("Position des onglets", "En haut comme Opera GX (la barre de gauche garde les outils), ou à gauche comme Brave. Après redémarrage de Plume.",
+                    Chips(new[] { ("top", "En haut"), ("left", "À gauche") },
+                        s.TabsOnTop ? "top" : "left", key => { s.TabsOnTop = key == "top"; s.Save(); }), stacked: true),
+                Row("Liste des onglets à gauche", "Quand les onglets sont à gauche : réduite aux icônes, elle se déploie quand la souris s'en approche.",
                     Chips(new[] { ("hover", "Se déploie au survol"), ("pinned", "Toujours ouverte") },
                         s.TabsPinned ? "pinned" : "hover", key => { s.TabsPinned = key == "pinned"; s.Save(); _main.ApplyTabLayout(); }), stacked: true),
                 Row("Barre des favoris", "Sous la barre d'adresse (Ctrl+Maj+B). Ajoute un favori avec l'étoile (Ctrl+D).",

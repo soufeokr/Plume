@@ -136,11 +136,13 @@ public sealed class GxPlayerPanel : DockPanel
             Text = service.Letter, Foreground = Brushes.White, FontWeight = FontWeights.Bold, FontSize = size * 0.5,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
         };
-        return new Border
+        var badge = new Border
         {
-            Width = size, Height = size, CornerRadius = new CornerRadius(size * 0.28), Child = text,
+            Width = size, Height = size, CornerRadius = new CornerRadius(size * 0.28), Child = text, ClipToBounds = true,
             Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(service.Color)),
         };
+        ServiceIcons.Apply(badge, service.Url); // vrai logo du service, dès qu'il est disponible
+        return badge;
     }
 
     void ShowServiceMenu()

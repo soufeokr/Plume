@@ -43,7 +43,7 @@ public partial class MainWindow
                     Math.Max(380, App.Settings.MusicWinWidth), Math.Max(500, App.Settings.MusicWinHeight), resizable: true);
                 break;
             case "downloads":
-                fly = new FlyoutWindow(this, "Téléchargements", "I_Download", new DownloadsPanel(_downloads), 400, 520);
+                fly = new FlyoutWindow(this, "Téléchargements", "I_Download", new DownloadsPanel(_downloads), 400, 520, resizable: true);
                 break;
             case "cleaner":
                 fly = new FlyoutWindow(this, "GX Cleaner", "I_Broom",
@@ -137,7 +137,7 @@ public partial class MainWindow
     void FollowPinnedFlyouts()
     {
         foreach (var fly in _flyouts.Values)
-            if (fly.IsVisible && fly.IsPinned) fly.PlaceOver(WebHost);
+            if (fly.IsVisible) fly.PlaceOver(WebHost);
     }
 
     // ───────── Téléchargements ─────────

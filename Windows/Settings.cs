@@ -108,6 +108,8 @@ public class Settings
     /// et la liste se déploie quand la souris passe dessus.
     /// </summary>
     public bool TabsPinned { get; set; } = false;
+    /// <summary>Onglets en haut (comme Opera GX) ; sinon à gauche, comme Brave. Pris en compte au redémarrage.</summary>
+    public bool TabsOnTop { get; set; } = true;
 
     /// <summary>Largeur de la liste des onglets déployée (réglable en tirant son bord droit).</summary>
     public double TabsWidth { get; set; } = 250;

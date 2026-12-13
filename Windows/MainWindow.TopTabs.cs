@@ -1,0 +1,81 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Shell;
+
+namespace Plume;
+
+/// <summary>
+/// Disposition d'Opera GX : onglets en haut de la fenêtre, barre latérale étroite à gauche avec les outils
+/// (Music Player, téléchargements, GX Cleaner, GX Control, messageries) et les Paramètres en bas.
+/// </summary>
+public partial class MainWindow
+{
+    /// <summary>Appelé une fois au démarrage, avant la création des onglets.</summary>
+    void InitTopTabs()
+    {
+        AddSidebarSettingsButton();
+        BrowserTab.Horizontal = App.Settings.TabsOnTop;
+        if (!BrowserTab.Horizontal) return;
+
+        TopTabBar.Visibility = Visibility.Visible;
+        PinTabsButton.Visibility = Visibility.Collapsed;
+
+        // Boutons de fenêtre dans la rangée des onglets
+        if (CaptionButtons.Parent is Panel captionParent) captionParent.Children.Remove(CaptionButtons);
+        foreach (var child in CaptionButtons.Children.OfType<Button>()) child.Height = 40;
+        TopCaptionHost.Child = CaptionButtons;
+
+        // Onglets épinglés et liste des onglets : en ligne
+        TabPanel.Children.Remove(PinnedStrip);
+        TabPanel.Children.Remove(PinnedSeparator);
+        TabPanel.Children.Remove(TabScroll);
+        PinnedStrip.Margin = new Thickness(4, 0, 0, 0);
+        PinnedStrip.VerticalAlignment = VerticalAlignment.Center;
+        TabScroll.HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden;
+        TabScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+        if (TabScroll.Content is StackPanel inner) inner.Orientation = Orientation.Horizontal;
+        TabStrip.Orientation = Orientation.Horizontal;
+        TabStrip.Margin = new Thickness(2, 0, 2, 0);
+        NewTabButton.Width = 34;
+        NewTabButton.Height = 30;
+        NewTabButton.Margin = new Thickness(2, 5, 8, 5);
+        NewTabButton.HorizontalContentAlignment = HorizontalAlignment.Center;
+        NewTabLabel.Visibility = NewTabShortcut.Visibility = Visibility.Collapsed;
+        WindowChrome.SetIsHitTestVisibleInChrome(NewTabButton, true);
+        TabScroll.PreviewMouseWheel += (_, e) =>
+        {
+            TabScroll.ScrollToHorizontalOffset(TabScroll.HorizontalOffset - e.Delta);
+            e.Handled = true;
+        };
+
+        var row = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(PinnedStrip, Dock.Left);
+        row.Children.Add(PinnedStrip);
+        row.Children.Add(TabScroll);
+        TopTabHost.Child = row;
+
+        // La rangée des onglets sert de barre de titre (on y déplace la fenêtre)
+        WindowChrome.SetWindowChrome(this, new WindowChrome
+        {
+            CaptionHeight = 40, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false,
+        });
+    }
+
+    void AddSidebarSettingsButton()
+    {
+        var icon = Ui.Icon("I_Settings", "IcoSm");
+        icon.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "TextDim");
+        var button = new Button
+        {
+            Content = icon, Height = 40, Width = 40, ToolTip = "Paramètres", Margin = new Thickness(0, 4, 0, 8),
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom,
+        };
+        button.SetResourceReference(StyleProperty, "FlatButton");
+        button.Click += (_, _) => OpenSettings();
+        DockPanel.SetDock(button, Dock.Bottom);
+        // Avant le dernier élément (la liste des onglets, qui remplit le reste)
+        TabPanel.Children.Insert(Math.Max(0, TabPanel.Children.Count - 1), button);
+    }
+}

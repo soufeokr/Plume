@@ -8,6 +8,7 @@ Légende : ✅ présent dans Plume · 🆕 ajouté avec cette analyse · ≈ rep
 · ✖ pas encore repris · ⛔ volontairement exclu.
 
 Rien de cette passe n'a encore été essayé sur Windows : seule la compilation est vérifiée.
+Depuis, Plume est passé sur le moteur Chromium (voir §9).
 
 Sources : pages « features » d'opera.com/gx, documentation officielle des GX Mods
 (github.com/opera-gaming/gxmods), tests et revues de presse.
@@ -82,7 +83,7 @@ on installe un mod à partir de son fichier `.crx` ou `.zip`, ou d'un dossier co
 | Split Screen | Deux onglets côte à côte | 🆕 |
 | Tab Traces | Les 5 onglets récents surlignés | 🆕 |
 | Recherche dans les onglets | Ctrl+Espace | ✅ |
-| Video Popout | Vidéo dans une fenêtre flottante toujours au-dessus | 🆕 (bouton « Détacher la vidéo » sur les vidéos ; repose sur l'image dans l'image du moteur Edge WebView2 : si elle n'y est pas disponible, le bouton n'apparaît pas) |
+| Video Popout | Vidéo dans une fenêtre flottante toujours au-dessus | 🆕 (bouton « Détacher la vidéo » sur les vidéos ; repose sur l'image dans l'image du moteur : si elle n'y est pas disponible, le bouton n'apparaît pas) |
 | Speed Dial | Page de démarrage avec raccourcis | 🆕 (tuiles modifiables, fond d'écran) |
 | Rouvrir l'onglet fermé, onglets épinglés, onglet privé | — | ✅ |
 
@@ -112,10 +113,25 @@ on installe un mod à partir de son fichier `.crx` ou `.zip`, ou d'un dossier co
 GX Corner (jeux, sorties, promos), GX Games, Release Calendar, Game Deals, Game Trailers, Browser Games,
 tuiles sponsorisées du Speed Dial, liens d'affiliation : ⛔ tout retiré, comme demandé.
 
-## 9. Plume Chromium
+## 9. Moteur : Chromium, comme Opera GX
 
-Cette passe vise l'édition principale (WebView2, avec les extensions). Plume Chromium (CefSharp) garde
-ses fonctions actuelles ; les nouveautés pourront y être portées ensuite.
+Opera GX embarque son propre Chromium. Depuis cette version, Plume aussi (CEF, via CefSharp) : la version Edge
+WebView2 n'existe plus. Ce que ce changement a coûté ou changé :
+
+| Fonction de l'ancienne version | Avec Chromium |
+|---|---|
+| Extensions (uBlock Origin, Opera addons, Chrome Web Store, page de gestion) | ⛔ impossibles avec CefSharp dans une fenêtre WPF ; remplacées par le bloqueur intégré, le bloqueur YouTube et le masquage des emplacements de pub |
+| Connexions aux sites | à refaire une fois (le profil Edge ne se transfère pas) ; favoris, réglages, session et historique de Plume sont gardés |
+| Identité Windows (paquet msix, regroupement dans le Gestionnaire des tâches) | ✅ plus besoin : tous les processus du moteur sont Plume.exe |
+| SmartScreen, prévention du pistage d'Edge | ⛔ propres à Edge ; le bloqueur et la Global Privacy Control restent |
+| Barre de recherche de la page (Ctrl+F) | ✅ barre de Plume |
+| Menu du clic droit dans les pages | ✅ menu de Plume (liens, images, texte, champs, page) |
+| Sons des pages (icône haut-parleur, pause du Music Player, musique d'ambiance) | ✅ vérifiés toutes les 2 secondes |
+| Mise en veille des onglets | ✅ gel de la page (DevTools) au lieu de la mise en veille d'Edge |
+| Mémoire par onglet (GX Control) | ≈ mémoire JavaScript de la page, plus petite que celle du processus |
+| Fenêtres de connexion (pop-ups) | ≈ ouvertes dans un onglet : quelques connexions « par fenêtre » peuvent ne pas revenir à la page d'origine |
+| Video Popout | ≈ dépend de l'image dans l'image de CEF, non vérifiée |
+| Taille | environ 500 Mo (moteur compris) au lieu de 70 Mo |
 
 ## 10. Où trouver chaque fonction dans Plume
 

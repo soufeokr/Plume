@@ -2,7 +2,7 @@
 
 # Plume, un navigateur léger pour Windows et Android
 
-Plume utilise le moteur web déjà installé sur l'appareil (Edge WebView2 sur Windows, WebView Chrome sur Android). Il n'embarque donc pas de moteur et reste très petit.
+Sur Windows, Plume embarque son propre moteur **Chromium** (CEF, via CefSharp), comme Opera GX : il ne dépend pas d'Edge. Sur Android, il utilise la WebView Chrome du téléphone.
 
 ## Fonctions
 
@@ -15,11 +15,10 @@ Plume utilise le moteur web déjà installé sur l'appareil (Edge WebView2 sur W
 | Onglets inactifs | Mis en veille après 5 min, déchargés de la mémoire après 15 min | Mis en pause |
 | Session | Onglets rouverts au démarrage, sans moteur web tant qu'on ne les ouvre pas | Pareil |
 | Bloqueur de pubs | Listes EasyList, EasyPrivacy et Liste FR (filtres d'adresse et d'apparence, comme uBlock Origin), désactivable par site | Par domaine, désactivable par site |
-| Protection anti-pistage | Mode « Strict » d'Edge en plus | – |
 | Favoris | Barre des favoris sous la barre d'adresse : logos des sites | Panneau qui glisse depuis la gauche |
 | Mode sombre | Thème sombre des sites, avec option pour tout assombrir | Option « Assombrir tous les sites » |
 | Pop-ups | Bloquées sauf si tu as cliqué ; pop-ups publicitaires bloquées même après un clic | Bloquées sauf si tu as cliqué |
-| Sites dangereux | Protection SmartScreen de Microsoft | Navigation sécurisée de Google |
+| Sites dangereux | – | Navigation sécurisée de Google |
 | Plein écran vidéo | ✓ | ✓ |
 | Téléchargements | ✓ | ✓ (dossier Téléchargements) |
 | Plume Music | Bibliothèque YouTube Music / Spotify / Deezer importée (playlists, likes, artistes), lecteur léger, fenêtre agrandissable ; ancien lecteur web en option | – |
@@ -33,18 +32,17 @@ Plume utilise le moteur web déjà installé sur l'appareil (Edge WebView2 sur W
 
 ### Ce qu'il faut installer (gratuit)
 - **Visual Studio 2022 Community**, avec la charge de travail « Développement .NET Desktop »
-- Le composant **WebView2** est déjà présent sur Windows 10 et 11
 
 ### Lancer Plume
 1. Ouvre `Windows/Plume.csproj` dans Visual Studio.
-2. Appuie sur **F5**. Visual Studio télécharge tout seul le paquet WebView2 au premier lancement.
+2. Appuie sur **F5**. Visual Studio télécharge tout seul le moteur Chromium (paquet CefSharp) au premier lancement.
 
-### Créer l'exécutable
+### Créer le dossier de Plume
 Dans un terminal ouvert dans le dossier `Windows` :
 ```
-dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true
+dotnet publish -c Release -r win-x64 --self-contained true -o publish
 ```
-Le fichier `Plume.exe` se trouve dans `bin/Release/net8.0-windows/win-x64/publish/`. Il a besoin du runtime .NET 8 Desktop, que Windows propose d'installer si besoin. Pour un .exe qui fonctionne partout sans rien installer, remplace `false` par `true` (fichier plus gros, environ 70 Mo).
+Le dossier `publish` contient `Plume.exe` et le moteur Chromium (environ 500 Mo, rien à installer). Garde tous ces fichiers ensemble. La version publiée sur la page Releases (`Plume-…-windows-x64.zip`) est ce même dossier.
 
 ### Raccourcis clavier
 | Touche | Action |
@@ -72,7 +70,7 @@ Le fichier `Plume.exe` se trouve dans `bin/Release/net8.0-windows/win-x64/publis
 | Ctrl+J | Téléchargements |
 | Ctrl+Maj+K | GX Cleaner |
 | Ctrl+Maj+G | GX Control |
-| Ctrl+Maj+E | Extensions (page de gestion) |
+| Ctrl+P | Imprimer |
 | Ctrl+H | Historique (avec Fake My History) |
 | Ctrl+Maj+O | Favoris (panneau de la barre latérale) |
 | F12 | Panic Button : tout cacher derrière un site sage ; F12 à nouveau pour revenir |
@@ -107,19 +105,16 @@ Plume est fait pour consommer peu de mémoire vive :
 
 Les deux délais se règlent dans **Paramètres → Performances**.
 
-### Extensions (Opera addons, Chrome Web Store, Edge Add-ons)
-Ouvre une extension sur **addons.opera.com**, le **Chrome Web Store** ou **Edge Add-ons** : un bouton **« Ajouter à Plume »** apparaît à côté de la barre d'adresse. Plume télécharge le paquet officiel de la boutique, affiche les autorisations demandées, puis l'installe après ton accord. **Ctrl+Maj+E** (ou menu ≡ → Extensions) ouvre la page de gestion : une carte par extension, avec interrupteur, Options et Supprimer. Les extensions tournent dans le moteur Edge WebView2 : certaines (surtout les anciennes « Manifest V2 ») peuvent refuser de s'installer.
+### Moteur Chromium
+Plume embarque Chromium (CEF), comme Opera GX. Tous ses processus (pages, GPU, réseau…) sont `Plume.exe` lui-même : le Gestionnaire des tâches les range sous **Plume**. Ses données sont dans `%AppData%\Plume\Chromium`.
 
-### Plume Chromium (essai)
-Une deuxième édition, **Plume Chromium**, embarque son propre moteur Chromium (CEF, via CefSharp), comme Opera GX, au lieu du moteur Edge WebView2 de Windows. Fichier `Plume-Chromium-…-x64.zip` de la page Releases : décompresse-le où tu veux et lance `PlumeChromium.exe`. Tous ses processus (pages, GPU, réseau…) sont ce même programme : le Gestionnaire des tâches les range sous **Plume**.
-
-Elle partage avec Plume les réglages, le thème, le bloqueur et les **favoris**, mais pas les connexions (profil séparé). Elle a : onglets en haut, barre d'adresse, barre des favoris (Ctrl+D), **historique** (Ctrl+H), **téléchargements** (Ctrl+J), **GX Control** (limiteurs de RAM, de réseau et de CPU, Hot Tabs Killer), **GX Cleaner**, **Music Player** avec commandes au survol et pause automatique, messageries dans la barre latérale, **Paramètres**, recherche dans la page (Ctrl+F), zoom, impression, rouvrir l'onglet fermé. Pas d'extensions : le mode d'affichage de CefSharp dans une fenêtre WPF ne les prend pas en charge. Elle ne se met pas à jour toute seule.
+Pas d'extensions : CefSharp (affichage dans une fenêtre WPF) ne fait pas tourner les extensions Chrome. Le bloqueur intégré, le bloqueur de pubs YouTube et le masquage des emplacements de pub les remplacent.
 
 ### Mettre à jour Plume
-**Paramètres → Mises à jour → Rechercher une mise à jour** : Plume interroge lui-même la dernière Release du dépôt, télécharge le zip, remplace ses fichiers (Plume.exe devient Plume.exe.old, supprimé au démarrage suivant) puis redémarre. Rien à ouvrir sur GitHub. Si une étape échoue, les anciens fichiers sont remis en place. Chaque push sur `main` publie une Release (`v0.0.<n°>`), un tag `v1.2.3` publie cette version. Plume doit se trouver dans un dossier où tu peux écrire (pas `Program Files`) ; une copie lancée depuis Visual Studio ne se met pas à jour. Un jeton GitHub en lecture seule est facultatif (utile seulement si le dépôt devient privé).
+**Paramètres → Mises à jour → Rechercher une mise à jour** : Plume interroge lui-même la dernière Release du dépôt, télécharge le zip, remplace ses fichiers (les anciens deviennent .old et sont supprimés au démarrage suivant) puis redémarre. Rien à ouvrir sur GitHub. Si une étape échoue, les anciens fichiers sont remis en place. Chaque push sur `main` publie une Release (`v0.0.<n°>`), un tag `v1.2.3` publie cette version. Plume doit se trouver dans un dossier où tu peux écrire (pas `Program Files`) ; une copie lancée depuis Visual Studio ne se met pas à jour. Un jeton GitHub en lecture seule est facultatif (utile seulement si le dépôt devient privé).
 
 ### Paramètres
-Le **menu ≡** → **Paramètres** (ou **Ctrl+,**) ouvre les Paramètres : démarrage et page d'accueil, moteur de recherche, thème et apparence, confidentialité (HTTPS, bloqueur, effacement des données), mise en veille des onglets, musique, extensions. Chaque changement s'applique tout de suite.
+Le **menu ≡** → **Paramètres** (ou **Ctrl+,**) ouvre les Paramètres : démarrage et page d'accueil, moteur de recherche, thème et apparence, confidentialité (HTTPS, bloqueur, effacement des données), mise en veille des onglets, musique. Chaque changement s'applique tout de suite.
 
 ### Thèmes
 Le **menu ≡** → **Thèmes** ouvre le choix du thème, comme sur Opera GX. Le changement est immédiat : interface, menus, page de nouvel onglet, logo de la barre d'outils et icône de la barre des tâches. Le thème **Nacre** est clair, les autres sont sombres.
@@ -127,26 +122,10 @@ Le **menu ≡** → **Thèmes** ouvre le choix du thème, comme sur Opera GX. Le
 ### Sécurité et vie privée
 - **Cadenas** à gauche de l'adresse : connexion chiffrée ou non. Un clic affiche les infos du site, le nombre de pubs et pop-ups bloquées, et permet de **supprimer les cookies du site**.
 - **HTTPS automatique** : une adresse en `http://` est ouverte en `https://`. Si le site ne le permet pas, Plume affiche un avertissement avec le choix de continuer en HTTP (pour ce site, jusqu'à la fermeture de Plume). Les appareils du réseau de la maison (`localhost`, box, imprimante : adresses `192.168.…`, `10.…`, noms en `.local` ou `.lan`) restent en HTTP ; une adresse IP publique passe en HTTPS comme un nom de domaine. Les onglets privés ont leur propre liste de sites autorisés en HTTP.
-- **Onglets privés** (menu ≡, ou Ctrl+Maj+N) : historique, cookies et cache effacés à la fermeture, pas d'extensions, jamais enregistrés dans la session.
+- **Onglets privés** (menu ≡, ou Ctrl+Maj+N) : historique, cookies et cache gardés en mémoire seulement et oubliés à la fermeture du dernier onglet privé, jamais enregistrés dans la session.
 - **Menu ≡ → Effacer les données de navigation** (ou Ctrl+Maj+Suppr) : effacer l'historique, les cookies et le cache (dernière heure, 24 heures ou tout), ou tout effacer à chaque fermeture (les onglets ouverts ne sont alors pas gardés pour le lancement suivant).
-- **SmartScreen** : les sites d'hameçonnage et les téléchargements malveillants connus sont bloqués.
 - Les pop-ups ouvertes sans clic sont bloquées (y compris dans le panneau Musique), et le code tapé ou collé dans la barre d'adresse ou le nouvel onglet (`javascript:`…) n'est jamais exécuté.
 - Les pages internes de Plume (nouvel onglet, avertissement HTTPS) ne s'ouvrent que depuis Plume : un site ne peut ni y envoyer, ni les afficher dans un cadre.
-- **Extensions** (dossier `%AppData%\Plume\Extensions`) : une extension peut lire toutes les pages visitées, donc Plume demande ton accord avant d'installer un nouveau dossier. Si tu refuses, il ne redemande plus ; pour changer d'avis, retire le dossier, relance Plume, puis remets-le.
-
-### Gestionnaire des tâches et menu Démarrer
-Sans précaution, Windows range les processus du moteur web dans un groupe séparé « Gestionnaire WebView2 ». Pour qu'ils apparaissent sous **Plume**, Plume se déclare auprès de Windows comme une application (identité de paquet), au **premier lancement** :
-1. il crée un certificat propre à ton PC et signe avec le petit paquet `Plume-identity.msix` (fourni à côté de `Plume.exe`), puis **détruit la clé privée** : ce certificat ne pourra jamais rien signer d'autre ;
-2. Windows demande **une seule fois** l'autorisation administrateur, pour approuver ce certificat. La demande vient de « Windows PowerShell » (éditeur vérifié : Microsoft), qui n'approuve que le certificat que Plume vient de créer (même empreinte, sujet `CN=Plume`, sans clé privée) ;
-3. le paquet est enregistré : il pointe vers le dossier de Plume, rien n'est copié ni installé ailleurs.
-
-Le regroupement s'applique **au lancement suivant**. Plume apparaît alors aussi dans le menu Démarrer, et la barre des tâches comme le Gestionnaire des tâches affichent **son logo** dans la bonne taille. Windows lit ce logo dans le dossier `Assets\` et le fichier `resources.pri` placés à côté de `Plume.exe` : garde-les avec lui.
-
-Si tu **déplaces** le dossier de Plume, il se réenregistre tout seul, sans nouvelle demande. Si une **mise à jour** change le paquet (logo, nom…), Plume le signe à nouveau et l'autorisation est redemandée une fois. Dans ces deux cas, l'ancien enregistrement est remplacé **à la fermeture de Plume** : le retirer pendant que Plume tourne le fermerait. Les changements s'appliquent au lancement suivant.
-
-Si tu refuses l'autorisation, Plume ne la redemande plus et fonctionne normalement (réglage `IdentityDeclined` dans `settings.json`). Ce qui s'est passé est noté dans `%AppData%\Plume\identite.txt`.
-
-Pour tout retirer : désinstaller « Plume » depuis le menu Démarrer, puis supprimer le certificat « Plume – identité Windows » dans `certlm.msc` → Personnes autorisées → Certificats.
 
 ### Music Player (comme Opera GX)
 L'icône **♪** de la barre latérale (ou **Ctrl+Maj+M**) ouvre le **Music Player** : choisis ton service (Spotify, Apple Music, YouTube Music, Deezer, Tidal ou SoundCloud), connecte-toi une fois, et il joue pendant que tu navigues. Le menu ▾ en haut change de service. **Survole l'icône ♪** pour les commandes rapides (pochette, titre, précédent / lecture / suivant). Il se **met en pause quand une vidéo joue dans un onglet** puis reprend, et répond aux **touches multimédia** du clavier. Les pubs sont bloquées comme dans les onglets. Le bouton ⏻ ferme le lecteur et rend sa mémoire.
@@ -155,7 +134,7 @@ L'icône **♪** de la barre latérale (ou **Ctrl+Maj+M**) ouvre le **Music Play
 WhatsApp, Discord, Telegram (et au choix Messenger, Instagram, X, Bluesky, Twitch, Slack dans Paramètres → Barre latérale) s'ouvrent au-dessus de la page, restent connectées et affichent le nombre de messages non lus.
 
 ### Vie privée
-Pas de pub, pas de jeux, rien envoyé à Plume. En plus du bloqueur (uBlock Origin) et de la prévention du pistage stricte : **Global Privacy Control** et « Ne pas me suivre » envoyés aux sites, **liens nettoyés** (utm_…, fbclid, gclid… retirés), **adresse IP locale masquée** à WebRTC, et **SmartScreen désactivé par défaut** (il envoie les adresses visitées à Microsoft ; réactivable dans les Paramètres).
+Pas de pub, pas de jeux, rien envoyé à Plume ni à Microsoft. En plus du bloqueur : **Global Privacy Control** et « Ne pas me suivre » envoyés aux sites, **liens nettoyés** (utm_…, fbclid, gclid… retirés) et **adresse IP locale masquée** à WebRTC.
 
 ### Outils
 **Ctrl+Espace** : rechercher dans les onglets ouverts. **Ctrl+Maj+S** : capture de la page (copiée et enregistrée dans Images\Plume).
@@ -188,18 +167,13 @@ L'analyse complète d'Opera GX, fonction par fonction, est dans [docs/OPERA-GX.m
 
 **Page de démarrage (Speed Dial).** Raccourcis à ajouter (« + »), retirer (×) et réordonner (glisser-déposer), fonds animés (Aurore, Synthwave, Particules) ou fixes, ou ta propre image ou vidéo.
 
-**Barre latérale.** Espaces de travail (Workspaces) en haut, chacun avec ses onglets (clic droit : renommer, icône, supprimer), puis Music Player, GX Control, GX Cleaner, Téléchargements, messageries, Historique, Favoris, Extensions et Shaders.
+**Barre latérale.** Espaces de travail (Workspaces) en haut, chacun avec ses onglets (clic droit : renommer, icône, supprimer), puis Music Player, GX Control, GX Cleaner, Téléchargements, messageries, Historique, Favoris et Shaders.
 
 **Onglets.** Clic droit sur un onglet : écran partagé avec l'onglet affiché (Split Screen), déplacer vers un autre espace, îlot d'onglets (replier, retirer, fermer), émoji à la place de l'icône. Les liens ouverts depuis une page la rejoignent dans un îlot de couleur (Tab Islands). Un point marque les derniers onglets vus (Tab Traces).
 
 **Panic Button (F12)**, **Fake My History** (bouton « Redeem my soul » de l'Historique, ou automatique après 14 jours sans Plume), **Video Popout** (bouton « Détacher la vidéo » en haut des vidéos), **Shaders** (filtres sur tous les sites), **économiseur de batterie** (sur batterie : onglets endormis plus vite, fonds animés et musique arrêtés), **écran de démarrage** animé.
 
 Exclus volontairement : GX Corner, jeux, promos et tuiles sponsorisées ; VPN, Flow, Aria et portefeuille crypto, qui passent par les serveurs d'Opera.
-
-### uBlock Origin
-Au premier lancement, Plume télécharge **uBlock Origin** depuis sa page GitHub officielle et l'installe comme extension (dans `%AppData%\Plume\Extensions\uBlock0`), puis le met à jour chaque semaine. Il s'ajoute au bloqueur intégré. Son état est affiché dans le menu du bouclier, où on peut aussi le désactiver. Son panneau s'ouvre depuis le bouton Extensions.
-
-**À savoir :** uBlock Origin complet est une extension de l'ancienne génération (Manifest V2), que Microsoft retire d'Edge. Plume demande au moteur de la tolérer, mais selon la version de WebView2 installée, elle peut être refusée : le menu du bouclier affiche alors « refusé par Edge ». Dans ce cas, mets `"UBlockEdition": "lite"` dans `settings.json` pour utiliser uBlock Origin Lite, qui bloque un peu moins finement.
 
 ### Réglages avancés
 Les Paramètres couvrent l'essentiel. Le fichier `%AppData%\Plume\settings.json` (bouton **Ouvrir settings.json** dans Paramètres → À propos) contient aussi :
@@ -313,22 +287,22 @@ logo/
   plume-mark.svg         la plume seule, sans fond
   plume-logo-512.png     logo en PNG
   make-icons.ps1         régénère toutes les icônes à partir des SVG
-  make-package-assets.ps1  logos du paquet d'identité, dans toutes les tailles
 Windows/
   MainWindow.xaml(.cs)   interface, onglets, raccourcis
   MainWindow.Tabs.cs     onglets à gauche (survol, épinglés, glisser-déposer, clic droit)
   MainWindow.Favorites.cs  barre des favoris
   MainWindow.Menu.cs     menu principal (≡)
   SettingsWindow.cs      fenêtre Paramètres
-  MainWindow.Music.cs    ancien lecteur web (onglet « Lecteur web » de Plume Music)
-  Music/                 Plume Music : PlumeMusicPanel (fenêtre), MusicPlayer + music-player.html (lecture),
-                         SpotifyProvider, YouTubeProvider, DeezerProvider (import), OAuthTools, MusicHttp (jetons chiffrés)
+  MainWindow.Music.cs    Music Player (+ GxPlayerPanel.cs, WebPanelView.cs pour les pages des panneaux)
+  Engine.cs              moteur Chromium (CEF) : démarrage, requêtes, pop-ups, téléchargements, effacement des données
+  MainWindow.GxPlus.cs, MainWindow.Workspaces.cs, MainWindow.Sidebar.cs, MainWindow.Panic.cs
+                         fonctions d'Opera GX (Easy Setup, sons, espaces de travail, îlots, Panic Button…)
+  GxMods.cs, GxSound.cs, GxPage.cs, StartPage.cs, EasySetupPanel.cs  GX Mods, sons et musique, shaders, Speed Dial
   MainWindow.Gx.cs       fenêtres flottantes, téléchargements, GX Cleaner, GX Control
   FlyoutWindow.cs        fenêtre flottante
   DownloadManager.cs     téléchargements (+ DownloadsPanel.cs)
   CleanerPanel.cs        GX Cleaner
   GxEngine.cs            mesures et limiteurs (+ ControlPanel.cs)
-  UBlock.cs              téléchargement de uBlock Origin
   Icons.xaml, GxStyles.xaml  icônes vectorielles et styles GX
   Native.cs, Ui.cs       appels Windows, petits outils d'interface
   MainWindow.Theme.cs    choix du thème
@@ -337,12 +311,8 @@ Windows/
   Logo.cs                logo vectoriel aux couleurs du thème
   MainWindow.Android.cs  bouton « Plume sur Android »
   AndroidPhone.cs        copie de l'APK sur le téléphone par câble USB
-  PackageIdentity.cs     identité Windows (regroupement dans le Gestionnaire des tâches)
-  AppxSigner.cs          signature du paquet d'identité
-  Package/               paquet d'identité (manifeste et logos)
-  identity-priconfig.xml index des logos (resources.pri, copié avec Assets\ à côté de Plume.exe)
-  app.manifest           relie Plume.exe à son paquet d'identité
-  BrowserTab.cs          un onglet : vue web, bloqueur, icône, mise en veille
+  app.manifest           compatibilité Windows 10 et 11
+  BrowserTab.cs          un onglet : page Chromium, HTTPS automatique, icône, mise en veille
   AdBlocker.cs           bloqueur : listes de filtres (adresse et apparence)
   BrowserTab.Cosmetic.cs filtres d'apparence appliqués à la page
   Settings.cs            réglages (settings.json)

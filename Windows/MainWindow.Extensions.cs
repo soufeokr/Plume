@@ -34,6 +34,10 @@ public partial class MainWindow
                 $"Ajouter « {package.Name} » à Plume ?\n\n" +
                 $"Source : {item.StoreName}" + (package.Version != "" ? $" · version {package.Version}" : "") + "\n\n" +
                 "Cette extension pourra :\n" + ExtensionStore.DescribePermissions(package.Permissions) + "\n\n" +
+                (package.ManifestVersion < 3
+                    ? "⚠ C'est une ancienne extension (Manifest V2). Le moteur Edge de Plume ne les accepte presque plus : " +
+                      "elle risque de ne pas s'installer ou de ne pas fonctionner. Cherche une version plus récente si possible.\n\n"
+                    : "") +
                 "Installe seulement les extensions en qui tu as confiance.",
                 "Ajouter une extension – Plume", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.Yes);
             if (answer != MessageBoxResult.Yes) { ExtensionStore.Discard(package); return; }

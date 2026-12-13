@@ -92,6 +92,7 @@ public partial class MainWindow : Window
             };
             // Un seul environnement partagé par tous les onglets = un seul processus navigateur
             _env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Settings.Folder, "WebData"), options);
+            try { ExtensionStore.BrowserVersion = _env.BrowserVersionString; } catch { }
         }
         catch (WebView2RuntimeNotFoundException)
         {
@@ -698,7 +699,7 @@ public partial class MainWindow : Window
 
     // ───────────────────────── Raccourcis clavier ─────────────────────────
 
-    async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+    void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         var ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         var shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
@@ -708,18 +709,18 @@ public partial class MainWindow : Window
         var ch = ctrl ? KeyChar(key) : '\0';
 
         bool handled = true;
-        if (ctrl && shift && key == Key.M) await ToggleMusicPanel();
+        if (ctrl && shift && key == Key.M) _ = ToggleMusicPanel();
         else if (ctrl && shift && key == Key.G) ToggleFlyout("control");
         else if (ctrl && shift && key == Key.E) OpenExtensionsWindow();
         else if (ctrl && shift && key == Key.K) ToggleFlyout("cleaner");
         else if (ctrl && !shift && key == Key.J) ToggleFlyout("downloads");
-        else if (ctrl && shift && key == Key.N) await NewPrivateTab();
+        else if (ctrl && shift && key == Key.N) _ = NewPrivateTab();
         else if (ctrl && shift && key == Key.Delete) ShowClearDataMenu();
-        else if (ctrl && shift && key == Key.T) await ReopenClosedTab();
+        else if (ctrl && shift && key == Key.T) _ = ReopenClosedTab();
         else if (ctrl && shift && key == Key.B) ToggleFavoritesBar();
         else if (ctrl && ch == ',') OpenSettings();
-        else if (ctrl && key == Key.T) await NewTab(HomeUrl());
-        else if (ctrl && key == Key.F) await OpenFindBar();
+        else if (ctrl && key == Key.T) _ = NewTab(HomeUrl());
+        else if (ctrl && key == Key.F) _ = OpenFindBar();
         else if (ctrl && (key == Key.Add || ch is '+' or '=')) ChangeZoom(+1);
         else if (ctrl && (key == Key.Subtract || ch == '-')) ChangeZoom(-1);
         else if (ctrl && (key == Key.D0 || key == Key.NumPad0)) ResetZoom();
@@ -730,7 +731,7 @@ public partial class MainWindow : Window
         else if (ctrl && shift && key is Key.PageUp or Key.PageDown) MoveActiveTab(key == Key.PageUp ? -1 : 1);
         else if (ctrl && !shift && key >= Key.D1 && key <= Key.D9) SelectTabByNumber(key - Key.D0);
         else if (ctrl && !shift && key >= Key.NumPad1 && key <= Key.NumPad9) SelectTabByNumber(key - Key.NumPad0);
-        else if (ctrl && key == Key.D) await ToggleFavorite();
+        else if (ctrl && key == Key.D) _ = ToggleFavorite();
         else if (key == Key.F5 || (ctrl && key == Key.R)) _active?.Reload();
         else if (alt && key == Key.Left) _active?.WebView.CoreWebView2?.GoBack();
         else if (alt && key == Key.Right) _active?.WebView.CoreWebView2?.GoForward();

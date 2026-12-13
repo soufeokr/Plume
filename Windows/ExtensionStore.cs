@@ -19,6 +19,9 @@ public static class ExtensionStore
         public string FolderName => Store + "-" + Regex.Replace(Id, "[^A-Za-z0-9_.-]", "_");
     }
 
+    /// <summary>Version du moteur Edge WebView2 (renseignée au démarrage) : la boutique Chrome sert la version compatible.</summary>
+    public static string BrowserVersion { get; set; } = "131.0.6778.86";
+
     public const string OperaAddons = "https://addons.opera.com/fr/extensions/";
     public const string ChromeStore = "https://chromewebstore.google.com/";
 
@@ -43,7 +46,7 @@ public static class ExtensionStore
 
         if (host == "addons.opera.com")
         {
-            var m = Regex.Match(path, @"/extensions/details/([A-Za-z0-9_\-]+)");
+            var m = Regex.Match(path, @"extensions/details/([^/?#]+)", RegexOptions.IgnoreCase);
             if (m.Success)
                 return new StoreItem("opera", m.Groups[1].Value, $"https://addons.opera.com/extensions/download/{m.Groups[1].Value}/");
         }
@@ -52,7 +55,7 @@ public static class ExtensionStore
             var m = Regex.Match(path, @"/detail/(?:[^/]+/)?([a-p]{32})(?:/|$)");
             if (m.Success)
                 return new StoreItem("chrome", m.Groups[1].Value,
-                    "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=131.0.6778.86" +
+                    "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=" + Uri.EscapeDataString(CleanVersion(BrowserVersion)) +
                     $"&acceptformat=crx2,crx3&x=id%3D{m.Groups[1].Value}%26installsource%3Dondemand%26uc");
         }
         else if (host == "microsoftedge.microsoft.com")
@@ -65,8 +68,15 @@ public static class ExtensionStore
         return null;
     }
 
+    /// <summary>« 131.0.2903.70 (canal) » → « 131.0.2903.70 ».</summary>
+    static string CleanVersion(string v)
+    {
+        var m = Regex.Match(v ?? "", @"\d+(\.\d+){1,3}");
+        return m.Success ? m.Value : "131.0.6778.86";
+    }
+
     /// <summary>Contenu d'un paquet téléchargé, prêt à être installé.</summary>
-    public sealed record Package(string Folder, string Name, string Version, IReadOnlyList<string> Permissions);
+    public sealed record Package(string Folder, string Name, string Version, IReadOnlyList<string> Permissions, int ManifestVersion);
 
     /// <summary>Télécharge et décompresse l'extension dans un dossier temporaire (rien n'est encore installé).</summary>
     public static async Task<Package> DownloadAsync(StoreItem item, CancellationToken ct = default)
@@ -90,6 +100,15 @@ public static class ExtensionStore
         using (var archive = new ZipArchive(new MemoryStream(zip)))
             archive.ExtractToDirectory(temp, true); // refuse les chemins qui sortent du dossier
 
+        // Dossiers ajoutés par la boutique (_metadata : signature) : le chargeur d'extensions décompressées les refuse
+        foreach (var dir in Directory.GetDirectories(temp))
+        {
+            var name = Path.GetFileName(dir);
+            if ((name.StartsWith('_') && name != "_locales") || name == "__MACOSX") TryDelete(dir);
+        }
+        foreach (var file in Directory.GetFiles(temp))
+            if (Path.GetFileName(file).StartsWith('_')) try { File.Delete(file); } catch { }
+
         var manifestFile = Path.Combine(temp, "manifest.json");
         if (!File.Exists(manifestFile)) { TryDelete(temp); throw new InvalidOperationException("Ce paquet n'est pas une extension (manifest.json absent)."); }
         var manifest = JsonNode.Parse(File.ReadAllText(manifestFile));
@@ -102,7 +121,8 @@ public static class ExtensionStore
         return new Package(temp,
             Extensions.Localize(temp, manifest, (string?)manifest?["name"]) is { Length: > 0 } n ? n : item.Id,
             (string?)manifest?["version"] ?? "",
-            permissions.Distinct().ToList());
+            permissions.Distinct().ToList(),
+            (int?)manifest?["manifest_version"] ?? 3);
     }
 
     /// <summary>Déplace le paquet dans le dossier des extensions (remplace une version précédente).</summary>

@@ -62,6 +62,23 @@ public sealed class YtmClient
         return cookies.Any(c => c.Name is "__Secure-3PAPISID" or "SAPISID");
     }
 
+    /// <summary>Client sans compte : sert à la recherche (rien de personnel n'est lu ni envoyé).</summary>
+    public static async Task<YtmClient> CreateAnonymousAsync(CancellationToken ct)
+    {
+        var client = new YtmClient("", "");
+        await client.LoadVisitorAsync(ct);
+        return client;
+    }
+
+    /// <summary>Recherche de titres sur YouTube Music (filtre « Titres », comme dans l'application).</summary>
+    public async Task<List<MusicTrack>> SearchSongsAsync(string query, CancellationToken ct)
+    {
+        using var doc = await PostAsync("search", new() { ["query"] = query, ["params"] = "EgWKAQIIAWoMEA4QChADEAQQCRAF" }, "", ct);
+        var tracks = Songs(doc.RootElement);
+        if (tracks.Count == 0) Dump("search", doc);
+        return tracks;
+    }
+
     public static async Task<YtmClient> CreateAsync(CancellationToken ct)
     {
         var cookies = await MusicCookies.GetAsync(Origin);
@@ -93,11 +110,11 @@ public sealed class YtmClient
         request.Headers.TryAddWithoutValidation("Referer", Origin + "/");
         request.Headers.TryAddWithoutValidation("X-Origin", Origin);
         request.Headers.TryAddWithoutValidation("X-Goog-AuthUser", "0");
-        request.Headers.TryAddWithoutValidation("Cookie", _cookie);
+        if (_cookie != "") request.Headers.TryAddWithoutValidation("Cookie", _cookie);
         if (_visitor != "") request.Headers.TryAddWithoutValidation("X-Goog-Visitor-Id", _visitor);
         if (json != null)
         {
-            request.Headers.TryAddWithoutValidation("Authorization", Authorization());
+            if (_sapisid != "") request.Headers.TryAddWithoutValidation("Authorization", Authorization());
             request.Content = new StringContent(json, Encoding.UTF8, "application/json");
         }
         return request;
@@ -315,7 +332,8 @@ public sealed class YtmClient
             Title = title,
             Artist = artist,
             Album = album,
-            DurationSec = ParseDuration(FixedText(item)),
+            DurationSec = ParseDuration(FixedText(item)) is > 0 and var fixedDuration ? fixedDuration
+                : FlexRuns(item, 1).Select(r => ParseDuration(r.S("text"))).LastOrDefault(d => d > 0),
             Cover = Thumbnail(item),
         };
     }
@@ -376,7 +394,7 @@ public sealed class YtmClient
 
     static int ParseDuration(string text)
     {
-        if (text == "") return 0;
+        if (text == "" || !text.Contains(':')) return 0;
         int seconds = 0;
         foreach (var part in text.Trim().Split(':'))
         {

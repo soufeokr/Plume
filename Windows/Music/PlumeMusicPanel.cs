@@ -77,7 +77,7 @@ public sealed class MusicRow : INotifyPropertyChanged
 /// YouTube Music, Spotify ou Deezer), lecteur, et — en option — l'ancien lecteur web.
 /// Tout est dessiné par Plume : pas de page web chargée pour parcourir sa bibliothèque.
 /// </summary>
-public sealed class PlumeMusicPanel : Grid
+public sealed partial class PlumeMusicPanel : Grid
 {
     // ───── Services ─────
     readonly MusicProviders _providers = new();
@@ -115,11 +115,9 @@ public sealed class PlumeMusicPanel : Grid
     readonly TextBlock _subTitle = Ui.Text("", 13, "TextMain", weight: FontWeights.SemiBold);
     readonly Button _backButton;
     readonly Button _cancelButton;
-    Button _modeLibrary = null!, _modeWeb = null!, _ecoButton = null!;
     bool _videoNeeded;
 
     // Barre de lecture
-    readonly Border _nowPlaying = new() { Visibility = Visibility.Collapsed, BorderThickness = new Thickness(0, 1, 0, 0) };
     readonly TextBlock _title = Ui.Text("", 13, "TextMain", weight: FontWeights.SemiBold);
     readonly TextBlock _artist = Ui.Text("", 11.5, "TextDim");
     readonly Slider _seek = new() { Minimum = 0, Maximum = 1, IsMoveToPointEnabled = true };
@@ -136,7 +134,6 @@ public sealed class PlumeMusicPanel : Grid
     readonly TextBlock _queueCount = Ui.Text("", 11.5, "TextDim");
     List<MusicRow> _queueRows = new();
     List<MusicTrack>? _queueSource;
-    Button _queueButton = null!;
 
     // Pochette du titre en cours
     readonly Border _coverBox = new() { Width = 54, Height = 54, CornerRadius = new CornerRadius(8), ClipToBounds = true, Margin = new Thickness(0, 0, 12, 0), Visibility = Visibility.Collapsed };
@@ -160,42 +157,63 @@ public sealed class PlumeMusicPanel : Grid
         _cancelButton = Ui.TextButton("Annuler", "GhostButton", (_, _) => _cts?.Cancel());
         _cancelButton.Visibility = Visibility.Collapsed;
         _cancelButton.Height = 26;
-        _playButton = GlyphButton("", "Lecture / pause", () => _player.TogglePause(), 40);
-        _shuffleButton = GlyphButton("", "Lecture aléatoire", ToggleShuffle, 32);
+        _playButton = new Button { ToolTip = "Lecture / pause (Espace)" };
+        _playButton.Click += (_, _) => _player.TogglePause();
+        _shuffleButton = Ui.IconButton("I_Shuffle", "Lecture aléatoire", (_, _) => ToggleShuffle(), 44);
+        _repeatButton = Ui.IconButton("I_Repeat", "Répéter", (_, _) => ToggleRepeat(), 44);
+        _pageBack = Ui.IconButton("I_ChevronDown", "Retour", (_, _) => GoBack(), 34);
+        _miniPlay = Ui.IconButton("I_Play", "Lecture / pause", (_, _) => _player.TogglePause(), 36);
 
+        // Haut : titre de la page ; vidéo YouTube ; pages ; mini-lecteur ; barre Accueil / Rechercher / Bibliothèque
+        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        var modeBar = BuildModeBar();
-        SetRow(modeBar, 0);
+        var top = BuildTopBar();
+        SetRow(top, 0);
+        SetRow(_videoSlot, 1);
 
         BuildLibrary();
         _webHost.Child = webPanel;
-        var content = new Grid();
-        content.Children.Add(_library);
-        content.Children.Add(_webHost);
+        _homeView.Content = _home;
         BuildQueueView();
-        content.Children.Add(_queueView);
-        SetRow(content, 1);
+        _pages.Children.Add(_homeView);
+        _pages.Children.Add(BuildSearchView());
+        _pages.Children.Add(_library);
+        _pages.Children.Add(BuildNowView());
+        _pages.Children.Add(_queueView);
+        _pages.Children.Add(_webHost);
+        SetRow(_pages, 2);
 
-        BuildNowPlaying();
-        SetRow(_nowPlaying, 2);
+        var mini = BuildMini();
+        SetRow(mini, 3);
+        _nav = BuildNavBar();
+        SetRow(_nav, 4);
 
-        Children.Add(modeBar);
-        Children.Add(content);
-        Children.Add(_nowPlaying);
+        Children.Add(top);
+        Children.Add(_videoSlot);
+        Children.Add(_pages);
+        Children.Add(mini);
+        Children.Add(_nav);
+
+        // Espace : lecture / pause (sauf dans un champ de texte)
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Space && e.OriginalSource is not TextBox && _player.Current != null) { _player.TogglePause(); e.Handled = true; }
+        };
 
         _player.Changed += OnPlayerChanged;
         _player.Progress += OnProgress;
         _player.Notice += message => { _status.Text = message; };
-        _player.VideoNeeded += needed => { _videoNeeded = needed; UpdateVideoSlot(); };
+        _player.VideoNeeded += needed => { _videoNeeded = needed; UpdateVideoSlot(); if (needed) _coverBox.Visibility = Visibility.Collapsed; };
         SizeChanged += (_, _) => UpdateVideoSlot();
 
-        SetMode(App.Settings.MusicMode == "web", notify: false);
         var saved = App.Settings.MusicLibService;
         SelectService(saved is "spotify" or "deezer" ? saved : "youtube");
-        UpdateEcoButton();
+        Navigate(Page.Home);
+        SetMode(App.Settings.MusicMode == "web", notify: false);
     }
 
     /// <summary>Ferme le lecteur de Plume Music (libère la mémoire).</summary>
@@ -203,43 +221,15 @@ public sealed class PlumeMusicPanel : Grid
 
     // ═════════════════ Barre du haut ═════════════════
 
-    UIElement BuildModeBar()
-    {
-        _modeLibrary = ModeButton("Bibliothèque", () => SetMode(false));
-        _modeWeb = ModeButton("Lecteur web", () => SetMode(true));
-        _modeWeb.ToolTip = "Les sites complets (YouTube Music, Deezer, Spotify) : plus lourd, mais tout y est";
-        _ecoButton = Ui.TextButton("", "GhostButton", (_, _) => ToggleSaver());
-        _ecoButton.Height = 28;
-
-        var left = new StackPanel { Orientation = Orientation.Horizontal };
-        left.Children.Add(_modeLibrary);
-        left.Children.Add(_modeWeb);
-
-        var bar = new Grid { Margin = new Thickness(10, 8, 10, 6) };
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        bar.Children.Add(left);
-        SetColumn(_ecoButton, 1);
-        bar.Children.Add(_ecoButton);
-        return bar;
-    }
-
-    static Button ModeButton(string text, Action click)
-    {
-        var button = Ui.TextButton(text, "GhostButton", (_, _) => click());
-        button.Height = 28;
-        button.Margin = new Thickness(0, 0, 6, 0);
-        return button;
-    }
-
     void SetMode(bool web, bool notify = true)
     {
         WebMode = web;
-        _library.Visibility = web ? Visibility.Collapsed : Visibility.Visible;
+        foreach (UIElement child in _pages.Children) if (child != _webHost) child.Visibility = Visibility.Collapsed;
         _webHost.Visibility = web ? Visibility.Visible : Visibility.Collapsed;
-        _modeLibrary.SetResourceReference(Control.ForegroundProperty, web ? "TextMain" : "Accent");
-        _modeWeb.SetResourceReference(Control.ForegroundProperty, web ? "Accent" : "TextMain");
-        _ecoButton.Visibility = web ? Visibility.Collapsed : Visibility.Visible;
+        _nav.Visibility = Visibility.Visible;
+        if (web) { _pageTitle.Text = "Lecteur web"; _pageBack.Visibility = Visibility.Collapsed; }
+        else Navigate(_page);
+        UpdateMini();
         if (!notify) return;
         App.Settings.MusicMode = web ? "web" : "library";
         App.Settings.Save();
@@ -252,20 +242,13 @@ public sealed class PlumeMusicPanel : Grid
         App.Settings.Save();
         UpdateEcoButton();
         ShowList();
+        if (_page == Page.Home) RenderHome();
         _coverUrl = "\u0000"; // force le rechargement de la pochette
         UpdateCover(_player.Current);
         RefreshQueue(true);
     }
 
-    void UpdateEcoButton()
-    {
-        bool saver = App.Settings.MusicDataSaver;
-        _ecoButton.Content = saver ? "Éco ✓" : "Images";
-        _ecoButton.SetResourceReference(Control.ForegroundProperty, saver ? "Accent" : "TextDim");
-        _ecoButton.ToolTip = saver
-            ? "Économie de données : pas de pochettes. Cliquer pour les afficher."
-            : "Pochettes affichées (petites images). Cliquer pour économiser des données.";
-    }
+    void UpdateEcoButton() { }
 
     // ═════════════════ Bibliothèque ═════════════════
 
@@ -873,93 +856,6 @@ public sealed class PlumeMusicPanel : Grid
 
     // ═════════════════ Lecteur ═════════════════
 
-    void BuildNowPlaying()
-    {
-        _nowPlaying.SetResourceReference(Border.BorderBrushProperty, "Border");
-        _nowPlaying.SetResourceReference(Border.BackgroundProperty, "BgPanel");
-
-        // Pochette, titre en cours, file d'attente et bouton Arrêter
-        var stop = Ui.IconButton("I_Close", "Arrêter la lecture (libère la mémoire)", (_, _) => _player.Shutdown(), 26);
-        _queueButton = Ui.IconButton("I_Menu", "Liste de lecture", (_, _) => ToggleQueue(), 30);
-        _queueButton.Margin = new Thickness(0, 0, 4, 0);
-        _coverBox.Child = _cover;
-        _coverBox.SetResourceReference(Border.BackgroundProperty, "BgInput");
-        _title.TextTrimming = TextTrimming.CharacterEllipsis;
-        _artist.TextTrimming = TextTrimming.CharacterEllipsis;
-        var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        titles.Children.Add(_title);
-        titles.Children.Add(_artist);
-        var head = new Grid { Margin = new Thickness(12, 10, 8, 0) };
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        head.Children.Add(_coverBox);
-        SetColumn(titles, 1);
-        head.Children.Add(titles);
-        SetColumn(_queueButton, 2);
-        head.Children.Add(_queueButton);
-        SetColumn(stop, 3);
-        head.Children.Add(stop);
-
-        // Barre de progression
-        _seek.PreviewMouseLeftButtonDown += (_, _) => _userSeeking = true;
-        _seek.PreviewMouseLeftButtonUp += (_, _) =>
-        {
-            _player.Seek(_seek.Value);
-            _userSeeking = false;
-        };
-        _seek.ValueChanged += (_, _) => { if (_userSeeking) _timeLeft.Text = Time(_seek.Value); };
-        var seekRow = new Grid { Margin = new Thickness(12, 4, 12, 0) };
-        seekRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        seekRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        seekRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        _timeLeft.Width = 40;
-        _timeRight.Width = 40;
-        _timeRight.TextAlignment = TextAlignment.Right;
-        _seek.Margin = new Thickness(6, 0, 6, 0);
-        seekRow.Children.Add(_timeLeft);
-        SetColumn(_seek, 1);
-        seekRow.Children.Add(_seek);
-        SetColumn(_timeRight, 2);
-        seekRow.Children.Add(_timeRight);
-
-        // Boutons
-        var previous = GlyphButton("", "Précédent", () => _ = _player.PreviousAsync(), 32);
-        var next = GlyphButton("", "Suivant", () => _ = _player.NextAsync(), 32);
-        var center = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
-        center.Children.Add(previous);
-        center.Children.Add(_playButton);
-        center.Children.Add(next);
-
-        var volume = new Slider { Minimum = 0, Maximum = 1, Value = _player.Volume, Width = 84, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center };
-        volume.ValueChanged += (_, e) => _player.SetVolume(e.NewValue);
-        volume.PreviewMouseLeftButtonUp += (_, _) => App.Settings.Save();
-        var volumeIcon = Ui.Icon("I_Volume", "IcoSm");
-        volumeIcon.Margin = new Thickness(0, 0, 6, 0);
-        var volumeBox = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-        volumeBox.Children.Add(volumeIcon);
-        volumeBox.Children.Add(volume);
-
-        var controls = new Grid { Margin = new Thickness(8, 2, 12, 8) };
-        for (int i = 0; i < 3; i++) controls.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        _shuffleButton.HorizontalAlignment = HorizontalAlignment.Left;
-        controls.Children.Add(_shuffleButton);
-        SetColumn(center, 1);
-        controls.Children.Add(center);
-        SetColumn(volumeBox, 2);
-        controls.Children.Add(volumeBox);
-
-        var stack = new StackPanel();
-        stack.Children.Add(_videoSlot);
-        stack.Children.Add(head);
-        stack.Children.Add(seekRow);
-        stack.Children.Add(controls);
-        _nowPlaying.Child = stack;
-        _playButton.Content = Ui.Icon("I_Play", "IcoSm");
-        UpdateShuffleButton();
-    }
-
     static Button GlyphButton(string glyph, string tooltip, Action click, double size)
     {
         var text = new TextBlock { Text = glyph, FontSize = size >= 40 ? 18 : 14, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
@@ -979,8 +875,7 @@ public sealed class PlumeMusicPanel : Grid
 
     void UpdateShuffleButton()
     {
-        if (_shuffleButton.Content is TextBlock text)
-            text.SetResourceReference(TextBlock.ForegroundProperty, _player.Shuffle ? "Accent" : "TextDim");
+        _shuffleButton.SetResourceReference(Control.ForegroundProperty, _player.Shuffle ? "Accent" : "TextDim");
         _shuffleButton.ToolTip = _player.Shuffle ? "Lecture aléatoire : activée" : "Lecture aléatoire : désactivée";
     }
 
@@ -996,12 +891,14 @@ public sealed class PlumeMusicPanel : Grid
     void OnPlayerChanged()
     {
         var current = _player.Current;
-        _nowPlaying.Visibility = current == null ? Visibility.Collapsed : Visibility.Visible;
         _title.Text = current?.Title ?? "";
         _artist.Text = current?.Artist ?? "";
-        _playButton.Content = null;
-        var icon = Ui.Icon(_player.Playing ? "I_Pause" : "I_Play", "IcoSm");
+        _nowSource.Text = current == null ? "" : ServiceName(current.Service) + (_player.Queue.Count > 1 ? $" · {_player.Index + 1} / {_player.Queue.Count}" : "");
+        var icon = Ui.Icon(_player.Playing ? "I_Pause" : "I_Play", "Ico");
+        icon.Margin = _player.Playing ? new Thickness(0) : new Thickness(3, 0, 0, 0);
         _playButton.Content = icon;
+        RememberRecent(current);
+        if (current == null && _page is Page.Now or Page.Queue) Navigate(_beforeNow);
         if (current == null)
         {
             _seek.Value = 0;
@@ -1013,9 +910,8 @@ public sealed class PlumeMusicPanel : Grid
             _timeRight.Text = Time(_player.Duration);
         }
         UpdateCover(current);
-        if (current == null) _queueView.Visibility = Visibility.Collapsed;
         RefreshQueue(false);
-        UpdateQueueButton();
+        UpdateMini();
         MarkPlaying();
         PlayingChanged?.Invoke();
     }
@@ -1028,13 +924,18 @@ public sealed class PlumeMusicPanel : Grid
         if (url == "")
         {
             _cover.Source = null;
+            _miniCover.Source = null;
             _coverBox.Visibility = Visibility.Collapsed;
+            UpdateMini();
             return;
         }
-        var image = await MusicImages.LoadAsync(url, 108);
+        var image = await MusicImages.LoadAsync(url, 480);
         if (_coverUrl != url) return; // un autre titre est passé entre-temps
         _cover.Source = image;
-        _coverBox.Visibility = image != null ? Visibility.Visible : Visibility.Collapsed;
+        _miniCover.Source = image;
+        // YouTube : la vidéo, affichée en haut, tient lieu de pochette
+        _coverBox.Visibility = image != null && !_videoNeeded ? Visibility.Visible : Visibility.Collapsed;
+        UpdateMini();
     }
 
     // ───────── File d'attente ─────────
@@ -1043,7 +944,7 @@ public sealed class PlumeMusicPanel : Grid
     {
         _queueView.SetResourceReference(Panel.BackgroundProperty, "BgDeep");
 
-        var close = Ui.TextButton("Fermer", "GhostButton", (_, _) => ToggleQueue());
+        var close = Ui.TextButton("Retour", "GhostButton", (_, _) => GoBack());
         close.Height = 26;
         var titles = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         titles.Children.Add(_queueTitle);
@@ -1074,20 +975,6 @@ public sealed class PlumeMusicPanel : Grid
         dock.Children.Add(_queueList);
         _queueView.Children.Add(dock);
     }
-
-    void ToggleQueue()
-    {
-        if (_queueView.Visibility == Visibility.Visible) _queueView.Visibility = Visibility.Collapsed;
-        else if (_player.Queue.Count > 0)
-        {
-            _queueView.Visibility = Visibility.Visible;
-            RefreshQueue(true);
-        }
-        UpdateQueueButton();
-    }
-
-    void UpdateQueueButton() =>
-        _queueButton.Opacity = _queueView.Visibility == Visibility.Visible ? 1 : 0.65;
 
     void RefreshQueue(bool force)
     {
@@ -1131,6 +1018,7 @@ public sealed class PlumeMusicPanel : Grid
             _timeLeft.Text = Time(_player.Position);
         }
         _timeRight.Text = Time(_player.Duration);
+        _miniProgress.Value = _player.Duration > 0 ? Math.Clamp(_player.Position / _player.Duration, 0, 1) : 0;
     }
 
     static string Time(double seconds)

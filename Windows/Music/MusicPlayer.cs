@@ -43,6 +43,8 @@ public sealed class MusicPlayer
     public double Position { get; private set; }
     public double Duration { get; private set; }
     public bool Shuffle { get; set; }
+    /// <summary>Répétition : 0 = non, 1 = toute la liste, 2 = le titre en cours.</summary>
+    public int Repeat { get; set; }
     public double Volume { get; private set; } = Math.Clamp(App.Settings.MusicVolume, 0, 1);
 
     /// <summary>Titre ou état lecture/pause modifié.</summary>
@@ -98,9 +100,10 @@ public sealed class MusicPlayer
     public async Task NextAsync(bool automatic = false)
     {
         if (Queue.Count == 0) return;
+        if (automatic && Repeat == 2 && _errorsInRow == 0) { await StartCurrentAsync(); return; }
         if (Index + 1 >= Queue.Count)
         {
-            if (automatic) { Playing = false; Changed?.Invoke(); return; }
+            if (automatic && Repeat != 1) { Playing = false; Changed?.Invoke(); return; }
             Index = 0;
         }
         else Index++;

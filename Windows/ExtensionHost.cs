@@ -34,6 +34,30 @@ public static class ExtensionHost
     static MainWindow? _main;
     static Grid? _layer;
     static readonly Dictionary<string, ChromiumWebBrowser> Backgrounds = new();
+    /// <summary>Navigateurs ouverts par Plume pour une extension (identifiant CEF → extension, contexte).</summary>
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<int, (ChromeExtension Ext, string Ctx)> PageBrowsers = new();
+
+    /// <summary>
+    /// Page HTML d'une extension demandée par un de ses navigateurs : servie avec l'API chrome.* insérée en tout premier,
+    /// avant le moindre script de l'extension (fil réseau du moteur).
+    /// </summary>
+    public static IResourceHandler? PageHandler(IBrowser? browser, string url)
+    {
+        if (browser == null || !PageBrowsers.TryGetValue(browser.Identifier, out var owner)) return null;
+        var baseUrl = BaseUrl(owner.Ext);
+        if (!url.StartsWith(baseUrl, StringComparison.OrdinalIgnoreCase)) return null;
+        var rel = url[baseUrl.Length..];
+        int q = rel.IndexOfAny(new[] { '?', '#' });
+        if (q >= 0) rel = rel[..q];
+        rel = Uri.UnescapeDataString(rel);
+        if (!rel.EndsWith(".html", StringComparison.OrdinalIgnoreCase) && !rel.EndsWith(".htm", StringComparison.OrdinalIgnoreCase)) return null;
+        var full = Path.GetFullPath(Path.Combine(owner.Ext.Folder, rel));
+        if (!full.StartsWith(Path.GetFullPath(owner.Ext.Folder), StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return null;
+        var html = File.ReadAllText(full);
+        var api = Regex.Replace(ApiScript(owner.Ext, owner.Ctx), "</(script)", "<\\/$1", RegexOptions.IgnoreCase);
+        var page = "<meta charset=\"utf-8\"><script>" + api + "</script>" + html;
+        return ResourceHandler.FromByteArray(Encoding.UTF8.GetBytes(page), "text/html");
+    }
     static readonly Dictionary<ChromiumWebBrowser, string> PageOwners = new(); // popups et pages d'options ouvertes hors onglet
     static readonly Dictionary<string, Dictionary<string, string>> ActionState = new();
 
@@ -174,7 +198,6 @@ public static class ExtensionHost
         var b = new ChromiumWebBrowser();
         b.RequestHandler = new PlumeRequestHandler();
         b.DownloadHandler = Engine.Downloads;
-        var script = ApiScript(ext, ctx);
         // Erreurs des pages d'extension dans le journal (pour comprendre ce qui manque à une extension)
         var logged = 0;
         b.ConsoleMessage += (_, e) =>
@@ -185,15 +208,16 @@ public static class ExtensionHost
             ChromeExtensions.Log($"[{ext.Id} {ctx}] {e.Level}: {msg} @ {e.Source}:{e.Line}");
         };
         b.LoadError += (_, e) => ChromeExtensions.Log($"[{ext.Id} {ctx}] chargement raté {e.ErrorCode} {e.FailedUrl}");
-        b.IsBrowserInitializedChanged += async (_, _) =>
+        b.IsBrowserInitializedChanged += (_, _) =>
         {
             if (!b.IsBrowserInitialized) return;
             try
             {
-                var client = b.GetDevToolsClient();
-                await Task.WhenAny(Engine.AddDocumentScriptAsync(client, script), Task.Delay(1500));
+                // L'API est insérée dans la page HTML elle-même au moment où elle est servie (voir PageHandler)
+                var id = b.GetBrowser().Identifier;
+                PageBrowsers[id] = (ext, ctx);
             }
-            catch { }
+            catch (Exception ex) { ChromeExtensions.Log($"[{ext.Id} {ctx}] enregistrement raté : {ex.Message}"); }
             try { b.LoadUrl(url); } catch { }
         };
         return b;

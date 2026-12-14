@@ -99,7 +99,20 @@ public static class Engine
     }
 
     static ISchemeHandlerFactory StartPageFactory() =>
-        new FolderSchemeHandlerFactory(StartPage.Folder, hostName: BrowserTab.StartHost, defaultPage: "start.html");
+        new PlumeSchemeFactory(new FolderSchemeHandlerFactory(StartPage.Folder, hostName: BrowserTab.StartHost, defaultPage: "start.html"));
+
+    /// <summary>Sert https://plume.local/ ; les pages d'extension ouvertes par Plume reçoivent l'API chrome.* en tête de page.</summary>
+    sealed class PlumeSchemeFactory : ISchemeHandlerFactory
+    {
+        readonly ISchemeHandlerFactory _inner;
+        public PlumeSchemeFactory(ISchemeHandlerFactory inner) => _inner = inner;
+        public IResourceHandler Create(IBrowser browser, IFrame frame, string schemeName, IRequest request)
+        {
+            try { if (ExtensionHost.PageHandler(browser, request.Url) is { } page) return page; }
+            catch (Exception ex) { ChromeExtensions.Log("Page d'extension : " + ex.Message); }
+            return _inner.Create(browser, frame, schemeName, request);
+        }
+    }
 
     /// <summary>Le dernier onglet privé est fermé : sa session (cookies, cache) est oubliée.</summary>
     public static void ForgetPrivate()

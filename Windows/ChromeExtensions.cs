@@ -266,8 +266,13 @@ public static class ChromeExtensions
             id ??= Slug(probe.Name) + "-" + Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(Encoding.UTF8.GetBytes(probe.Name)))[..6].ToLowerInvariant();
             Directory.CreateDirectory(Folder);
             var dest = Path.Combine(Folder, id);
-            if (Directory.Exists(dest)) Directory.Delete(dest, true);
-            CopyDir(root, dest);
+            if (Directory.Exists(dest))
+            {
+                // Mise à jour : un fichier encore ouvert (icône affichée…) ne doit pas faire disparaître l'extension
+                try { Directory.Delete(dest, true); }
+                catch (Exception ex) { Log($"Ancienne version de {id} pas entièrement effacée ({ex.Message}) : remplacement fichier par fichier"); }
+            }
+            CopyDir(root, dest, tolerant: true);
             // La liste des extensions est lue par l'interface : on la met à jour sur son fil
             Engine.OnUiSync(() =>
             {
@@ -730,12 +735,17 @@ function __plumeRun(at,f){if(at==='document_start')return f();if(at==='document_
         return slug.Length == 0 ? "extension" : slug.Length > 40 ? slug[..40] : slug;
     }
 
-    static void CopyDir(string from, string to)
+    static void CopyDir(string from, string to, bool tolerant = false)
     {
         Directory.CreateDirectory(to);
         foreach (var dir in Directory.EnumerateDirectories(from, "*", SearchOption.AllDirectories))
             Directory.CreateDirectory(Path.Combine(to, Path.GetRelativePath(from, dir)));
         foreach (var file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
-            File.Copy(file, Path.Combine(to, Path.GetRelativePath(from, file)), true);
+        {
+            var target = Path.Combine(to, Path.GetRelativePath(from, file));
+            try { File.Copy(file, target, true); }
+            // Fichier verrouillé mais identique (même taille) : on le garde
+            catch when (tolerant && File.Exists(target) && new FileInfo(target).Length == new FileInfo(file).Length) { }
+        }
     }
 }

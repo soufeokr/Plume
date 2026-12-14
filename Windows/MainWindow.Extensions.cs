@@ -70,7 +70,7 @@ public partial class MainWindow
             var item = new MenuItem { Header = e.Name + (badge != "" ? $"   [{badge}]" : ""), ToolTip = e.Support };
             if (e.IconPath != null)
             {
-                try { item.Icon = new Image { Source = new BitmapImage(new Uri(e.IconPath)), Width = 16, Height = 16 }; } catch { }
+                try { item.Icon = new Image { Source = Ui.LoadImageUnlocked(e.IconPath), Width = 16, Height = 16 }; } catch { }
             }
             item.Click += (_, _) => ExtensionHost.OpenAction(e, _extButton);
             menu.Items.Add(item);

@@ -61,6 +61,18 @@ public static class Ui
         return b;
     }
 
+    /// <summary>Image lue en mémoire : le fichier n'est pas verrouillé (une extension peut être mise à jour ou supprimée).</summary>
+    public static System.Windows.Media.Imaging.BitmapImage LoadImageUnlocked(string path)
+    {
+        var bmp = new System.Windows.Media.Imaging.BitmapImage();
+        bmp.BeginInit();
+        bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+        bmp.StreamSource = new System.IO.MemoryStream(System.IO.File.ReadAllBytes(path));
+        bmp.EndInit();
+        bmp.Freeze();
+        return bmp;
+    }
+
     public static Button TextButton(string text, string style, RoutedEventHandler click)
     {
         var b = new Button { Content = text };

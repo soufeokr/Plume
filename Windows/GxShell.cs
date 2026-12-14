@@ -229,14 +229,21 @@ public static class GxShell
     /// </summary>
     public static void SmoothScroll(ScrollViewer viewer, double pixelsPerNotch = 100)
     {
+        // Défilement amorti indépendant de la fréquence d'affichage : la distance restante est divisée
+        // par ~2,7 toutes les 40 ms (≈ 200 ms pour arriver), comme le défilement doux de Chromium.
         double target = 0;
         bool animating = false;
+        TimeSpan last = TimeSpan.Zero;
         void Step(object? s, EventArgs e)
         {
+            var now = e is RenderingEventArgs r ? r.RenderingTime : TimeSpan.FromTicks(DateTime.Now.Ticks);
+            if (now == last) return; // même image : rien à faire
+            double dt = last == TimeSpan.Zero ? 1 / 60.0 : Math.Min((now - last).TotalSeconds, 0.1);
+            last = now;
             var current = viewer.VerticalOffset;
-            var next = current + (target - current) * 0.28;
+            var next = current + (target - current) * (1 - Math.Exp(-dt / 0.04));
             if (Math.Abs(target - next) < 0.5) next = target;
-            viewer.ScrollToVerticalOffset(next);
+            viewer.ScrollToVerticalOffset(Math.Round(next));
             if (next == target || viewer.ScrollableHeight <= 0)
             {
                 CompositionTarget.Rendering -= Step;
@@ -252,6 +259,7 @@ public static class GxShell
             if (!animating)
             {
                 animating = true;
+                last = TimeSpan.Zero;
                 CompositionTarget.Rendering += Step;
             }
         };
@@ -287,6 +295,9 @@ public static class GxShell
 /// <summary>Fond des pages d'Opera GX : grille en perspective très discrète sur un gris-vert sombre.</summary>
 public sealed class GxBackdrop : FrameworkElement
 {
+    // Dessiné une fois puis gardé en image : le défilement des pages ne le redessine plus à chaque image
+    public GxBackdrop() { CacheMode = new BitmapCache { SnapsToDevicePixels = true }; IsHitTestVisible = false; }
+
     protected override void OnRender(DrawingContext dc)
     {
         double w = ActualWidth, h = ActualHeight;

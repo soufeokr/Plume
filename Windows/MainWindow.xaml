@@ -21,7 +21,7 @@
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition x:Name="TopTabRow" Height="0"/>
-                <RowDefinition x:Name="ToolRow" Height="46"/>
+                <RowDefinition x:Name="ToolRow" Height="40"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
@@ -30,7 +30,7 @@
             <Border x:Name="TopTabBar" Grid.Row="0" Background="{DynamicResource BgDeep}" Visibility="Collapsed">
                 <DockPanel>
                     <Border x:Name="TopCaptionHost" DockPanel.Dock="Right"/>
-                    <Border x:Name="TopLogoHost" DockPanel.Dock="Left" Width="48"/>
+                    <Border x:Name="TopLogoHost" DockPanel.Dock="Left" Width="50"/>
                     <Border x:Name="TopTabHost"/>
                 </DockPanel>
             </Border>
@@ -47,7 +47,7 @@
                     </Grid.ColumnDefinitions>
 
                     <!-- Logo, aligné sur la colonne des onglets -->
-                    <Border x:Name="LogoHost" Width="48" ToolTip="Plume"/>
+                    <Border x:Name="LogoHost" Width="50" ToolTip="Plume"/>
 
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"
                                 WindowChrome.IsHitTestVisibleInChrome="True">
@@ -63,7 +63,7 @@
                                 ToolTip="Actualiser (F5)" Click="Reload_Click">
                             <Path x:Name="ReloadIcon" Style="{StaticResource Ico}" Data="{StaticResource I_Reload}"/>
                         </Button>
-                        <Button Style="{StaticResource FlatButton}"
+                        <Button x:Name="HomeButton" Style="{StaticResource FlatButton}"
                                 ToolTip="Accueil" Click="Home_Click">
                             <Path Style="{StaticResource Ico}" Data="{StaticResource I_Home}"/>
                         </Button>
@@ -190,16 +190,16 @@
 
             <!-- ===== Barre des favoris : logos seuls (MainWindow.Favorites.cs) ===== -->
             <Border x:Name="FavBar" Grid.Row="2" Background="{DynamicResource BgDeep}"
-                    BorderBrush="{DynamicResource Border}" BorderThickness="0" Padding="10,0,10,6"
+                    BorderBrush="{DynamicResource Border}" BorderThickness="0" Padding="52,7,10,6"
                     SizeChanged="FavBar_SizeChanged">
                 <Border.ContextMenu>
                     <ContextMenu>
                         <MenuItem Header="Masquer la barre des favoris (Ctrl+Maj+B)" Click="HideFavBar_Click"/>
                     </ContextMenu>
                 </Border.ContextMenu>
-                <DockPanel Height="38">
+                <DockPanel Height="30">
                     <Button x:Name="FavOverflowButton" DockPanel.Dock="Right" Style="{StaticResource FlatButton}"
-                            Width="38" Height="38" Content="&#xE76C;" FontSize="12" Visibility="Collapsed"
+                            Width="30" Height="30" Content="&#xE76C;" FontSize="12" Visibility="Collapsed"
                             ToolTip="Autres favoris" Click="FavOverflow_Click"/>
                     <StackPanel x:Name="FavPanel" Orientation="Horizontal" ClipToBounds="True"/>
                 </DockPanel>
@@ -208,7 +208,7 @@
             <!-- ===== Barre latérale à gauche, page à droite ===== -->
             <Grid Grid.Row="3">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition x:Name="TabsCol" Width="48"/>
+                    <ColumnDefinition x:Name="TabsCol" Width="50"/>
                                         <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
 

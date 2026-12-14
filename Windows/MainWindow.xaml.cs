@@ -154,6 +154,9 @@ public partial class MainWindow : Window
         return null;
     }
 
+    /// <summary>Nouvel onglet : toujours l'Accès rapide, comme dans Opera GX (la page d'accueil choisie sert au démarrage).</summary>
+    static string SpeedDialUrl(bool isPrivate = false) => BrowserTab.StartUrlFor(isPrivate);
+
     static string HomeUrl(bool isPrivate = false) =>
         string.IsNullOrWhiteSpace(App.Settings.HomeUrl) ? BrowserTab.StartUrlFor(isPrivate) : App.Settings.HomeUrl;
 
@@ -242,7 +245,7 @@ public partial class MainWindow : Window
         if (tab == _active)
         {
             if (next != null) Select(next);
-            else _ = NewTab(HomeUrl());
+            else _ = NewTab(SpeedDialUrl());
         }
     }
 
@@ -263,7 +266,7 @@ public partial class MainWindow : Window
         Select(shown[i]);
     }
 
-    async void NewTabButton_Click(object sender, RoutedEventArgs e) => await NewTab(HomeUrl());
+    async void NewTabButton_Click(object sender, RoutedEventArgs e) => await NewTab(SpeedDialUrl());
 
     // ───────────────────────── Barre d'outils ─────────────────────────
 
@@ -328,7 +331,7 @@ public partial class MainWindow : Window
     void AddressBar_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
         AddressBar.SelectAll();
-        AddressFrame.SetResourceReference(Border.BorderBrushProperty, "Accent");
+        AddressFrame.SetResourceReference(Border.BorderBrushProperty, "BgPanel"); // Opera GX : pas de liseré, même au clavier
     }
 
     void AddressBar_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) =>
@@ -360,7 +363,7 @@ public partial class MainWindow : Window
             case "downloads": case "telechargements": ToggleFlyout("downloads"); return true;
             case "bookmarks": case "favoris": ToggleFlyout("bookmarks"); return true;
             case "update": case "about": case "help": OpenUpdatePage(); return true;
-            case "newtab": case "startpage": _active?.Navigate(HomeUrl()); return true;
+            case "newtab": case "startpage": _active?.Navigate(SpeedDialUrl()); return true;
         }
         return false;
     }
@@ -598,7 +601,7 @@ public partial class MainWindow : Window
         var chrome = on ? Visibility.Collapsed : Visibility.Visible;
         // Les fenêtres flottantes (musique…) se rangent pendant la vidéo plein écran (la musique continue)
         if (on) HideAllFlyouts();
-        ToolRow.Height = new GridLength(on ? 0 : 46);
+        ToolRow.Height = new GridLength(on ? 0 : ToolbarHeight);
         if (on) CloseTabPopup();
         ApplyTabLayout();
         ApplyFavoritesBar();
@@ -720,7 +723,7 @@ public partial class MainWindow : Window
         else if (ctrl && shift && key == Key.T) _ = ReopenClosedTab();
         else if (ctrl && shift && key == Key.B) ToggleFavoritesBar();
         else if (ctrl && ch == ',') OpenSettings();
-        else if (ctrl && key == Key.T) _ = NewTab(HomeUrl());
+        else if (ctrl && key == Key.T) _ = NewTab(SpeedDialUrl());
         else if (ctrl && key == Key.F) _ = OpenFindBar();
         else if (ctrl && (key == Key.Add || ch is '+' or '=')) ChangeZoom(+1);
         else if (ctrl && (key == Key.Subtract || ch == '-')) ChangeZoom(-1);

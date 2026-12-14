@@ -16,6 +16,7 @@ public static class StartPage
     /// <summary>Fonds générés par la page elle-même (CSS / canvas) : aucun fichier.</summary>
     public static readonly (string Id, string Name, bool Animated)[] BuiltIn =
     {
+        ("gx", "Fond d'écran GX", false),
         ("vagues", "Vagues GX", true),
         ("aurore", "Aurore", true),
         ("synthwave", "Synthwave", true),
@@ -35,6 +36,7 @@ public static class StartPage
                 foreach (var file in Directory.EnumerateFiles(source))
                     File.Copy(file, Path.Combine(Folder, Path.GetFileName(file)), true);
             GxAssets.CopyFontsForPages(Folder);
+            GxAssets.ExtractWallpaper(Folder);
             WriteConfig();
         }
         catch { }
@@ -64,7 +66,7 @@ public static class StartPage
             else if (s.Wallpaper == "custom" && s.WallpaperFile != "" && File.Exists(Path.Combine(WallFolder, s.WallpaperFile)))
                 wall = new { kind = IsVideo(s.WallpaperFile) ? "video" : "image", src = "wall/" + s.WallpaperFile };
             else
-                wall = new { kind = "css", id = BuiltIn.Any(b => b.Id == s.Wallpaper) ? s.Wallpaper : "vagues" };
+                wall = new { kind = "css", id = s.Wallpaper == "gx" ? (GxAssets.WallpaperReady ? "gx" : "vagues") : BuiltIn.Any(b => b.Id == s.Wallpaper) ? s.Wallpaper : "vagues" };
             if (!s.ShowWallpaper) wall = new { kind = "css", id = "uni" };
 
             var tiles = s.SpeedDial.Select(t => new { t = t.Title, u = t.Url, i = TileIcon(t.Url) }).ToList();

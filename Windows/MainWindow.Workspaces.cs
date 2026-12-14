@@ -168,7 +168,7 @@ public partial class MainWindow
         var target = _lastByWorkspace.TryGetValue(ws, out var last) && _tabs.Contains(last) && last.Workspace == ws ? last
             : _tabs.FirstOrDefault(t => t.Workspace == ws && !t.IsPinned);
         if (target != null) Select(target);
-        else _ = NewTab(HomeUrl());
+        else _ = NewTab(SpeedDialUrl());
     }
 
     /// <summary>Un onglet d'un autre espace est choisi (recherche dans les onglets…) : on passe dans son espace.</summary>
@@ -420,7 +420,7 @@ public partial class MainWindow
     {
         var next = _tabs.FirstOrDefault(t => t != moved && IsTabShown(t));
         if (next != null) Select(next);
-        else _ = NewTab(HomeUrl());
+        else _ = NewTab(SpeedDialUrl());
     }
 
     // ───────── Session ─────────

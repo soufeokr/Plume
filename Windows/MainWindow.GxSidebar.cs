@@ -53,7 +53,8 @@ public partial class MainWindow
 
         var groups = new List<UIElement?[]>
         {
-            new UIElement?[] { _workspaceStrip },
+            // Espaces de travail : seulement s'il y en a plusieurs (Opera GX ne les montre que s'ils servent)
+            new UIElement?[] { App.Settings.Workspaces.Count > 1 ? _workspaceStrip : null },
             new UIElement?[] { ControlButton, CleanerButton, shaders, _modsButton },
             new UIElement?[] { _panelStrip, Tool("bookmarks") },
             new UIElement?[] { MusicButton, Tool("history"), Tool("extensions"), _sidebarSettings },
@@ -63,6 +64,7 @@ public partial class MainWindow
         foreach (var group in groups)
             foreach (var e in group)
                 if (e is FrameworkElement fe) Detach(fe);
+        if (_workspaceStrip != null && App.Settings.Workspaces.Count <= 1) Detach(_workspaceStrip);
         // Téléchargements : dans la barre d'outils (comme Opera GX), plus dans la barre latérale
         DownloadsButton.Visibility = Visibility.Collapsed;
         _gxSidebar.Children.Clear();
@@ -113,7 +115,8 @@ public partial class MainWindow
             foreach (var b in _workspaceStrip.Children.OfType<FrameworkElement>()) b.HorizontalAlignment = HorizontalAlignment.Center;
 
         BuildGxBottom();
-        BuildSyncButton();
+        // Opera GX n'a rien sous le logo dans la rangée de la barre d'adresse
+        if (LogoHost.Child is Button) LogoHost.Child = null;
         ApplyChamferedCorner();
     }
 
@@ -210,7 +213,8 @@ public partial class MainWindow
         var gxButton = new Button { Content = gx, Width = 36, Height = 30, ToolTip = "Configuration facile", HorizontalAlignment = HorizontalAlignment.Center };
         gxButton.SetResourceReference(StyleProperty, "FlatButton");
         gxButton.Click += (_, _) => ToggleFlyout("easysetup");
-        var dots = new TextBlock { Text = "•••", FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center };
+        // « ••• » en Segoe UI : ni Underwave ni la police d'icônes n'ont le point « • »
+        var dots = new TextBlock { Text = "•••", FontSize = 11, FontFamily = new FontFamily("Segoe UI"), HorizontalAlignment = HorizontalAlignment.Center };
         dots.SetResourceReference(TextBlock.ForegroundProperty, "IconAccent");
         var dotsButton = new Button { Content = dots, Width = 36, Height = 26, ToolTip = "Éléments de la barre latérale", HorizontalAlignment = HorizontalAlignment.Center };
         dotsButton.SetResourceReference(StyleProperty, "FlatButton");
@@ -279,11 +283,14 @@ public partial class MainWindow
         // Haut : vif jusqu'aux deux tiers, éteint vers 80 % de la largeur. Gauche : s'éteint vers 70 % de la hauteur.
         _frameTop.Fill = new LinearGradientBrush(new GradientStopCollection
         {
-            new(A(0.78), 0), new(A(0.74), 0.5), new(A(0.25), 0.72), new(A(0), 0.82),
+            // relevé sur GX agrandi : ~75 % jusqu'à 58 % de la largeur, puis s'éteint vers le bord droit
+            new(A(0.75), 0), new(A(0.75), 0.58), new(A(0.6), 0.68), new(A(0.31), 0.78), new(A(0.08), 0.885), new(A(0), 0.97),
         }, new Point(0, 0), new Point(1, 0));
         _frameLeft.Fill = new LinearGradientBrush(new GradientStopCollection
         {
-            new(A(0.78), 0), new(A(0.72), 0.3), new(A(0.15), 0.55), new(A(0), 0.75),
+            // décroissance rapide puis longue traîne, comme sur GX
+            new(A(0.78), 0), new(A(0.71), 0.04), new(A(0.59), 0.083), new(A(0.35), 0.167), new(A(0.23), 0.25),
+            new(A(0.14), 0.417), new(A(0.08), 0.58), new(A(0.03), 0.75), new(A(0), 0.92),
         }, new Point(0, 0), new Point(0, 1));
         UpdateCornerClip();
     }

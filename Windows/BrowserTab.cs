@@ -61,7 +61,7 @@ public partial class BrowserTab
     public bool IsPrivate { get; }
     /// <summary>La page a reçu une feuille de style de Plume (shader, GX Mod) qu'il faudra retirer si on les coupe.</summary>
     public bool HasGxStyle { get; set; }
-    public string Title { get; private set; } = "Nouvel onglet";
+    public string Title { get; private set; } = "Accès rapide";
     public ImageSource? Favicon { get; private set; }
     public int BlockedCount { get; private set; }
     public int BlockedPopups { get; private set; }
@@ -158,7 +158,7 @@ public partial class BrowserTab
     };
     readonly TextBlock _title = new()
     {
-        Text = "Nouvel onglet", FontSize = 13, VerticalAlignment = VerticalAlignment.Center,
+        Text = "Accès rapide", FontSize = 13, VerticalAlignment = VerticalAlignment.Center,
         TextTrimming = TextTrimming.CharacterEllipsis,
     };
     readonly Button _close = new() { Content = "", FontSize = 9, Width = 20, Height = 20, ToolTip = "Fermer l'onglet (Ctrl+W)" };
@@ -291,15 +291,16 @@ public partial class BrowserTab
         if (Horizontal && !_compact)
         {
             // Onglets d'Opera GX : rectangles plats ; l'onglet affiché est rempli de la couleur d'accent
-            Header.CornerRadius = new CornerRadius(3);
+            // Relevé sur Opera GX : pavé #090B0C de 213 × 33, onglet affiché = accent à 60 %, texte clair partout,
+            // la croix n'apparaît qu'au survol
+            Header.CornerRadius = new CornerRadius(4);
             Header.BorderBrush = Brushes.Transparent;
-            Header.SetResourceReference(Border.BackgroundProperty, _active ? "Accent" : hover ? "BgHover" : "BgPanel");
-            var text = _active ? "OnAccent" : "TextMain";
-            _title.SetResourceReference(TextBlock.ForegroundProperty, text);
-            _close.SetResourceReference(Control.ForegroundProperty, text);
-            _pageIcon.SetResourceReference(TextBlock.ForegroundProperty, _active ? "OnAccent" : "TextDim");
-            _title.Opacity = _active || hover ? 1 : 0.8;
-            _close.Visibility = _active || hover ? Visibility.Visible : Visibility.Hidden;
+            Header.SetResourceReference(Border.BackgroundProperty, _active ? "AccentTab" : hover ? "BgHover" : "TabPad");
+            _title.SetResourceReference(TextBlock.ForegroundProperty, "TextMain");
+            _close.SetResourceReference(Control.ForegroundProperty, "TextMain");
+            _pageIcon.SetResourceReference(TextBlock.ForegroundProperty, "TextMain");
+            _title.Opacity = _active || hover ? 1 : 0.82;
+            _close.Visibility = hover ? Visibility.Visible : Visibility.Hidden;
             return;
         }
         if (_active || hover) Header.SetResourceReference(Border.BackgroundProperty, "BgHover");
@@ -323,11 +324,12 @@ public partial class BrowserTab
         // Onglet épinglé : toujours son icône seule
         compact |= IsPinned;
         _compact = compact;
-        Header.Width = compact ? 40 : Horizontal ? 210 : double.NaN;
-        Header.Height = Horizontal ? 32 : 36;
+        Header.Width = compact ? (Horizontal ? 33 : 40) : Horizontal ? 213 : double.NaN;
+        Header.Height = Horizontal ? 33 : 36;
         Header.HorizontalAlignment = compact ? HorizontalAlignment.Center : Horizontal ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
-        Header.Margin = Horizontal ? new Thickness(2, 4, 2, 4) : compact ? new Thickness(0, 1, 0, 1) : new Thickness(6, 1, 6, 1);
-        _row.Margin = compact ? new Thickness(11, 0, 0, 0) : new Thickness(10, 0, 4, 0);
+        Header.Margin = Horizontal ? new Thickness(0, 8, 5, 0) : compact ? new Thickness(0, 1, 0, 1) : new Thickness(6, 1, 6, 1);
+        if (Horizontal) Header.VerticalAlignment = VerticalAlignment.Top;
+        _row.Margin = compact ? new Thickness(Horizontal ? 8 : 11, 0, 0, 0) : new Thickness(Horizontal ? 8 : 10, 0, 4, 0);
         _iconBox.Margin = compact ? new Thickness(0) : new Thickness(0, 0, 9, 0);
         _title.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         UpdateHeader();
@@ -407,7 +409,7 @@ public partial class BrowserTab
         _icon.Visibility = showFavicon ? Visibility.Visible : Visibility.Collapsed;
         _privateIcon.Visibility = !IsLoading && !showFavicon && IsPrivate ? Visibility.Visible : Visibility.Collapsed;
         _pageIcon.Visibility = !IsLoading && !showFavicon && !IsPrivate ? Visibility.Visible : Visibility.Collapsed;
-        _pageIcon.Text = IsInternalPage && PendingUrl == null ? "" : "";
+        _pageIcon.Text = IsInternalPage && PendingUrl == null ? "" : ""; // grille : « Accès rapide » de GX
         ApplyEmoji();
         ApplyInternalIcon();
     }
@@ -838,7 +840,9 @@ public partial class BrowserTab
     /// <summary>Zoom des pages par défaut (Paramètres → Apparence), tant qu'on n'a pas zoomé à la main.</summary>
     void ApplyDefaultZoom()
     {
-        if (ZoomTouched || Browser == null || IsInternalPage) return;
+        if (ZoomTouched || Browser == null) return;
+        // Page de démarrage : toujours à 100 % comme l'Accès rapide de GX (Chromium retient sinon un zoom par site)
+        if (IsInternalPage) { if (Math.Abs(ZoomFactor - 1) > 0.001) ZoomFactor = 1; return; }
         var factor = Math.Clamp(App.Settings.DefaultZoom, 25, 500) / 100.0;
         if (Math.Abs(ZoomFactor - factor) > 0.001) ZoomFactor = factor;
     }

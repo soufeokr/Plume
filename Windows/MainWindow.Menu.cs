@@ -38,7 +38,7 @@ public partial class MainWindow
     {
         var menu = new ContextMenu { MinWidth = 280 };
         PlaceUnderMenuButton(menu);
-        menu.Items.Add(MenuEntry("", "Nouvel onglet", "Ctrl+T", async () => await NewTab(HomeUrl())));
+        menu.Items.Add(MenuEntry("", "Nouvel onglet", "Ctrl+T", async () => await NewTab(SpeedDialUrl())));
         menu.Items.Add(MenuEntry("", "Nouvel onglet privé", "Ctrl+Maj+N", async () => await NewPrivateTab()));
         menu.Items.Add(new Separator());
         menu.Items.Add(MenuEntry("", "Thèmes…", "", OpenThemePopup));

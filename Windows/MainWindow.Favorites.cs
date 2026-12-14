@@ -72,14 +72,25 @@ public partial class MainWindow
         FavPanel.Children.Clear();
         foreach (var fav in _favs)
         {
-            // Logo seul, en grand ; le nom et l'adresse s'affichent au survol
+            // Comme la barre de favoris d'Opera GX : pavé de 30 px avec l'icône et le nom (coupé à ~165 px)
             var name = FavoriteName(fav);
+            var label = new TextBlock
+            {
+                Text = name != "" ? name : fav.Url, FontSize = 13.5, MaxWidth = 140, TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0),
+            };
+            label.SetResourceReference(TextBlock.ForegroundProperty, "TextMain");
+            label.SetResourceReference(TextBlock.FontFamilyProperty, "UiFont");
+            var content = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(7, 0, 9, 0) };
+            content.Children.Add(FavoriteIcon(fav, 16));
+            content.Children.Add(label);
             var button = new Button
             {
-                Width = 38, Height = 38, Margin = new Thickness(0, 0, 4, 0),
-                ToolTip = name != "" ? $"{name}\n{fav.Url}" : fav.Url, Content = FavoriteIcon(fav, 22), Tag = fav,
+                Width = double.NaN, Height = 30, Margin = new Thickness(0, 0, 5, 0), HorizontalContentAlignment = HorizontalAlignment.Left,
+                ToolTip = name != "" ? $"{name}\n{fav.Url}" : fav.Url, Content = content, Tag = fav,
             };
             button.SetResourceReference(StyleProperty, "FlatButton");
+            button.SetResourceReference(BackgroundProperty, "TabPad");
             button.Click += (_, _) => OpenFavorite(fav);
             button.MouseUp += async (_, e) =>
             {

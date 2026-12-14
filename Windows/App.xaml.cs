@@ -42,6 +42,18 @@ public partial class App : Application
         // Couleurs du thème choisi (et couleur d'accent forcée dans settings.json, s'il y en a une)
         GxMods.Load();
         ChromeExtensions.Load(); // un GX Mod activé peut changer les couleurs
+        if (Settings.GxLookVersion < 1)
+        {
+            // Copie d'Opera GX : fonds GX Classic ; l'accent du thème d'avant est conservé
+            var old = Theme.Find(Settings.Theme);
+            if (string.IsNullOrWhiteSpace(Settings.AccentColor) && old.Key != "gx") Settings.AccentColor = old.Accent;
+            Settings.Theme = "gx";
+            Settings.LastDarkTheme = "gx";
+            Settings.SecondaryColor = "";
+            if (Settings.Wallpaper == "vagues") Settings.Wallpaper = "gx"; // fond d'Opera GX s'il est installé (sinon les vagues)
+            Settings.GxLookVersion = 1;
+            Settings.Save();
+        }
         if (Settings.ThemeMode == "auto") Settings.Theme = ThemeForMode();
         ThemeManager.Apply(Theme.Find(Settings.Theme));
         GxAssets.ApplyFonts(Resources); // polices d'Opera GX, lues dans son installation si elle existe

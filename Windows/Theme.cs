@@ -11,6 +11,8 @@ public record Theme(
 {
     public static readonly Theme[] All =
     {
+        // Couleurs d'Opera GX relevées au pixel : cadre #050607, onglets #090B0C, barre d'adresse #131615
+        new("gx",        "GX Classic", false, "#050607", "#131615", "#1C2120", "#090B0C", "#252C2B", "#E6E9E8", "#9AA3A0", "#FA1E4E"),
         new("rubis",     "Rubis",     false, "#0E0C15", "#17141F", "#241F30", "#0A0910", "#2A2537", "#EDEAF5", "#8D869E", "#FA1E4E"),
         new("amethyste", "Améthyste", false, "#0F0B18", "#191326", "#261D3A", "#0A0712", "#31264A", "#EEE9FA", "#9187AB", "#A970FF"),
         new("neon",      "Néon",      false, "#070D0A", "#0E1712", "#16251D", "#050A07", "#1E3328", "#E4F5EC", "#7E9C8C", "#1EF28F"),
@@ -138,6 +140,11 @@ public static class ThemeManager
         Brush("IconAccent", App.Settings.IconsAccent ? Accent : Theme.Parse(theme.TextMain));
         // Accent très atténué : sélection, survol de l'élément choisi
         Brush("AccentSoft", Color.FromArgb(0x33, Accent.R, Accent.G, Accent.B));
+        // Opera GX : fond des onglets et des boutons de la barre (un ton au-dessus du cadre), onglet affiché et
+        // traits de la barre d'outils = accent à 60 % sur le fond
+        var deep = Theme.Parse(theme.BgDeep);
+        Brush("TabPad", theme.IsLight ? Theme.Parse(theme.BgPanel) : Theme.Mix(deep, Theme.Parse(theme.BgPanel), 0.28));
+        Brush("AccentTab", theme.IsLight ? Accent : Theme.Mix(deep, Accent, 0.6));
         // Texte lisible sur un fond de la couleur d'accent
         Brush("OnAccent", Luminance(Accent) > 0.6 ? Color.FromRgb(0x12, 0x10, 0x18) : Colors.White);
         // Avertissement (connexion non sécurisée)

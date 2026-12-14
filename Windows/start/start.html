@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
-<title>Nouvel onglet</title>
+<title>Accès rapide</title>
 <style>
   /* Polices d'Opera GX, copiées depuis son installation sur cet ordinateur (absentes sinon : polices de secours) */
   @font-face { font-family: "GX Inter"; src: url(gxfonts/Inter-Regular.ttf); font-weight: 400; }
@@ -69,17 +69,17 @@
   /* ───── Contenu ───── */
   :root { --tile-op: 1; --blur: 12px; --elem: 0; }
   main { position: relative; z-index: 2; height: 100%; display: flex; flex-direction: column; align-items: center;
-         padding: 15vh 24px 24px; overflow-y: auto; color: var(--wall-text); }
+         padding: 7.1vh 24px 24px; overflow-y: auto; color: var(--wall-text); }
   /* Recherche, comme sur Opera GX : un rectangle plat, le moteur dans un carré blanc à gauche */
-  form#f { width: min(724px, 100%); margin-bottom: 54px; display: flex; align-items: center; gap: 0;
-           background: color-mix(in srgb, var(--input) calc(var(--tile-op) * 100%), transparent); backdrop-filter: blur(var(--blur));
-           border: 1px solid color-mix(in srgb, var(--border) 70%, transparent); border-radius: 3px; height: 54px; padding: 0 10px;
-           transition: border-color .15s, box-shadow .15s; }
-  form#f:focus-within { border-color: var(--accent); box-shadow: 0 0 22px color-mix(in srgb, var(--accent) 30%, transparent); }
+  /* Relevé sur GX : 725 × 55, fond secondary-12 un peu transparent, sans liseré (même avec le curseur dedans) */
+  form#f { width: min(725px, 100%); margin-bottom: 54px; display: flex; align-items: center; gap: 0;
+           background: color-mix(in srgb, var(--search-bg, #1C2120) calc(var(--tile-op) * 88%), transparent); backdrop-filter: blur(var(--blur));
+           border: 0; border-top: 1px solid rgba(255,255,255,.04); border-radius: 2px; height: 55px; padding: 0 9px; }
+  body.light-ui form#f { --search-bg: var(--input); }
   #engine { width: 36px; height: 36px; flex: none; border-radius: 3px; background: #fff; display: grid; place-items: center; }
   #engine svg { width: 20px; height: 20px; }
   #q { flex: 1; height: 100%; padding: 0 16px; font: inherit; font-size: 17px; background: transparent; color: var(--text); border: 0; outline: none; }
-  #q::placeholder { color: color-mix(in srgb, var(--text) 85%, transparent); }
+  #q::placeholder { color: var(--text); }
 
   #clock, #date { display: none; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, 164px); gap: 23px; justify-content: center; width: min(1100px, 100%);
@@ -181,6 +181,7 @@
     if (/^#[0-9a-f]{6}$/i.test(p.get(k) || "")) document.documentElement.style.setProperty(v, p.get(k));
   const light = p.get("l") === "1";
   if (light) {
+    document.body.classList.add("light-ui");
     document.querySelector('meta[name="color-scheme"]').content = "light";
     document.documentElement.style.setProperty("--wall-text", p.get("tx") || "#1B1726");
     document.documentElement.style.setProperty("--wall-shadow", "rgba(255,255,255,.6)");
@@ -229,6 +230,65 @@
     box.appendChild(d);
     if (w.id === "particules") particles(d, anim);
     if (w.id === "vagues") waves(d, anim);
+    if (w.id === "gx") gxWallpaper(d);
+  }
+
+  /* Fond d'écran d'Opera GX, assemblé comme GX à partir de ses calques (copiés depuis l'installation de GX de
+     cet ordinateur) : l'image de base sombre, puis le calque des rubans coloré avec l'accent ; le halo du ciel
+     de ce calque est éteint par le calque du ciel. Les calques sont reconnus à leur contenu, pas à leur nom. */
+  async function gxWallpaper(host) {
+    let names;
+    try { names = await (await fetch("gxwall/list.json")).json(); } catch { return; }
+    const imgs = await Promise.all(names.map(n => new Promise(res => {
+      const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = "gxwall/" + n;
+    })));
+    const S = document.createElement("canvas"); S.width = 256; S.height = 144;
+    const sg = S.getContext("2d", { willReadFrequently: true });
+    const stats = imgs.filter(Boolean).map(img => {
+      sg.clearRect(0, 0, 256, 144); sg.drawImage(img, 0, 0, 256, 144);
+      const d = sg.getImageData(0, 0, 256, 144).data;
+      let lum = 0, al = 0, bot = 0, nb = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        lum += (d[i] + d[i + 1] + d[i + 2]) / 3; al += d[i + 3];
+        if (i / 4 / 256 > 144 * 0.7) { bot += d[i + 3]; nb++; }
+      }
+      const n = d.length / 4;
+      return { img, lum: lum / n, al: al / n, bot: bot / nb };
+    });
+    const opaque = stats.filter(x => x.al > 250).sort((a, b) => a.lum - b.lum);
+    const layers = stats.filter(x => x.al < 250 && x.lum > 150).sort((a, b) => a.bot - b.bot);
+    if (opaque.length === 0 || layers.length < 2) return;
+    const light = p.get("l") === "1";
+    const base = light ? opaque[opaque.length - 1].img : opaque[0].img;
+    const sky = layers[0].img, ribbons = layers[layers.length >= 3 ? 1 : layers.length - 1].img;
+
+    const c = document.createElement("canvas");
+    c.style.cssText = "position:absolute;inset:0;width:100%;height:100%";
+    host.appendChild(c);
+    function draw() {
+      const W = Math.round(innerWidth * devicePixelRatio), H = Math.round(innerHeight * devicePixelRatio);
+      c.width = W; c.height = H;
+      const g = c.getContext("2d", { willReadFrequently: true });
+      const sc = Math.max(W / 2560, H / 1440), dw = 2560 * sc, dh = 1440 * sc, dx = (W - dw) / 2, dy = (H - dh) / 2;
+      const layer = img => { g.clearRect(0, 0, W, H); g.drawImage(img, dx, dy, dw, dh); return g.getImageData(0, 0, W, H); };
+      const r = layer(ribbons).data, k = layer(sky).data, out = layer(base);
+      const o = out.data;
+      const acc = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#FA1E4E";
+      const m = acc.match(/^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i) || [0, "fa", "1e", "4e"];
+      const A = [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
+      for (let i = 0; i < o.length; i += 4) {
+        const s = 1 - k[i + 3] / 255;
+        const a = (r[i + 3] / 255) * s * s * s;
+        if (a <= 0) continue;
+        const t = r[i] / 255;
+        o[i] = o[i] * (1 - a) + A[0] * t * a;
+        o[i + 1] = o[i + 1] * (1 - a) + A[1] * t * a;
+        o[i + 2] = o[i + 2] * (1 - a) + A[2] * t * a;
+      }
+      g.putImageData(out, 0, 0);
+    }
+    draw();
+    let timer; addEventListener("resize", () => { clearTimeout(timer); timer = setTimeout(draw, 150); });
   }
 
   function particles(host, anim) {

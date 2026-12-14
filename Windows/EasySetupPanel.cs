@@ -427,10 +427,12 @@ public class EasySetupPanel : ScrollViewer
             list.Children.Add(row);
         }
         var w = App.Settings.Wallpaper;
-        Line("Fond d'écran GX", w == "vagues", () => SetWallpaper("vagues"), "Vagues de lignes aux couleurs du thème");
+        if (GxAssets.WallpaperReady)
+            Line("Fond d'écran GX", w == "gx", () => SetWallpaper("gx"), "Le fond d'Opera GX, lu dans son installation sur cet ordinateur, aux couleurs de l'accent");
+        Line(GxAssets.WallpaperReady ? "Vagues GX" : "Fond d'écran GX", w == "vagues", () => SetWallpaper("vagues"), "Vagues de lignes aux couleurs du thème");
         if (_allWallpapers)
         {
-            foreach (var (id, name, animated) in StartPage.BuiltIn.Where(b => b.Id != "vagues"))
+            foreach (var (id, name, animated) in StartPage.BuiltIn.Where(b => b.Id != "vagues" && b.Id != "gx"))
                 Line(name + (animated ? " (animé)" : ""), w == id, () => SetWallpaper(id));
             if (GxMods.Wallpaper(ThemeManager.Current.IsLight) != null) Line("Fond du GX Mod", w == "mod", () => SetWallpaper("mod"));
         }

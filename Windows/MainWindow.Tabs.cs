@@ -26,7 +26,7 @@ namespace Plume;
 /// </summary>
 public partial class MainWindow
 {
-    const double CompactTabsWidth = 48;
+    const double CompactTabsWidth = 50; // largeur de la barre latérale d'Opera GX
     const double MinTabsWidth = 180, MaxTabsWidth = 480;
 
     readonly DispatcherTimer _tabOpenTimer = new() { Interval = TimeSpan.FromMilliseconds(130) };
@@ -69,7 +69,7 @@ public partial class MainWindow
         // Barre latérale masquée (Configuration facile → Apparence) : possible seulement avec les onglets en haut
         bool hidden = _fullscreen || (BrowserTab.Horizontal && !App.Settings.ShowSidebar);
         TabsCol.Width = new GridLength(hidden ? 0 : pinned ? TabsWidth : CompactTabsWidth);
-        TopTabRow.Height = new GridLength(BrowserTab.Horizontal && !_fullscreen ? 40 : 0);
+        TopTabRow.Height = new GridLength(BrowserTab.Horizontal && !_fullscreen ? 41 : 0);
         TabBar.Visibility = hidden ? Visibility.Collapsed : Visibility.Visible;
         TabResizer.Visibility = pinned ? Visibility.Visible : Visibility.Collapsed;
         MoveTabPanel(TabAreaHost);
@@ -407,7 +407,7 @@ public partial class MainWindow
         menu.Items.Clear();
         int index = _tabs.IndexOf(tab);
         menu.Items.Add(MenuEntry("", "Nouvel onglet en dessous", "", async () =>
-            await NewTab(HomeUrl(tab.IsPrivate), isPrivate: tab.IsPrivate, index: _tabs.IndexOf(tab) + 1)));
+            await NewTab(SpeedDialUrl(tab.IsPrivate), isPrivate: tab.IsPrivate, index: _tabs.IndexOf(tab) + 1)));
         menu.Items.Add(new Separator());
         menu.Items.Add(MenuEntry("", "Actualiser", "Ctrl+R", tab.Reload));
         menu.Items.Add(MenuEntry("", "Actualiser tous les onglets", "", () =>
@@ -423,7 +423,7 @@ public partial class MainWindow
         menu.Items.Add(MenuEntry("", "Dupliquer", "", async () =>
         {
             if (tab.Url != "" || tab.RawUrl != "")
-                await NewTab(tab.Url != "" ? tab.Url : HomeUrl(tab.IsPrivate), isPrivate: tab.IsPrivate, index: _tabs.IndexOf(tab) + 1);
+                await NewTab(tab.Url != "" ? tab.Url : SpeedDialUrl(tab.IsPrivate), isPrivate: tab.IsPrivate, index: _tabs.IndexOf(tab) + 1);
         }));
         menu.Items.Add(MenuEntry(tab.IsPinned ? "" : "", tab.IsPinned ? "Détacher" : "Épingler", "",
             () => PinTab(tab, !tab.IsPinned)));

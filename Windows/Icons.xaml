@@ -78,6 +78,11 @@
     </Style>
 
     <!-- Icônes de la barre latérale, dessinées d'après celles d'Opera GX (trait fin, ~22 px) -->
+    <!-- Barre d'outils d'Opera GX : capture, profil, batterie, configuration facile -->
+    <Geometry x:Key="G_Snap">M4,8 V5 Q4,4 5,4 H8 M11,4 H13 M16,4 H19 Q20,4 20,5 V8 M20,11 V12 M4,11 V13 M4,16 V19 Q4,20 5,20 H8 M11,20 H12 M15,18 H21 M18,15 V21</Geometry>
+    <Geometry x:Key="G_Profile">M12,4 A3.6,3.6 0 1 1 11.99,4 Z M4.5,20 V18.5 A4,4 0 0 1 8.5,14.5 H15.5 A4,4 0 0 1 19.5,18.5 V20 Z</Geometry>
+    <Geometry x:Key="G_Battery">M4,7.5 H17 Q18.5,7.5 18.5,9 V15 Q18.5,16.5 17,16.5 H4 Q2.5,16.5 2.5,15 V9 Q2.5,7.5 4,7.5 Z M21,10.5 V13.5</Geometry>
+    <Geometry x:Key="G_Easy">M3.5,6.5 H20.5 M3.5,12 H20.5 M3.5,17.5 H20.5 M8,4.5 V8.5 M15.5,10 V14 M10.5,15.5 V19.5</Geometry>
     <Geometry x:Key="G_Control">M5.6,18.4 A9,9 0 1 1 12,21 M12,12 L17.6,6.4</Geometry>
     <Geometry x:Key="G_Cleaner">M11,2.5 V5.5 M8.5,5.5 H13.5 M6.5,8 H17 L14.5,19 H3.5 Z M7.5,14 L12.5,8.5 M5.5,18 L11,12 M19.3,18.6 A1,1 0 1 1 19.29,18.6</Geometry>
     <Geometry x:Key="G_Shaders">M3,4 H21 V15.5 H3 Z M3,10 L8.5,4 M7,15.5 L17,4 M13,15.5 L21,7 M8,19.5 H16</Geometry>

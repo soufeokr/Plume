@@ -171,7 +171,7 @@ public partial class MainWindow
 
     async void PrivateTabButton_Click(object sender, RoutedEventArgs e) => await NewPrivateTab();
 
-    Task<BrowserTab> NewPrivateTab() => NewTab(HomeUrl(true), isPrivate: true);
+    Task<BrowserTab> NewPrivateTab() => NewTab(SpeedDialUrl(true), isPrivate: true);
 
     // ───────── Effacement des données ─────────
 

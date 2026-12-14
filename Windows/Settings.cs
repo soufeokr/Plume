@@ -174,6 +174,9 @@ public class Settings
     /// <summary>Passage unique à l'apparence exacte d'Opera GX (thème « GX Classic », la couleur d'accent est gardée).</summary>
     public int GxLookVersion { get; set; }
 
+    /// <summary>Espaces de travail en haut de la barre latérale (Opera GX les masque par défaut).</summary>
+    public bool ShowWorkspaces { get; set; }
+
     /// <summary>Couleur d'accent forcée (ex. "#00E5FF"). Vide = celle du thème.</summary>
     public string AccentColor { get; set; } = "";
 

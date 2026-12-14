@@ -25,6 +25,9 @@ public partial class MainWindow
     static readonly Color SideGroup = Color.FromRgb(0x0B, 0x0D, 0x0E);
 
     /// <summary>Range les outils de la barre latérale en pavés comme Opera GX (onglets en haut seulement).</summary>
+    internal void GxRearrangeSidebar() => ArrangeGxSidebar();
+    internal void GxRefreshTabVisibility() => ApplyTabVisibility();
+
     void ArrangeGxSidebar()
     {
         if (!BrowserTab.Horizontal) return;
@@ -53,8 +56,8 @@ public partial class MainWindow
 
         var groups = new List<UIElement?[]>
         {
-            // Espaces de travail : seulement s'il y en a plusieurs (Opera GX ne les montre que s'ils servent)
-            new UIElement?[] { App.Settings.Workspaces.Count > 1 ? _workspaceStrip : null },
+            // Espaces de travail : masqués par défaut, comme dans Opera GX (Paramètres → Éléments de la barre latérale)
+            new UIElement?[] { App.Settings.ShowWorkspaces ? _workspaceStrip : null },
             new UIElement?[] { ControlButton, CleanerButton, shaders, _modsButton },
             new UIElement?[] { _panelStrip, Tool("bookmarks") },
             new UIElement?[] { MusicButton, Tool("history"), Tool("extensions"), _sidebarSettings },
@@ -64,7 +67,7 @@ public partial class MainWindow
         foreach (var group in groups)
             foreach (var e in group)
                 if (e is FrameworkElement fe) Detach(fe);
-        if (_workspaceStrip != null && App.Settings.Workspaces.Count <= 1) Detach(_workspaceStrip);
+        if (_workspaceStrip != null && !App.Settings.ShowWorkspaces) Detach(_workspaceStrip);
         // Téléchargements : dans la barre d'outils (comme Opera GX), plus dans la barre latérale
         DownloadsButton.Visibility = Visibility.Collapsed;
         _gxSidebar.Children.Clear();

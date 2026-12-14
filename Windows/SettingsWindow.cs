@@ -163,7 +163,7 @@ public class SettingsWindow : Border
         var inner = new Border { Child = row, Height = 32, CornerRadius = new CornerRadius(2) };
         inner.SetResourceReference(Border.BackgroundProperty, "BgInput");
         var outer = new Border { Child = inner, Padding = new Thickness(7), CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 14) };
-        outer.SetResourceReference(Border.BackgroundProperty, "GxCard");
+        outer.SetResourceReference(Border.BackgroundProperty, "GxCardBg");
         outer.SetResourceReference(Border.BorderBrushProperty, "GxOutline");
         return outer;
     }
@@ -450,6 +450,9 @@ public class SettingsWindow : Border
                 })));
             }
             Section("barre-elements", "Messageries", Card(rows.ToArray()));
+            Section("barre-elements", "Espaces de travail",
+                Card(Row("Afficher les espaces de travail", "En haut de la barre latérale (masqués par défaut, comme dans Opera GX).",
+                    Switch(s.ShowWorkspaces, on => { s.ShowWorkspaces = on; s.Save(); _main.GxRearrangeSidebar(); _main.GxRefreshTabVisibility(); }))));
             Section("barre-elements", "Lecteur",
                 Card(Row("Service du lecteur", "Icône ♪ de la barre latérale (Ctrl+Maj+M).",
                     Combo(services, s.PlayerService, key => _main.SwitchMusicService(key)))));
@@ -810,7 +813,7 @@ public class SettingsWindow : Border
         var stack = new StackPanel { Margin = new Thickness(0, 6, 0, 6) };
         foreach (var row in rows.Where(r => r != null)) stack.Children.Add(row!);
         var card = new Border { CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1), Child = stack };
-        card.SetResourceReference(Border.BackgroundProperty, "GxCard");
+        card.SetResourceReference(Border.BackgroundProperty, "GxCardBg");
         card.SetResourceReference(Border.BorderBrushProperty, "GxOutline");
         return card;
     }

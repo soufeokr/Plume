@@ -431,6 +431,8 @@
     <!-- Cadre d'une section, comme les cartes d'Opera GX -->
     <!-- Valeurs par défaut (les pages et panneaux GX les redéfinissent avec leurs dégradés) -->
     <SolidColorBrush x:Key="GxOutline" Color="#2F3736"/>
+    <!-- Fond des cartes des pages (« GxCard » est le style des cartes des panneaux : deux clés distinctes) -->
+    <SolidColorBrush x:Key="GxCardBg" Color="#1C2120"/>
     <SolidColorBrush x:Key="GxListHover" Color="#2F3736"/>
     <!-- Cartes des panneaux GX : dégradé radial (BgHover) et liseré en dégradé, rayon gx-radius-m (4) -->
     <Style x:Key="GxCard" TargetType="Border">

@@ -174,14 +174,15 @@ public partial class MainWindow
     /// <summary>Un onglet d'un autre espace est choisi (recherche dans les onglets…) : on passe dans son espace.</summary>
     void EnsureWorkspaceFor(BrowserTab tab)
     {
-        if (tab.IsPinned || tab.Workspace == ActiveWorkspace) return;
+        if (tab.IsPinned || tab.Workspace == ActiveWorkspace || !App.Settings.ShowWorkspaces) return;
         if (_active != null) _lastByWorkspace[ActiveWorkspace] = _active;
         ActiveWorkspace = Math.Clamp(tab.Workspace, 0, App.Settings.Workspaces.Count - 1);
         ApplyTabVisibility();
         RenderWorkspaces();
     }
 
-    bool IsTabShown(BrowserTab t) => t.IsPinned || t.Workspace == ActiveWorkspace;
+    // Espaces de travail masqués (réglage par défaut, comme GX) : tous les onglets restent visibles
+    bool IsTabShown(BrowserTab t) => t.IsPinned || !App.Settings.ShowWorkspaces || t.Workspace == ActiveWorkspace;
 
     /// <summary>Onglets visibles : ceux de l'espace actif (et les épinglés) ; îlots repliés réduits à un onglet.</summary>
     void ApplyTabVisibility()

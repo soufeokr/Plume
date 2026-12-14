@@ -91,11 +91,11 @@ public static class GxShell
         void Set(string key, Color c) => root.Resources[key] = new SolidColorBrush(c);
         if (ThemeManager.Current.IsLight)
         {
-            foreach (var key in new[] { "BgDeep", "BgPanel", "BgHover", "BgInput", "Border", "TextMain", "TextDim", "GxNavCard", "GxNavSelected", "GxCard", "GxInner", "GxTrack", "GxNavText" })
+            foreach (var key in new[] { "BgDeep", "BgPanel", "BgHover", "BgInput", "Border", "TextMain", "TextDim", "GxCardBg", "GxNavCard", "GxNavSelected", "GxCard", "GxInner", "GxTrack", "GxNavText" })
                 root.Resources.Remove(key);
             root.Resources["GxNavCard"] = root.TryFindResource("BgPanel");
             root.Resources["GxNavSelected"] = root.TryFindResource("BgHover");
-            root.Resources["GxCard"] = root.TryFindResource("BgPanel");
+            root.Resources["GxCardBg"] = root.TryFindResource("BgPanel");
             root.Resources["GxInner"] = root.TryFindResource("BgHover");
             root.Resources["GxTrack"] = root.TryFindResource("Border");
             root.Resources["GxNavText"] = root.TryFindResource("TextDim");
@@ -113,7 +113,7 @@ public static class GxShell
         Set("TextDim", Dim);
         root.Resources["GxNavCard"] = CardGradient(Secondary(12), Secondary(8.5));
         Set("GxNavSelected", Secondary(16)); // sélection du menu : secondary-16, comme dans GX
-        root.Resources["GxCard"] = CardGradient(Secondary(12), Secondary(6.5));
+        root.Resources["GxCardBg"] = CardGradient(Secondary(12), Secondary(6.5));
         root.Resources["GxOutline"] = OutlineGradient(Secondary(20), Secondary(12, 160));
         root.Resources["GxListHover"] = ListHover();
         Set("GxInner", InnerBg);

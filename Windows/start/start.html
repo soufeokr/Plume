@@ -239,6 +239,21 @@
   async function gxWallpaper(host) {
     let names;
     try { names = await (await fetch("gxwall/list.json")).json(); } catch { return; }
+    // Image déjà assemblée pour cet accent et cette taille : affichée tout de suite (nouvel onglet instantané)
+    const accNow = (getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#FA1E4E") + (p.get("l") || "0");
+    const keyFor = () => "gxwall|" + accNow + "|" + Math.round(innerWidth * devicePixelRatio) + "x" + Math.round(innerHeight * devicePixelRatio) + "|" + names.join(",");
+    let cached = null;
+    try { cached = localStorage.getItem(keyFor()); } catch { }
+    if (cached) {
+      const im = document.createElement("img");
+      im.src = cached;
+      host.appendChild(im);
+      addEventListener("resize", () => setTimeout(full, 150), { once: true });
+      return;
+    }
+    full();
+
+    async function full() {
     const imgs = await Promise.all(names.map(n => new Promise(res => {
       const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = "gxwall/" + n;
     })));
@@ -249,11 +264,11 @@
       const d = sg.getImageData(0, 0, 256, 144).data;
       let lum = 0, al = 0, bot = 0, nb = 0;
       for (let i = 0; i < d.length; i += 4) {
-        lum += (d[i] + d[i + 1] + d[i + 2]) / 3; al += d[i + 3];
+        lum += (d[i] + d[i + 1] + d[i + 2]) / 3 * d[i + 3]; al += d[i + 3]; // luminosité pondérée par l'opacité
         if (i / 4 / 256 > 144 * 0.7) { bot += d[i + 3]; nb++; }
       }
       const n = d.length / 4;
-      return { img, lum: lum / n, al: al / n, bot: bot / nb };
+      return { img, lum: al > 0 ? lum / al : 0, al: al / n, bot: bot / nb };
     });
     const opaque = stats.filter(x => x.al > 250).sort((a, b) => a.lum - b.lum);
     const layers = stats.filter(x => x.al < 250 && x.lum > 150).sort((a, b) => a.bot - b.bot);
@@ -264,12 +279,12 @@
 
     const c = document.createElement("canvas");
     c.style.cssText = "position:absolute;inset:0;width:100%;height:100%";
-    host.appendChild(c);
     function draw() {
       const W = Math.round(innerWidth * devicePixelRatio), H = Math.round(innerHeight * devicePixelRatio);
       c.width = W; c.height = H;
       const g = c.getContext("2d", { willReadFrequently: true });
-      const sc = Math.max(W / 2560, H / 1440), dw = 2560 * sc, dh = 1440 * sc, dx = (W - dw) / 2, dy = (H - dh) / 2;
+      // Comme GX : l'image couvre la page, calée en haut
+      const sc = Math.max(W / 2560, H / 1440), dw = 2560 * sc, dh = 1440 * sc, dx = (W - dw) / 2, dy = 0;
       const layer = img => { g.clearRect(0, 0, W, H); g.drawImage(img, dx, dy, dw, dh); return g.getImageData(0, 0, W, H); };
       const r = layer(ribbons).data, k = layer(sky).data, out = layer(base);
       const o = out.data;
@@ -286,9 +301,15 @@
         o[i + 2] = o[i + 2] * (1 - a) + A[2] * t * a;
       }
       g.putImageData(out, 0, 0);
+      if (!c.parentNode) { host.textContent = ""; host.appendChild(c); }
+      try {
+        for (const k of Object.keys(localStorage)) if (k.startsWith("gxwall|")) localStorage.removeItem(k);
+        localStorage.setItem(keyFor(), c.toDataURL("image/jpeg", 0.92));
+      } catch { }
     }
     draw();
     let timer; addEventListener("resize", () => { clearTimeout(timer); timer = setTimeout(draw, 150); });
+    }
   }
 
   function particles(host, anim) {

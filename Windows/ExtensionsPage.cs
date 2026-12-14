@@ -110,7 +110,7 @@ public sealed class ExtensionsPage : Border
         var inner = new Border { Child = row, Height = 32, CornerRadius = new CornerRadius(2) };
         inner.SetResourceReference(Border.BackgroundProperty, "BgInput");
         var outer = new Border { Child = inner, Padding = new Thickness(7), CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 40) };
-        outer.SetResourceReference(Border.BackgroundProperty, "GxCard");
+        outer.SetResourceReference(Border.BackgroundProperty, "GxCardBg");
         outer.SetResourceReference(Border.BorderBrushProperty, "GxOutline");
         return outer;
     }
@@ -296,7 +296,7 @@ public sealed class ExtensionsPage : Border
         stack.Children.Add(row);
         stack.Children.Add(_installStatus);
         var card = new Border { Child = stack, Margin = new Thickness(0, 0, 0, 14), Padding = new Thickness(24, 20, 24, 20), CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1) };
-        card.SetResourceReference(Border.BackgroundProperty, "GxCard");
+        card.SetResourceReference(Border.BackgroundProperty, "GxCardBg");
         card.SetResourceReference(Border.BorderBrushProperty, "GxOutline");
         return card;
     }
@@ -360,7 +360,7 @@ public sealed class ExtensionsPage : Border
             list.Children.Add(row);
         }
         var card = new Border { Child = list, CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1) };
-        card.SetResourceReference(Border.BackgroundProperty, "GxCard");
+        card.SetResourceReference(Border.BackgroundProperty, "GxCardBg");
         card.SetResourceReference(Border.BorderBrushProperty, "GxOutline");
         _cards.Children.Add(card);
     }
@@ -424,7 +424,7 @@ public sealed class ExtensionsPage : Border
             Margin = new Thickness(0, 0, 0, 14), Padding = new Thickness(24, 20, 18, 22), CornerRadius = new CornerRadius(4),
             BorderThickness = new Thickness(1), Child = dock,
         };
-        card.SetResourceReference(Border.BackgroundProperty, "GxCard");
+        card.SetResourceReference(Border.BackgroundProperty, "GxCardBg");
         card.SetResourceReference(Border.BorderBrushProperty, "GxOutline");
         return card;
     }

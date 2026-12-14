@@ -55,7 +55,11 @@ public static class ExtensionHost
         if (!full.StartsWith(Path.GetFullPath(owner.Ext.Folder), StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return null;
         var html = File.ReadAllText(full);
         var api = Regex.Replace(ApiScript(owner.Ext, owner.Ctx), "</(script)", "<\\/$1", RegexOptions.IgnoreCase);
-        var page = "<meta charset=\"utf-8\"><script>" + api + "</script>" + html;
+        var inject = "<meta charset=\"utf-8\"><script>" + api + "</script>";
+        // Après le <!doctype> (sinon la page passerait en mode « quirks » et sa mise en page changerait)
+        html = html.TrimStart('\uFEFF');
+        var doctype = Regex.Match(html, @"^\s*<!doctype[^>]*>", RegexOptions.IgnoreCase);
+        var page = doctype.Success ? html[..doctype.Length] + inject + html[doctype.Length..] : inject + html;
         return ResourceHandler.FromByteArray(Encoding.UTF8.GetBytes(page), "text/html");
     }
     static readonly Dictionary<ChromiumWebBrowser, string> PageOwners = new(); // popups et pages d'options ouvertes hors onglet

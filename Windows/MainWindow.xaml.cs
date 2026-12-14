@@ -550,12 +550,14 @@ public partial class MainWindow : Window
     SettingsWindow? _settingsWindow;
 
     /// <summary>Paramètres : un onglet, comme sur Opera GX (un seul à la fois).</summary>
-    void OpenSettings() => _ = OpenInternalTab("plume://parametres", "Paramètres", "\uE713", () =>
+    void OpenSettings() => _ = OpenSettingsAsync();
+
+    async Task OpenSettingsAsync()
     {
-        _settingsWindow = new SettingsWindow(this);
-        if (_pendingSettingsPage != null) { _settingsWindow.ShowPage(_pendingSettingsPage); _pendingSettingsPage = null; }
-        return _settingsWindow;
-    });
+        await OpenInternalTab("plume://parametres", "Paramètres", "\uE713", () => _settingsWindow = new SettingsWindow(this));
+        // Rubrique demandée (barre latérale « ••• », Configuration facile…) : appliquée que la page soit neuve ou non
+        if (_pendingSettingsPage != null && _settingsWindow != null) { _settingsWindow.ShowPage(_pendingSettingsPage); _pendingSettingsPage = null; }
+    }
 
     /// <summary>Extensions : page de Plume (le moteur Chromium embarqué ne fait pas tourner les extensions Chrome).</summary>
     internal void OpenExtensionsPage() => _ = OpenInternalTab("plume://extensions", "Extensions", "\uEA86", () => new ExtensionsPage(this));

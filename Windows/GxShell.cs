@@ -63,7 +63,7 @@ public static class GxShell
         }
         Set("BgDeep", PageBg);
         Set("BgPanel", CardBg);
-        root.Resources["BgHover"] = CardGradient(Color.FromRgb(0x1D, 0x22, 0x21), Color.FromRgb(0x11, 0x14, 0x13));
+        Set("BgHover", InnerBg);
         Set("BgInput", InputBg);
         Set("Border", Line);
         Set("TextMain", Text);

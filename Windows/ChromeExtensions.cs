@@ -277,6 +277,17 @@ public static class ChromeExtensions
         sb.Append(Runtime);
         foreach (var ext in active)
         {
+            var mark = sb.Length;
+            try { AppendExtension(sb, ext); }
+            catch { sb.Length = mark; } // une extension mal formée est ignorée, les autres tournent
+        }
+        sb.Append("})();");
+        return sb.ToString();
+    }
+
+    static void AppendExtension(StringBuilder sb, ChromeExtension ext)
+    {
+        {
             var baseUrl = $"https://{BrowserTab.StartHost}/ext/{Uri.EscapeDataString(Path.GetFileName(ext.Folder))}/";
             sb.Append("(function(){var c=__plumeChrome(").Append(Json(ext.Id)).Append(',').Append(Json(baseUrl)).Append(',')
               .Append(JsonSerializer.Serialize(ext.Messages)).Append(");");
@@ -303,8 +314,6 @@ public static class ChromeExtensions
             }
             sb.Append("})();");
         }
-        sb.Append("})();");
-        return sb.ToString();
     }
 
     /// <summary>Fonctions communes : correspondance d'adresse, styles, moment d'exécution, API chrome.* réduite.</summary>

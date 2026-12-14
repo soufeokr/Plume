@@ -370,6 +370,10 @@ public static class ExtensionHost
     // ───────── Pont : messages reçus des pages ─────────
 
     /// <summary>Message d'une page (onglet, arrière-plan, popup). Appelé sur le fil du moteur.</summary>
+    /// <summary>Journal détaillé des appels d'extension : actif si le fichier Plume\\ext-trace.txt existe.</summary>
+    static readonly bool TraceOn = File.Exists(Path.Combine(Settings.Folder, "ext-trace.txt"));
+    static string Trunc(string s, int n) => s.Length <= n ? s : s[..n] + "…";
+
     // ───────── Mondes isolés des scripts de contenu ─────────
 
     /// <summary>Contextes (mondes isolés) où tournent les scripts d'une extension, par onglet.</summary>
@@ -475,6 +479,7 @@ public static class ExtensionHost
         long cb = m.TryGetProperty("cb", out var c) && c.TryGetInt64(out var cv) ? cv : 0;
         var me = new Endpoint(source, frame, extId, ctx, tab, isoContext);
 
+        if (TraceOn) ChromeExtensions.Log($"op [{extId} {ctx}{(isoContext != 0 ? " iso" + isoContext : "")}] {op} {Trunc(text, 300)}");
         void Ok(object? value) => me.Send(new { k = "res", cb, value });
         void Err(string error) => me.Send(new { k = "res", cb, error });
         JsonElement Arg(int i) => i < args.Length ? args[i] : default;

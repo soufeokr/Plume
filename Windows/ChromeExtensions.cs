@@ -64,10 +64,63 @@ public static class ChromeExtensions
 
     static void RaiseChanged() { _cacheValid = false; ChangedInner?.Invoke(); }
 
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(2) };
+    // Client dédié : IPv4 d'abord, puis IPv6 (sans « happy eyeballs », un IPv6 en panne fait attendre ~20 s par essai),
+    // décompression automatique ; pas de délai global (on suit l'avancement nous-mêmes)
+    static readonly HttpClient Http = new(new System.Net.Http.SocketsHttpHandler
+    {
+        AutomaticDecompression = System.Net.DecompressionMethods.All,
+        ConnectTimeout = TimeSpan.FromSeconds(20),
+        ConnectCallback = async (ctx, ct) =>
+        {
+            var addresses = await System.Net.Dns.GetHostAddressesAsync(ctx.DnsEndPoint.Host, ct);
+            Exception? last = null;
+            foreach (var ip in addresses.OrderBy(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 ? 1 : 0))
+            {
+                var socket = new System.Net.Sockets.Socket(ip.AddressFamily, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp) { NoDelay = true };
+                try
+                {
+                    using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    cts.CancelAfter(TimeSpan.FromSeconds(6));
+                    await socket.ConnectAsync(new System.Net.IPEndPoint(ip, ctx.DnsEndPoint.Port), cts.Token);
+                    return new System.Net.Sockets.NetworkStream(socket, ownsSocket: true);
+                }
+                catch (Exception ex) { socket.Dispose(); last = ex; }
+            }
+            throw last ?? new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.HostNotFound);
+        },
+    }) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
 
-    /// <summary>Page dont le moteur sert à télécharger les paquets (fournie par la fenêtre).</summary>
-    public static Func<CefSharp.IBrowserHost?>? DownloadHost;
+    static readonly HashSet<string> Installing = new();
+    static readonly object LogLock = new();
+
+    /// <summary>Journal des installations (Plume\ext-install.log) : écrit ligne par ligne, lisible même après un plantage.</summary>
+    public static void Log(string line)
+    {
+        try
+        {
+            lock (LogLock)
+            {
+                var file = Path.Combine(Settings.Folder, "ext-install.log");
+                if (File.Exists(file) && new FileInfo(file).Length > 512 * 1024) File.Delete(file);
+                File.AppendAllText(file, $"{DateTime.Now:HH:mm:ss.fff} {line}{Environment.NewLine}");
+            }
+        }
+        catch { }
+    }
+
+    /// <summary>Vérifie qu'un paquet .crx / .zip est complet (fin d'archive présente) avant de l'ouvrir.</summary>
+    static void CheckPackage(byte[] bytes)
+    {
+        if (bytes.Length < 100) throw new InvalidOperationException("Le magasin n'a pas fourni l'extension (elle n'existe plus, ou n'est pas disponible).");
+        byte[] zip;
+        try { zip = GxMods.ZipPart(bytes); }
+        catch { throw new InvalidOperationException("Le paquet de l'extension est illisible."); }
+        if (zip.Length < 22 || zip[0] != 'P' || zip[1] != 'K') throw new InvalidOperationException("Le paquet de l'extension est illisible (ce n'est pas une archive).");
+        int from = Math.Max(0, zip.Length - 66000);
+        for (int i = zip.Length - 22; i >= from; i--)
+            if (zip[i] == 'P' && zip[i + 1] == 'K' && zip[i + 2] == 5 && zip[i + 3] == 6) return;
+        throw new InvalidOperationException("Le téléchargement de l'extension est incomplet. Réessaie.");
+    }
 
     public static void Load()
     {
@@ -188,6 +241,8 @@ public static class ChromeExtensions
             else
             {
                 var bytes = File.ReadAllBytes(path);
+                Log($"Install: {Path.GetFileName(path)} {bytes.Length} o");
+                CheckPackage(bytes);
                 using var zip = new ZipArchive(new MemoryStream(GxMods.ZipPart(bytes)), ZipArchiveMode.Read);
                 zip.ExtractToDirectory(temp);
             }
@@ -260,24 +315,68 @@ public static class ChromeExtensions
     public static async Task<string> InstallFromStoreAsync(string url, IProgress<string>? progress = null)
     {
         var target = StoreDownload(url) ?? throw new InvalidOperationException("Ce n'est pas l'adresse d'une extension du Chrome Web Store ni d'Opera addons.");
-        progress?.Report("Téléchargement…");
-        string file;
-        // Par le moteur Chromium (même réseau que les pages, rapide et fiable) quand une page est ouverte
-        if (DownloadHost?.Invoke() is { } host)
-            file = await PlumeDownloadHandler.DownloadAsync(host, target.Download, TimeSpan.FromMinutes(4));
-        else
+        lock (Installing)
+            if (!Installing.Add(target.Id)) throw new InvalidOperationException("Cette extension est déjà en cours d'installation.");
+        var file = Path.Combine(Path.GetTempPath(), "plume-" + target.Id + "-" + Guid.NewGuid().ToString("N")[..6] + ".crx");
+        try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, target.Download);
-            request.Headers.UserAgent.ParseAdd($"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{CefSharp.Cef.ChromiumVersion} Safari/537.36");
-            using var response = await Http.SendAsync(request);
-            response.EnsureSuccessStatusCode();
-            file = Path.Combine(Path.GetTempPath(), "plume-" + target.Id + ".crx");
-            await File.WriteAllBytesAsync(file, await response.Content.ReadAsByteArrayAsync());
+            Log($"Magasin: {target.Id} ← {url}");
+            progress?.Report("Téléchargement…");
+            byte[]? bytes = null;
+            Exception? last = null;
+            for (int attempt = 1; attempt <= 3 && bytes == null; attempt++)
+            {
+                try { bytes = await DownloadAsync(target.Download, progress); }
+                catch (Exception ex) when (attempt < 3) { last = ex; Log($"Essai {attempt} raté : {ex.Message}"); await Task.Delay(1500); }
+            }
+            if (bytes == null) throw last ?? new InvalidOperationException("Téléchargement impossible.");
+            CheckPackage(bytes);
+            await File.WriteAllBytesAsync(file, bytes);
+            progress?.Report("Installation…");
+            var name = await Task.Run(() => Install(file, target.Id));
+            Log($"Installée : {name}");
+            return name;
         }
-        if (new FileInfo(file).Length < 100) throw new InvalidOperationException("Le magasin n'a pas fourni l'extension (elle n'existe plus, ou n'est pas disponible).");
-        progress?.Report("Installation…");
-        try { return await Task.Run(() => Install(file, target.Id)); }
-        finally { try { File.Delete(file); } catch { } }
+        catch (Exception ex) { Log("Échec : " + ex); throw; }
+        finally
+        {
+            try { File.Delete(file); } catch { }
+            lock (Installing) Installing.Remove(target.Id);
+        }
+    }
+
+    /// <summary>Télécharge en entier (taille vérifiée), en signalant l'avancement ; abandonne si rien n'arrive pendant 45 s.</summary>
+    static async Task<byte[]> DownloadAsync(string address, IProgress<string>? progress)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, address);
+        request.Headers.UserAgent.ParseAdd($"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{CefSharp.Cef.ChromiumVersion} Safari/537.36");
+        using var headers = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headers.Token);
+        response.EnsureSuccessStatusCode();
+        long? total = response.Content.Headers.ContentLength;
+        Log($"Réponse {(int)response.StatusCode} de {response.RequestMessage?.RequestUri?.Host} — {total?.ToString() ?? "taille inconnue"} o");
+        await using var stream = await response.Content.ReadAsStreamAsync();
+        var buffer = new MemoryStream(total is > 0 and < 200_000_000 ? (int)total : 1 << 20);
+        var chunk = new byte[81920];
+        var lastReport = DateTime.UtcNow;
+        while (true)
+        {
+            using var idle = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            int n;
+            try { n = await stream.ReadAsync(chunk, idle.Token); }
+            catch (OperationCanceledException) { throw new TimeoutException("Le téléchargement est bloqué (plus rien n'arrive)."); }
+            if (n == 0) break;
+            buffer.Write(chunk, 0, n);
+            if (buffer.Length > 300_000_000) throw new InvalidOperationException("Paquet trop gros.");
+            if ((DateTime.UtcNow - lastReport).TotalMilliseconds > 250)
+            {
+                lastReport = DateTime.UtcNow;
+                progress?.Report(total is > 0 ? $"Téléchargement… {buffer.Length * 100 / total.Value} %" : $"Téléchargement… {Ui.Size(buffer.Length)}");
+            }
+        }
+        Log($"Reçu {buffer.Length} o");
+        if (total is > 0 && buffer.Length != total) throw new InvalidOperationException($"Téléchargement incomplet ({buffer.Length} sur {total} octets).");
+        return buffer.ToArray();
     }
 
     public static void Remove(ChromeExtension ext)

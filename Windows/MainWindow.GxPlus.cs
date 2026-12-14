@@ -40,6 +40,9 @@ public partial class MainWindow
         // Sons de l'interface : tous les boutons de Plume (fenêtres flottantes comprises)
         _ = GxSounds.InitAsync();
         EventManager.RegisterClassHandler(typeof(ButtonBase), ButtonBase.ClickEvent, new RoutedEventHandler(OnAnyClick), true);
+        // Filet de sécurité : un bouton relâché sous la souris déclenche toujours son clic
+        // (certains boutons d'accent ne recevaient plus leur clic quand la souris avait été capturée ailleurs)
+        EventManager.RegisterClassHandler(typeof(Button), PreviewMouseLeftButtonUpEvent, new MouseButtonEventHandler(OnButtonRelease), true);
         EventManager.RegisterClassHandler(typeof(ButtonBase), MouseEnterEvent, new MouseEventHandler(OnAnyHover), true);
 
         // Clavier : sons et Panic Button, même quand une page a le focus
@@ -96,12 +99,33 @@ public partial class MainWindow
 
     void OnAnyClick(object sender, RoutedEventArgs e)
     {
+        _lastClickSource = sender;
+        _lastClickAt = DateTime.UtcNow;
         if (sender is RepeatButton) return; // flèches et pistes des barres de défilement
         if (sender is RadioButton) GxSounds.Play("SWITCH_TOGGLE");
         else if (sender is ToggleButton toggle) GxSounds.Play(toggle.IsChecked == true ? "FEATURE_SWITCH_ON" : "FEATURE_SWITCH_OFF");
         else if (sender is FrameworkElement fe && fe.Style != null && fe.Style == TryFindResource("AccentButton")) GxSounds.Play("IMPORTANT_CLICK");
         else GxSounds.Play("CLICK");
         BackgroundMusic.Bump(0.07);
+    }
+
+    static DateTime _lastClickAt;
+    static object? _lastClickSource;
+
+    void OnButtonRelease(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not Button b || !b.IsEnabled || b.ClickMode != ClickMode.Release) return;
+        if (b.Style == null || b.Style != TryFindResource("AccentButton")) return;
+        var p = e.GetPosition(b);
+        if (p.X < 0 || p.Y < 0 || p.X > b.ActualWidth || p.Y > b.ActualHeight) return;
+        // Clic normal en cours (le bouton a la souris et est enfoncé) : WPF s'en charge
+        if (b.IsPressed && b.IsMouseCaptured) return;
+        // Sinon on déclenche le clic nous-mêmes, une seule fois
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (ReferenceEquals(_lastClickSource, b) && (DateTime.UtcNow - _lastClickAt).TotalMilliseconds < 400) return;
+            b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, b));
+        }));
     }
 
     void OnAnyHover(object sender, MouseEventArgs e)
@@ -161,7 +185,9 @@ public partial class MainWindow
             _storeButton.Content = "Installation…";
             try
             {
-                var name = await Task.Run(() => ChromeExtensions.InstallFromStoreAsync(url));
+                var button = _storeButton;
+                var progress = new Progress<string>(p => button.Content = p);
+                var name = await Task.Run(() => ChromeExtensions.InstallFromStoreAsync(url, progress));
                 GxSounds.Reset();
                 GxSounds.Play("LEVEL_UPGRADE");
                 ShowToast($"« {name} » est installée dans Plume. Actualise la page où tu veux l'utiliser.");

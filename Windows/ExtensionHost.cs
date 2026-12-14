@@ -95,6 +95,7 @@ public static class ExtensionHost
             try
             {
                 var url = PrepareBackground(ext);
+                ChromeExtensions.Log($"Arrière-plan {ext.Id} ({ext.Name}) : {url ?? "aucun"}");
                 if (url == null) continue;
                 var b = CreateExtensionBrowser(ext, "bg", url);
                 b.Width = b.Height = 4;
@@ -116,7 +117,7 @@ public static class ExtensionHost
                 _layer.Children.Add(b);
                 Backgrounds[ext.Id] = b;
             }
-            catch { }
+            catch (Exception ex) { ChromeExtensions.Log($"Arrière-plan {ext.Id} en échec : {ex.Message}"); }
         }
     }
 

@@ -68,7 +68,6 @@ static class ExtensionCors
 
         void Cors(string origin, NameValueCollection req)
         {
-            Headers ??= new NameValueCollection();
             Headers["Access-Control-Allow-Origin"] = origin;
             Headers["Access-Control-Allow-Credentials"] = "true";
             Headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD";
@@ -111,10 +110,9 @@ static class ExtensionCors
             StatusText = resp.ReasonPhrase ?? "";
             MimeType = resp.Content.Headers.ContentType?.MediaType ?? "application/octet-stream";
             if (resp.Content.Headers.ContentType?.CharSet is { Length: > 0 } cs) Charset = cs.Trim('"');
-            var h = new NameValueCollection();
+            Headers.Clear();
             foreach (var (k, v) in resp.Headers.Concat(resp.Content.Headers))
-                if (!SkipResponse.Contains(k)) foreach (var one in v) h.Add(k, one);
-            Headers = h;
+                if (!SkipResponse.Contains(k)) foreach (var one in v) Headers.Add(k, one);
             Cors(origin, reqHeaders);
             if (resp.Headers.TryGetValues("Set-Cookie", out var setCookies))
                 foreach (var sc in setCookies) { try { await cookieManager.SetCookieAsync(url, ParseCookie(sc, url)); } catch { } }
@@ -145,7 +143,7 @@ static class ExtensionCors
                 case "max-age": if (long.TryParse(val, out var s)) cookie.Expires = DateTime.UtcNow.AddSeconds(s); break;
                 case "expires": if (DateTime.TryParse(val, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var d)) cookie.Expires = d; break;
                 case "samesite":
-                    cookie.SameSite = val.ToLowerInvariant() switch { "none" => CookieSameSite.NoRestriction, "strict" => CookieSameSite.StrictMode, _ => CookieSameSite.LaxMode };
+                    cookie.SameSite = val.ToLowerInvariant() switch { "none" => CefSharp.Enums.CookieSameSite.NoRestriction, "strict" => CefSharp.Enums.CookieSameSite.StrictMode, _ => CefSharp.Enums.CookieSameSite.LaxMode };
                     break;
             }
         }

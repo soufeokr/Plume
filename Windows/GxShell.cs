@@ -103,6 +103,7 @@ public static class GxShell
             root.Resources["GxListHover"] = root.TryFindResource("BgHover");
             return;
         }
+        if (GxAssets.BodyFont != null) root.Resources["UiFont"] = GxAssets.BodyFont;
         Set("BgDeep", PageBg);
         Set("BgPanel", CardBg);
         Set("BgHover", InnerBg);
@@ -128,6 +129,7 @@ public static class GxShell
     {
         foreach (var key in new[] { "BgPanel", "BgHover", "BgInput", "BgDeep", "Border", "TextMain", "TextDim", "GxOutline" }) root.Resources.Remove(key);
         root.Resources.Remove("GxListHover");
+        if (GxAssets.BodyFont != null) root.Resources["UiFont"] = GxAssets.BodyFont;
         if (ThemeManager.Current.IsLight)
         {
             root.Resources["GxOutline"] = root.TryFindResource("Border");

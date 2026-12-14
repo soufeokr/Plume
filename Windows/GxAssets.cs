@@ -17,6 +17,9 @@ public static class GxAssets
     public static string? FontsFolder =>
         InstallFolder is { } d && Directory.Exists(Path.Combine(d, "resources", "fonts")) ? Path.Combine(d, "resources", "fonts") : null;
 
+    /// <summary>Police du texte des pages GX (Inter), null si Opera GX n'est pas installé.</summary>
+    public static FontFamily? BodyFont { get; private set; }
+
     public static bool HasUnderwave => FontsFolder is { } f && File.Exists(Path.Combine(f, "Underwave-Bold.ttf"));
     public static bool HasInter => FontsFolder is { } f && File.Exists(Path.Combine(f, "Inter-Regular.ttf"));
 
@@ -60,8 +63,8 @@ public static class GxAssets
                 res["HeadFont"] = head;
                 res["GxFont"] = head;
             }
-            if (HasInter)
-                res["UiFont"] = new FontFamily(baseUri, "./#Inter, Segoe UI Variable Text, Segoe UI");
+            // Inter : seulement dans les pages et panneaux GX (GxShell), pas dans la barre d'onglets ni la barre d'adresse
+            if (HasInter) BodyFont = new FontFamily(baseUri, "./#Inter, Segoe UI Variable Text, Segoe UI");
         }
         catch { /* police illisible : on garde celles de Plume */ }
     }

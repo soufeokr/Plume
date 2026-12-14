@@ -156,6 +156,31 @@ public partial class MainWindow
 
     internal void GxToggleFavoritesBar() => ToggleFavoritesBar();
     internal void GxToggleFlyout(string key) => ToggleFlyout(key);
+
+    Border? _innerFrame;
+
+    /// <summary>
+    /// « Afficher le cadre de la fenêtre » d'Opera GX : liseré d'accent autour de la fenêtre (Extérieur), autour de
+    /// la page seulement (Intérieur), ou aucun.
+    /// </summary>
+    internal void ApplyWindowFrame()
+    {
+        bool max = WindowState == WindowState.Maximized || _fullscreen;
+        var frame = App.Settings.WindowFrame;
+        RootBorder.BorderThickness = frame == "outer" && !max ? new Thickness(1) : new Thickness(0);
+        if (_innerFrame == null && WebHost.Parent is Grid host)
+        {
+            _innerFrame = new Border { BorderThickness = new Thickness(1), IsHitTestVisible = false };
+            _innerFrame.SetResourceReference(Border.BorderBrushProperty, "Accent");
+            Grid.SetColumn(_innerFrame, Grid.GetColumn(WebHost));
+            host.Children.Add(_innerFrame);
+        }
+        if (_innerFrame != null)
+        {
+            _innerFrame.Margin = WebHost.Margin;
+            _innerFrame.Visibility = frame == "inner" && !_fullscreen ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
     internal void GxOpenAndroid() => OpenAndroidPopup();
 
     /// <summary>Ouvre l'onglet Paramètres, éventuellement sur une rubrique (« fonctionnalites », « confidentialite »…).</summary>

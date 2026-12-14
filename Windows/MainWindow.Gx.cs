@@ -46,6 +46,7 @@ public partial class MainWindow
         var margin = new Thickness(left, 0, right, 0);
         if (WebHost.Margin == margin) return;
         WebHost.Margin = margin;
+        ApplyWindowFrame();
         Dispatcher.BeginInvoke(new Action(FollowPinnedFlyouts), System.Windows.Threading.DispatcherPriority.Background);
     }
 
@@ -81,7 +82,8 @@ public partial class MainWindow
                 fly = new FlyoutWindow(this, "Favoris", "I_Star", BookmarksView(), 380, 720, resizable: true);
                 break;
             case "easysetup":
-                fly = new FlyoutWindow(this, "Configuration facile", "I_Sliders", EasySetup(), 380, 760, resizable: true) { DockRight = true };
+                fly = new FlyoutWindow(this, "Configuration facile", "I_Sliders", EasySetup(), 446, 760, resizable: true) { DockRight = true };
+                fly.UseSettingsHeader(GxOpenSettings);
                 break;
             default:
                 fly = new FlyoutWindow(this, "GX Control", "I_Gauge",
@@ -110,7 +112,7 @@ public partial class MainWindow
             if (LightExtraTool(key, visible)) return;
             if (key == "easysetup") { _easySetupButton?.SetResourceReference(ForegroundProperty, visible ? "Accent" : "TextMain"); return; }
             var icon = key switch { "downloads" => DownloadsIcon, "cleaner" => CleanerIcon, _ => ControlIcon };
-            icon.SetResourceReference(TextBlock.ForegroundProperty, visible ? "TextMain" : "Accent");
+            icon.SetResourceReference(TextBlock.ForegroundProperty, visible ? "TextMain" : "IconAccent");
         };
         _flyouts[key] = fly;
         return fly;
@@ -182,7 +184,7 @@ public partial class MainWindow
         bool active = _downloads.ActiveCount > 0;
         DownloadsLabel.Text = active ? $"Téléchargements ({_downloads.OverallProgress:P0})" : "Téléchargements";
         if (!(_flyouts.TryGetValue("downloads", out var fly) && fly.IsVisible))
-            DownloadsIcon.SetResourceReference(TextBlock.ForegroundProperty, active ? "TextMain" : "Accent");
+            DownloadsIcon.SetResourceReference(TextBlock.ForegroundProperty, active ? "TextMain" : "IconAccent");
     }
 
     // ───────── Mémoire des onglets ─────────

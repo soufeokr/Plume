@@ -61,6 +61,27 @@ public class FlyoutWindow : Window
     public bool Docked => _pinned && IsVisible && !_expanded;
 
     readonly StackPanel _headerRight;
+    readonly TextBlock _title;
+    readonly Border _divider;
+    readonly FrameworkElement _icon;
+
+    /// <summary>
+    /// En-tête de la Configuration facile d'Opera GX : titre à la couleur d'accent sans icône, bouton Paramètres
+    /// dans un petit carré, et la croix — pas de punaise ni d'agrandissement.
+    /// </summary>
+    public void UseSettingsHeader(Action openSettings)
+    {
+        _title.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
+        _title.FontSize = 16;
+        _icon.Visibility = Visibility.Collapsed;
+        _divider.Visibility = Visibility.Collapsed;
+        _pinButton.Visibility = Visibility.Collapsed;
+        if (_expandButton != null) _expandButton.Visibility = Visibility.Collapsed;
+        var gear = Ui.IconButton("I_Settings", "Tous les paramètres", (_, _) => openSettings(), 28);
+        gear.SetResourceReference(BackgroundProperty, "Border");
+        gear.Margin = new Thickness(0, 0, 10, 0);
+        _headerRight.Children.Insert(0, gear);
+    }
 
     /// <summary>Ajoute un bouton à gauche de ceux de l'en-tête (Retour, Actualiser… pour les messageries).</summary>
     public Button AddHeaderButton(string iconKey, string tooltip, Action click)
@@ -96,11 +117,16 @@ public class FlyoutWindow : Window
         ShowInTaskbar = false;
         WindowStartupLocation = WindowStartupLocation.Manual;
         SetResourceReference(BackgroundProperty, "BgPanel");
+        // Couleurs des panneaux d'Opera GX (suivent le passage clair / sombre)
+        GxShell.ApplyPanelPalette(this);
+        ThemeManager.Changed += () => GxShell.ApplyPanelPalette(this);
         SetResourceReference(FontFamilyProperty, "UiFont");
         SetResourceReference(ForegroundProperty, "TextMain");
 
-        var titleText = Ui.Text(title.ToUpperInvariant(), 12, "TextMain", head: true, weight: FontWeights.SemiBold);
+        var titleText = _title = Ui.Text(title.ToUpperInvariant(), 14, "TextMain", head: true, weight: FontWeights.Bold);
+        titleText.SetResourceReference(TextBlock.FontFamilyProperty, "GxFont");
         var icon = Ui.Icon(iconKey, "IcoSm");
+        _icon = icon;
         icon.SetResourceReference(TextElement.ForegroundProperty, "Accent");
         icon.Margin = new Thickness(0, 0, 8, 0);
 
@@ -120,7 +146,7 @@ public class FlyoutWindow : Window
         right.Children.Add(_pinButton);
         right.Children.Add(closeButton);
 
-        var header = new Grid { Height = 40, Margin = new Thickness(14, 0, 8, 0), Background = Brushes.Transparent };
+        var header = new Grid { Height = 56, Margin = new Thickness(20, 0, 12, 0), Background = Brushes.Transparent };
         header.Children.Add(left);
         header.Children.Add(new ContentControl { Content = right, HorizontalAlignment = HorizontalAlignment.Right });
         header.MouseLeftButtonDown += (_, e) =>
@@ -130,7 +156,7 @@ public class FlyoutWindow : Window
             // Panneau ancré contre la barre latérale (comme Opera GX) : il ne se déplace pas
         };
 
-        var divider = new Border { Height = 1 };
+        var divider = _divider = new Border { Height = 1 };
         divider.SetResourceReference(Border.BackgroundProperty, "Border");
 
         var root = new DockPanel();

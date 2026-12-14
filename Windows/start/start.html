@@ -104,6 +104,18 @@
   body.large .tile .ico { width: 56px; height: 56px; }
   body.large .tile .ico img { width: 38px; height: 38px; }
   body.nosearch form#f { visibility: hidden; }
+  /* Mode concentration : rien que la recherche */
+  body.focus .grid, body.focus h3 { display: none !important; }
+  body.focus main { justify-content: center; padding-top: 0; }
+  /* Position d'Accès Rapide */
+  body.pos-center main { justify-content: center; padding-top: 0; }
+  body.pos-top main { padding-top: 6vh; }
+  /* Sans les noms : le logo seul, plus grand */
+  body.nonames .tile .name { display: none; }
+  body.nonames .tile .ico { width: 56px; height: 56px; }
+  body.nonames .tile .ico img { width: 38px; height: 38px; }
+  #vignette { position: fixed; inset: 0; z-index: 1; pointer-events: none; opacity: 0;
+              background: radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,.95) 100%); }
   body.hover-none .tile:hover { transform: none; filter: none; opacity: var(--tile-op); }
   body.hover-glow .tile:hover { transform: none; }
   body.hover-zoom .tile:hover { transform: scale(1.06); filter: brightness(1.1); }
@@ -364,6 +376,15 @@
       for (const g of document.querySelectorAll(".grid")) g.style.maxWidth = (layout.cols * (w + 23) + 36) + "px";
     }
     if (layout.sugg === false) c.suggestions = [];
+    if (layout.focus) document.body.classList.add("focus");
+    if (layout.pos === "center" || layout.pos === "top") document.body.classList.add("pos-" + layout.pos);
+    if (layout.names === false) document.body.classList.add("nonames");
+    if (layout.vignette > 0) {
+      const v = document.createElement("div");
+      v.id = "vignette";
+      v.style.opacity = Math.min(1, layout.vignette);
+      document.body.appendChild(v);
+    }
     const ui = c.ui || {};
     const root = document.documentElement.style;
     if (typeof ui.opacity === "number") root.setProperty("--tile-op", ui.opacity);

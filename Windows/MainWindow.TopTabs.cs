@@ -27,12 +27,12 @@ public partial class MainWindow
         foreach (var child in CaptionButtons.Children.OfType<Button>())
         {
             child.Height = 40;
-            child.SetResourceReference(ForegroundProperty, "Accent");
+            child.SetResourceReference(ForegroundProperty, "IconAccent");
         }
         // Recherche dans les onglets (loupe en haut à droite)
         var tabSearch = new Button { Content = Ui.Icon("I_Search", "IcoSm"), Height = 40, ToolTip = "Rechercher dans les onglets (Ctrl+Espace)" };
         tabSearch.SetResourceReference(StyleProperty, "CaptionButton");
-        tabSearch.SetResourceReference(ForegroundProperty, "Accent");
+        tabSearch.SetResourceReference(ForegroundProperty, "IconAccent");
         tabSearch.Click += (_, _) => OpenTabSearch();
         WindowChrome.SetIsHitTestVisibleInChrome(tabSearch, true);
         CaptionButtons.Children.Insert(0, tabSearch);
@@ -82,7 +82,7 @@ public partial class MainWindow
     void AddSidebarSettingsButton()
     {
         var icon = Ui.Icon("I_Settings", "IcoSm");
-        icon.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "Accent");
+        icon.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "IconAccent");
         var button = new Button
         {
             Content = icon, Height = 40, Width = 40, ToolTip = "Paramètres", Margin = new Thickness(0, 4, 0, 8),
@@ -96,7 +96,7 @@ public partial class MainWindow
 
         // « … » au-dessus : configuration rapide (Easy Setup), comme le bouton du bas de la barre d'Opera GX
         var dots = Ui.Icon("I_Dots", "IcoSm");
-        dots.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "Accent");
+        dots.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "IconAccent");
         var more = new Button
         {
             Content = dots, Height = 34, Width = 40, ToolTip = "Configurer la barre latérale et Plume (Configuration facile)",

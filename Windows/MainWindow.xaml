@@ -230,7 +230,7 @@
                                     ToolTip="Musique (Ctrl+Maj+M)" Click="MusicButton_Click">
                                 <DockPanel>
                                     <Path x:Name="MusicIcon" Style="{StaticResource IcoSm}" Data="{StaticResource I_Music}"
-                                          TextElement.Foreground="{DynamicResource Accent}"/>
+                                          TextElement.Foreground="{DynamicResource IconAccent}"/>
                                     <TextBlock x:Name="MusicShortcut" DockPanel.Dock="Right" Text="Ctrl Maj M"
                                                FontSize="12" VerticalAlignment="Center" Margin="10,0,2,0"
                                                Foreground="{DynamicResource TextDim}"/>
@@ -244,7 +244,7 @@
                                     ToolTip="Téléchargements (Ctrl+J)" Click="DownloadsButton_Click">
                                 <DockPanel>
                                     <Path x:Name="DownloadsIcon" Style="{StaticResource IcoSm}" Data="{StaticResource I_Download}"
-                                          TextElement.Foreground="{DynamicResource Accent}"/>
+                                          TextElement.Foreground="{DynamicResource IconAccent}"/>
                                     <TextBlock x:Name="DownloadsShortcut" DockPanel.Dock="Right" Text="Ctrl J"
                                                FontSize="12" VerticalAlignment="Center" Margin="10,0,2,0"
                                                Foreground="{DynamicResource TextDim}"/>
@@ -258,7 +258,7 @@
                                     ToolTip="GX Cleaner (Ctrl+Maj+K)" Click="CleanerButton_Click">
                                 <DockPanel>
                                     <Path x:Name="CleanerIcon" Style="{StaticResource IcoSm}" Data="{StaticResource I_Broom}"
-                                          TextElement.Foreground="{DynamicResource Accent}"/>
+                                          TextElement.Foreground="{DynamicResource IconAccent}"/>
                                     <TextBlock x:Name="CleanerShortcut" DockPanel.Dock="Right" Text="Ctrl Maj K"
                                                FontSize="12" VerticalAlignment="Center" Margin="10,0,2,0"
                                                Foreground="{DynamicResource TextDim}"/>
@@ -272,7 +272,7 @@
                                     ToolTip="GX Control (Ctrl+Maj+G)" Click="ControlButton_Click">
                                 <DockPanel>
                                     <Path x:Name="ControlIcon" Style="{StaticResource IcoSm}" Data="{StaticResource I_Gauge}"
-                                          TextElement.Foreground="{DynamicResource Accent}"/>
+                                          TextElement.Foreground="{DynamicResource IconAccent}"/>
                                     <TextBlock x:Name="ControlShortcut" DockPanel.Dock="Right" Text="Ctrl Maj G"
                                                FontSize="12" VerticalAlignment="Center" Margin="10,0,2,0"
                                                Foreground="{DynamicResource TextDim}"/>

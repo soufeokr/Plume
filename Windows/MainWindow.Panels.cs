@@ -51,7 +51,7 @@ public partial class MainWindow
                 Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(p.Color)),
                 Child = new TextBlock { Text = p.Letter, Foreground = Brushes.White, FontSize = 10.5, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
             };
-            ServiceIcons.Apply(badge, p.Url); // vrai logo du service
+            ServiceIcons.Apply(badge, p.Url, App.Settings.GxMessengerIcons); // logo du service (d'une couleur façon GX, ou d'origine)
             var count = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(5, 0, 5, 0), Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
             count.SetResourceReference(Border.BackgroundProperty, "Accent");
             count.Child = new TextBlock { FontSize = 10.5, FontWeight = FontWeights.Bold };

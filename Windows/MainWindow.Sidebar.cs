@@ -30,7 +30,7 @@ public partial class MainWindow
                  })
         {
             var icon = Ui.Icon(iconKey, "IcoSm");
-            icon.SetResourceReference(TextElement.ForegroundProperty, key == "shaders" && App.Settings.Shader != "" ? "TextMain" : "Accent");
+            icon.SetResourceReference(TextElement.ForegroundProperty, key == "shaders" && App.Settings.Shader != "" ? "TextMain" : "IconAccent");
             var text = new TextBlock { Text = label, Margin = new Thickness(10, 0, 0, 0), FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
             text.SetResourceReference(TextBlock.ForegroundProperty, "TextMain");
             var keys = new TextBlock { Text = shortcut, FontSize = 12, Margin = new Thickness(10, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -53,6 +53,14 @@ public partial class MainWindow
             TabPanel.Children.Insert(at++, button);
             _extraTools.Add((button, text, keys, icon, key));
         }
+        ApplyShadersVisibility();
+    }
+
+    /// <summary>« Shaders » de la Configuration facile : l'icône Shaders n'est dans la barre que s'ils sont activés.</summary>
+    internal void ApplyShadersVisibility()
+    {
+        var tool = _extraTools.FirstOrDefault(t => t.Key == "shaders");
+        if (tool.Button != null) tool.Button.Visibility = App.Settings.ShadersEnabled ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>Repli / déploiement de la barre : mêmes règles que le bouton Music Player.</summary>
@@ -74,7 +82,7 @@ public partial class MainWindow
         foreach (var tool in _extraTools)
             if (tool.Key == key)
             {
-                tool.Icon.SetResourceReference(TextElement.ForegroundProperty, visible ? "TextMain" : "Accent");
+                tool.Icon.SetResourceReference(TextElement.ForegroundProperty, visible ? "TextMain" : "IconAccent");
                 return true;
             }
         return false;

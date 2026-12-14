@@ -23,6 +23,7 @@ public static class GxPage
 
     public static string ShaderCss()
     {
+        if (!App.Settings.ShadersEnabled) return "";
         var shader = Shaders.FirstOrDefault(s => s.Id == App.Settings.Shader);
         if (string.IsNullOrEmpty(shader.Filter)) return "";
         // Sur la racine du document, un filtre ne change pas le placement des éléments « fixed »

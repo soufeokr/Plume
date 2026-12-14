@@ -25,12 +25,16 @@ public static class ServiceIcons
     }
 
     /// <summary>Remplace le contenu de la pastille par le logo du site, dès qu'il est disponible.</summary>
-    public static async void Apply(Border badge, string pageUrl)
+    public static async void Apply(Border badge, string pageUrl, bool monochrome = false)
     {
         var image = await GetAsync(pageUrl);
         if (image == null) return;
         badge.Background = Brushes.Transparent;
-        badge.Child = new Image { Source = image, Stretch = Stretch.Uniform };
+        if (!monochrome) { badge.Child = new Image { Source = image, Stretch = Stretch.Uniform }; return; }
+        // « Icônes GX Messenger » : la silhouette du logo, d'une seule couleur (celle des icônes de la barre)
+        var shape = new Border { OpacityMask = new ImageBrush(image) { Stretch = Stretch.Uniform } };
+        shape.SetResourceReference(Border.BackgroundProperty, "IconAccent");
+        badge.Child = shape;
     }
 
     public static Task<ImageSource?> GetAsync(string pageUrl)

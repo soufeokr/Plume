@@ -322,6 +322,7 @@ public static class GxMods
     public static string PageCss(string url, Color accent, Color background)
     {
         var sb = new StringBuilder();
+        if (!App.Settings.WebModding) return ""; // « Web modding » coupé dans la Configuration facile
         foreach (var mod in Enabled)
         {
             if (!mod.Payload.TryGetProperty("page_styles", out var styles) || styles.ValueKind != JsonValueKind.Array) continue;

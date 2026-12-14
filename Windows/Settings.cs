@@ -108,6 +108,26 @@ public class Settings
     public int DefaultZoom { get; set; } = 100;
     /// <summary>Ctrl+Tab : liste des onglets (comme GX) ou passage direct à l'onglet suivant.</summary>
     public bool TabCycler { get; set; } = true;
+
+    // ── Configuration facile d'Opera GX ──
+    /// <summary>Vignette (bords assombris) de la page de démarrage, 0 à 1.</summary>
+    public double StartVignette { get; set; } = 0;
+    /// <summary>Mode concentration : la page de démarrage ne montre que la recherche.</summary>
+    public bool FocusMode { get; set; } = false;
+    /// <summary>Cadre de la fenêtre : "outer" (autour de Plume), "inner" (autour de la page), "none".</summary>
+    public string WindowFrame { get; set; } = "outer";
+    /// <summary>Icônes des messageries d'une seule couleur, à la façon d'Opera GX (sinon les logos d'origine).</summary>
+    public bool GxMessengerIcons { get; set; } = true;
+    /// <summary>Icônes de la barre latérale à la couleur d'accent (sinon blanches).</summary>
+    public bool IconsAccent { get; set; } = true;
+    /// <summary>Shaders activés (icône Shaders dans la barre latérale).</summary>
+    public bool ShadersEnabled { get; set; } = true;
+    /// <summary>Web modding : les styles de page des GX Mods s'appliquent aux sites.</summary>
+    public bool WebModding { get; set; } = true;
+    /// <summary>Position des tuiles de la page de démarrage : "auto", "top", "center".</summary>
+    public string QuickAccessPosition { get; set; } = "auto";
+    /// <summary>Noms sous les tuiles d'accès rapide.</summary>
+    public bool ShowTileNames { get; set; } = true;
     /// <summary>Tab Traces : les derniers onglets consultés sont marqués d'un point.</summary>
     public bool TabTraces { get; set; } = true;
     /// <summary>Historique de navigation de Plume (panneau Historique, Ctrl+H).</summary>

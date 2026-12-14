@@ -134,6 +134,8 @@ public static class ThemeManager
         Brush("TextMain", Theme.Parse(theme.TextMain));
         Brush("TextDim", Theme.Parse(theme.TextDim));
         Brush("Accent", Accent);
+        // « Colorier les icônes avec une couleur primaire » (Configuration facile) : icônes de la barre en accent ou en blanc
+        Brush("IconAccent", App.Settings.IconsAccent ? Accent : Theme.Parse(theme.TextMain));
         // Accent très atténué : sélection, survol de l'élément choisi
         Brush("AccentSoft", Color.FromArgb(0x33, Accent.R, Accent.G, Accent.B));
         // Texte lisible sur un fond de la couleur d'accent

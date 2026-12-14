@@ -63,6 +63,24 @@ public static class GxShell
         Set("GxNavText", NavText);
     }
 
+    /// <summary>
+    /// Couleurs des panneaux d'Opera GX (Configuration facile, Lecteur…) relevées sur captures : fond presque noir
+    /// #090B0B, cartes #1A1E1D, bande intérieure #131717. Thème clair : couleurs du thème.
+    /// </summary>
+    public static void ApplyPanelPalette(FrameworkElement root)
+    {
+        foreach (var key in new[] { "BgPanel", "BgHover", "BgInput", "BgDeep", "Border", "TextMain", "TextDim" }) root.Resources.Remove(key);
+        if (ThemeManager.Current.IsLight) return;
+        void Set(string key, Color c) => root.Resources[key] = new SolidColorBrush(c);
+        Set("BgPanel", Color.FromRgb(0x09, 0x0B, 0x0B));
+        Set("BgHover", Color.FromRgb(0x1A, 0x1E, 0x1D));
+        Set("BgInput", Color.FromRgb(0x13, 0x17, 0x17));
+        Set("BgDeep", Color.FromRgb(0x09, 0x0B, 0x0B));
+        Set("Border", Color.FromRgb(0x26, 0x2C, 0x2B));
+        Set("TextMain", Color.FromRgb(0xE4, 0xE7, 0xE6));
+        Set("TextDim", Color.FromRgb(0x9A, 0xA3, 0xA0));
+    }
+
     /// <summary>Les pages de la barre du haut, dans l'ordre d'Opera GX.</summary>
     public static readonly (string Id, string Label)[] TopPages =
     {

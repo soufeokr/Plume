@@ -16,7 +16,7 @@ namespace Plume;
 public class EasySetupPanel : ScrollViewer
 {
     readonly MainWindow _host;
-    readonly StackPanel _stack = new() { Margin = new Thickness(16, 10, 16, 20) };
+    readonly StackPanel _stack = new() { Margin = new Thickness(20, 0, 20, 24) };
 
     static readonly string[] AccentPresets =
     {
@@ -66,29 +66,21 @@ public class EasySetupPanel : ScrollViewer
                     case "theme": BuildTheme(); break;
                     case "wallpaper": BuildWallpaper(); break;
                     case "appearance": BuildAppearance(); break;
-                    case "layout": BuildLayout(); break;
                     case "sounds": BuildSounds(); break;
                     case "shaders": BuildShaders(); break;
                     case "mods": BuildMods(); break;
                 }
             return;
         }
+        // Dans l'ordre de la Configuration facile d'Opera GX
         BuildPresets();
         BuildTheme();
         BuildWallpaper();
         BuildAppearance();
-        BuildLayout();
-        BuildMods();
-        BuildSounds();
-        BuildShaders();
-        BuildFeatures();
+        BuildGxFeatures();
+        BuildEarlyBird();
+        BuildStartPage();
         BuildPrivacy();
-
-        var all = Ui.TextButton("Tous les paramètres", "OutlineButton", (_, _) => _host.GxOpenSettings());
-        all.Margin = new Thickness(0, 18, 0, 0);
-        all.Height = 36;
-        all.HorizontalAlignment = HorizontalAlignment.Stretch;
-        _stack.Children.Add(all);
     }
 
     // ───────── Éléments communs ─────────
@@ -178,7 +170,22 @@ public class EasySetupPanel : ScrollViewer
             right.Children.Add(b);
         }
         // Flèche « ⟶ » d'Opera GX : afficher tout (et revenir)
-        if (showAll != null) right.Children.Add(GxShell.Arrow(expanded ? "Afficher moins" : "Afficher tout", showAll));
+        if (showAll != null)
+        {
+            if (_only != null) right.Children.Add(GxShell.Arrow(expanded ? "Afficher moins" : "Afficher tout", showAll));
+            else
+            {
+                // « Afficher tout » souligné, à la couleur d'accent (Configuration facile d'Opera GX)
+                var link = new TextBlock
+                {
+                    Text = expanded ? "Afficher moins" : "Afficher tout", FontSize = 13, TextDecorations = TextDecorations.Underline,
+                    Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0),
+                };
+                link.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
+                link.MouseLeftButtonUp += (_, _) => { GxSounds.Play("CLICK"); showAll(); };
+                right.Children.Add(link);
+            }
+        }
         var row = GxShell.GroupHeader(title, right);
         if (_stack.Children.Count == 0) row.Margin = new Thickness(0, _only != null ? 0 : 14, 0, 12);
         _stack.Children.Add(row);
@@ -187,7 +194,7 @@ public class EasySetupPanel : ScrollViewer
     /// <summary>Carte (fond un peu plus clair, coins à peine arrondis).</summary>
     Border Box(UIElement child, double padding = 16)
     {
-        var b = new Border { Child = child, Padding = new Thickness(padding), CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1) };
+        var b = new Border { Child = child, Padding = new Thickness(padding + 4, padding, padding + 4, padding), CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1) };
         b.SetResourceReference(Border.BackgroundProperty, "BgHover");
         b.SetResourceReference(Border.BorderBrushProperty, "Border");
         _stack.Children.Add(b);
@@ -201,7 +208,7 @@ public class EasySetupPanel : ScrollViewer
         return r;
     }
 
-    bool _allPresets, _allWallpapers;
+    bool _allPresets, _allWallpapers, _allThemes;
 
     // ───────── Préréglages ─────────
 
@@ -277,7 +284,7 @@ public class EasySetupPanel : ScrollViewer
             App.Settings.Save();
             _host.SelectTheme(dark[Random.Shared.Next(dark.Length)]);
             Dispatcher.BeginInvoke(new Action(Build));
-        });
+        }, () => { _allThemes = !_allThemes; Build(); }, _allThemes);
 
         var stack = new StackPanel();
         // Cartes en forme d'onglet, avec trois pastilles de la couleur d'accent (comme Opera GX)
@@ -330,7 +337,8 @@ public class EasySetupPanel : ScrollViewer
         var modTheme = GxMods.Enabled.LastOrDefault(m => m.Has("theme"));
         if (modTheme != null) Note($"Le mod « {modTheme.Name} » impose ses couleurs (désactive-le dans GX Mods pour choisir les tiennes).");
 
-        // Couleurs
+        // Couleurs : avec « Afficher tout » (l'éditeur de thème d'Opera GX)
+        if (!_allThemes && _only == null) return;
         var colors = new StackPanel();
         colors.Children.Add(Ui.Text("Couleur principale", 12.5, "TextDim"));
         var accents = new WrapPanel { Margin = new Thickness(0, 8, 0, 4) };
@@ -469,102 +477,262 @@ public class EasySetupPanel : ScrollViewer
 
     // ───────── Apparence de la page de démarrage ─────────
 
+    /// <summary>Ligne « libellé ……… liste déroulante » (Interface, Cadre de la fenêtre…).</summary>
+    DockPanel ComboRow(string label, (string Key, string Text)[] items, string current, Action<string> picked, StackPanel target)
+    {
+        var row = new DockPanel { Margin = new Thickness(0, 6, 0, 6) };
+        var combo = new ComboBox { Width = 250, Height = 36, FontSize = 14 };
+        combo.SetResourceReference(StyleProperty, "GxCombo");
+        foreach (var (_, text) in items) combo.Items.Add(text);
+        combo.SelectedIndex = Math.Max(0, Array.FindIndex(items, i => i.Key == current));
+        combo.SelectionChanged += (_, _) => { GxSounds.Play("CLICK"); picked(items[combo.SelectedIndex].Key); };
+        DockPanel.SetDock(combo, Dock.Right);
+        row.Children.Add(combo);
+        var t = Ui.Text(label, 14.5);
+        t.VerticalAlignment = VerticalAlignment.Center;
+        row.Children.Add(t);
+        target.Children.Add(row);
+        return row;
+    }
+
+    /// <summary>Ligne « libellé ……… interrupteur » dans une carte (Configuration facile d'Opera GX).</summary>
+    void SwitchRow(StackPanel target, string label, bool on, Action<bool> changed, string tooltip = "", bool beta = false)
+    {
+        var row = new DockPanel { Margin = new Thickness(0, 6, 0, 6), MinHeight = 35 };
+        var toggle = Gx.Toggle(on, changed, tooltip);
+        DockPanel.SetDock(toggle, Dock.Right);
+        row.Children.Add(toggle);
+        var text = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var t = Ui.Text(label, 14.5);
+        t.TextWrapping = TextWrapping.Wrap;
+        t.MaxWidth = 250;
+        if (tooltip != "") t.ToolTip = tooltip;
+        text.Children.Add(t);
+        if (beta)
+        {
+            var badge = new Border { CornerRadius = new CornerRadius(2), Padding = new Thickness(4, 1, 4, 1), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            badge.SetResourceReference(Border.BackgroundProperty, "Accent");
+            var bt = new TextBlock { Text = "BETA", FontSize = 9.5, FontWeight = FontWeights.Bold };
+            bt.SetResourceReference(TextBlock.ForegroundProperty, "OnAccent");
+            badge.Child = bt;
+            text.Children.Add(badge);
+        }
+        row.Children.Add(text);
+        target.Children.Add(row);
+    }
+
+    /// <summary>Bouton d'Opera GX : rectangle au coin inférieur droit coupé (gris, ou à la couleur d'accent).</summary>
+    static Border GxButton(string text, Action click, bool accent = false, string? glyph = null)
+    {
+        var content = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var label = new TextBlock { Text = text, FontSize = 14, FontWeight = accent ? FontWeights.SemiBold : FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center };
+        label.SetResourceReference(TextBlock.ForegroundProperty, accent ? "OnAccent" : "TextMain");
+        content.Children.Add(label);
+        if (glyph != null)
+        {
+            var g = new TextBlock { Text = glyph, FontSize = 14, Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            g.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont");
+            g.SetResourceReference(TextBlock.ForegroundProperty, "TextMain");
+            content.Children.Add(g);
+        }
+        var b = new Border { Child = content, Height = 38, Padding = new Thickness(18, 0, 18, 0), Cursor = Cursors.Hand };
+        if (accent) b.SetResourceReference(Border.BackgroundProperty, "Accent");
+        else b.Background = new SolidColorBrush(Color.FromRgb(0x4C, 0x57, 0x54));
+        b.SizeChanged += (_, e) =>
+        {
+            double w = e.NewSize.Width, h = e.NewSize.Height, c = 8;
+            b.Clip = new PathGeometry(new[] { new PathFigure(new Point(0, 0), new PathSegment[]
+            {
+                new LineSegment(new Point(w, 0), false), new LineSegment(new Point(w, h - c), false),
+                new LineSegment(new Point(w - c, h), false), new LineSegment(new Point(0, h), false),
+            }, true) });
+        };
+        b.MouseEnter += (_, _) => b.Opacity = 0.88;
+        b.MouseLeave += (_, _) => b.Opacity = 1;
+        b.MouseLeftButtonUp += (_, _) => { GxSounds.Play("CLICK"); click(); };
+        return b;
+    }
+
+    void StartChanged()
+    {
+        App.Settings.Save();
+        StartPage.WriteConfig();
+        _host.RefreshStartPages();
+    }
+
+    // ───────── Apparence ─────────
+
     void BuildAppearance()
     {
         Header("Apparence");
         var s = App.Settings;
         var stack = new StackPanel();
-        var row = new DockPanel();
-        var combo = new ComboBox { Width = 200, Height = 34 };
-        combo.SetResourceReference(StyleProperty, "GxCombo");
-        combo.Items.Add("Par défaut");
-        combo.Items.Add("Personnalisée");
-        combo.SelectedIndex = s.StartUi == "custom" ? 1 : 0;
-        combo.SelectionChanged += (_, _) =>
+        ComboRow("Interface", new[] { ("default", "Par défaut"), ("custom", "Personnalisée") }, s.StartUi, key =>
         {
-            s.StartUi = combo.SelectedIndex == 1 ? "custom" : "default";
-            s.Save();
-            StartPage.WriteConfig();
-            _host.RefreshStartPages();
+            s.StartUi = key;
+            StartChanged();
             Dispatcher.BeginInvoke(new Action(Build));
-        };
-        DockPanel.SetDock(combo, Dock.Right);
-        row.Children.Add(combo);
-        row.Children.Add(Ui.Text("Interface", 13.5));
-        stack.Children.Add(row);
+        }, stack);
 
+        // Panneau plus sombre : un curseur par ligne, chacun sur sa propre bande (comme Opera GX)
+        var inner = new StackPanel { Margin = new Thickness(18, 12, 18, 12) };
         if (s.StartUi == "custom")
         {
-            var sliders = new StackPanel { Margin = new Thickness(0, 14, 0, 0) };
             void AddSlider(string label, double min, double max, double value, Action<double> set)
             {
-                var line = new DockPanel { Margin = new Thickness(0, 6, 0, 6) };
-                var slider = new Slider { Minimum = min, Maximum = max, Value = value, Width = 200, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center };
+                var line = new Grid { Margin = new Thickness(0, 4, 0, 4), Height = 38 };
+                line.ColumnDefinitions.Add(new ColumnDefinition());
+                line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(245) });
+                var band = new Border { CornerRadius = new CornerRadius(2) };
+                band.SetResourceReference(Border.BackgroundProperty, "BgDeep");
+                Grid.SetColumn(band, 1);
+                line.Children.Add(band);
+                var slider = new Slider { Minimum = min, Maximum = max, Value = value, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(18, 0, 18, 0) };
                 slider.ValueChanged += (_, e) => set(e.NewValue);
-                slider.PreviewMouseLeftButtonUp += (_, _) => { s.Save(); StartPage.WriteConfig(); _host.RefreshStartPages(); };
-                DockPanel.SetDock(slider, Dock.Right);
+                slider.PreviewMouseLeftButtonUp += (_, _) => StartChanged();
+                Grid.SetColumn(slider, 1);
                 line.Children.Add(slider);
-                line.Children.Add(Ui.Text(label, 13));
-                sliders.Children.Add(line);
+                var t = Ui.Text(label, 14.5);
+                t.VerticalAlignment = VerticalAlignment.Center;
+                line.Children.Add(t);
+                inner.Children.Add(line);
             }
             AddSlider("Opacité", 0.2, 1, s.StartOpacity, v => s.StartOpacity = v);
             AddSlider("Flouter", 0, 30, s.StartBlur, v => s.StartBlur = v);
             AddSlider("Arrière-plan des éléments", 0, 0.9, s.StartElementBg, v => s.StartElementBg = v);
-            var inner = new Border { Child = sliders, Padding = new Thickness(14, 4, 14, 8), CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 12, 0, 0) };
-            inner.SetResourceReference(Border.BackgroundProperty, "BgPanel");
-            stack.Children.Add(inner);
+            AddSlider("Vignette", 0, 1, s.StartVignette, v => s.StartVignette = v);
         }
+        SwitchRow(inner, "Mode concentration", s.FocusMode, on => { s.FocusMode = on; StartChanged(); },
+            "La page de démarrage ne montre plus que la recherche.");
+        var innerBox = new Border { Child = inner, CornerRadius = new CornerRadius(3), Margin = new Thickness(-8, 8, -8, 10) };
+        innerBox.SetResourceReference(Border.BackgroundProperty, "BgInput");
+        innerBox.Opacity = 1;
+        stack.Children.Add(innerBox);
+
+        ComboRow("Afficher le cadre de la fenêtre", new[] { ("outer", "Extérieur"), ("inner", "Intérieur"), ("none", "Aucun") }, s.WindowFrame, key =>
+        {
+            s.WindowFrame = key;
+            s.Save();
+            _host.ApplyWindowFrame();
+        }, stack);
+        SwitchRow(stack, "Utiliser les icônes GX Messenger", s.GxMessengerIcons, on => { s.GxMessengerIcons = on; s.Save(); _host.RenderSidebarPanels(); },
+            "Logos des messageries d'une seule couleur, comme les autres icônes de la barre.");
+        SwitchRow(stack, "Colorier les icônes avec une couleur primaire", s.IconsAccent, on => { s.IconsAccent = on; s.Save(); _host.GxApplyLook(); },
+            "Icônes de la barre latérale et de la barre d'outils à la couleur d'accent (sinon en blanc).");
+        SwitchRow(stack, "Afficher la barre des favoris", s.ShowFavoritesBar, _ => _host.GxToggleFavoritesBar());
         Box(stack, 16);
     }
 
-    /// <summary>« Apparence et page de démarrage » d'Opera GX : barres, tuiles, suggestions, animations.</summary>
-    void BuildLayout()
-    {
-        var s = App.Settings;
-        Section("Mise en page", "I_Menu");
-        if (BrowserTab.Horizontal)
-            ToggleRow("Barre latérale", s.ShowSidebar, on => { s.ShowSidebar = on; s.Save(); _host.ApplyTabLayout(); },
-                "La barre de gauche (Music Player, messageries, GX Control…). Masquée, ses outils restent dans le menu Plume.");
-        ToggleRow("Barre des favoris", s.ShowFavoritesBar, _ => _host.GxToggleFavoritesBar());
-        ToggleRow("Épingler un panneau repousse la page", s.PinnedPanelsPushPage, on => { s.PinnedPanelsPushPage = on; s.Save(); _host.GxUpdateDockedPanels(); },
-            "Comme Opera GX : un panneau épinglé (punaise) se met à côté de la page au lieu de la recouvrir.");
+    // ───────── Fonctionnalités GX ─────────
 
-        void Start() { s.Save(); StartPage.WriteConfig(); _host.RefreshStartPages(); }
-        Sub("Taille des tuiles");
-        Segments("tiles", new[] { ("normal", "Normales"), ("large", "Grandes") }, s.TileSize, k => { s.TileSize = k; Start(); });
-        ToggleRow("Suggestions de sites", s.ShowSuggestions, on => { s.ShowSuggestions = on; Start(); },
-            "Rangée « Suggestions » : les sites que tu visites le plus et qui ne sont pas encore des raccourcis.");
-        ToggleRow("Barre de recherche de la page", s.ShowStartSearch, on => { s.ShowStartSearch = on; Start(); });
-        Sub("Animation des tuiles au survol");
-        Segments("hover", new[] { ("lift", "Soulever"), ("glow", "Lueur"), ("zoom", "Zoom"), ("none", "Aucune") }, s.TileAnimation,
-            k => { s.TileAnimation = k; Start(); });
+    void BuildGxFeatures()
+    {
+        Header("Fonctionnalités GX");
+        var s = App.Settings;
+        var stack = new StackPanel();
+        SwitchRow(stack, "Sons du navigateur", s.BrowserSounds, on => { s.BrowserSounds = on; s.Save(); },
+            "Clics, survols, onglets… Volume de chaque son : Paramètres → Fonctionnalités.");
+        SwitchRow(stack, "Sons du clavier", s.KeyboardSounds, on => { s.KeyboardSounds = on; s.Save(); _host.UpdateKeyboardHook(); });
+        SwitchRow(stack, "Musique de fond", s.BackgroundMusic, on => { s.BackgroundMusic = on; s.Save(); BackgroundMusic.Apply(); },
+            "Musique qui s'intensifie quand tu tapes et cliques, et s'apaise quand tu lis.");
+        if (BrowserTab.Horizontal)
+            SwitchRow(stack, "Afficher la barre latérale", s.ShowSidebar, on => { s.ShowSidebar = on; s.Save(); _host.ApplyTabLayout(); });
+        SwitchRow(stack, "Forcer les pages sombres", s.ForceDarkAllSites, on =>
+        {
+            s.ForceDarkAllSites = on;
+            if (on) s.DarkSites = true;
+            s.Save();
+            _host.ShowToast("Pages sombres forcées : au prochain démarrage de Plume.");
+        }, "Assombrit aussi les sites qui n'ont pas de version sombre (au prochain démarrage).", beta: true);
+        SwitchRow(stack, "Shaders", s.ShadersEnabled, on =>
+        {
+            s.ShadersEnabled = on;
+            s.Save();
+            _host.ApplyShadersVisibility();
+            _host.ApplyAllProfiles();
+        }, "Filtres visuels sur les pages : icône Shaders de la barre latérale.");
+        SwitchRow(stack, "Web modding", s.WebModding, on => { s.WebModding = on; s.Save(); _host.ApplyAllProfiles(); },
+            "Les GX Mods peuvent changer l'apparence des sites (pages déjà ouvertes : après actualisation).");
+        SwitchRow(stack, "Écran de démarrage", s.SplashScreen, on => { s.SplashScreen = on; s.Save(); });
+        Box(stack, 16);
     }
 
-    /// <summary>« Confidentialité et sécurité » d'Opera GX : bloqueur, anti-pistage, effacement des données.</summary>
+    // ───────── Early Bird ─────────
+
+    /// <summary>Encadré lumineux d'Opera GX (sans carte, halo d'accent), adapté : Plume se met à jour depuis ses paramètres.</summary>
+    void BuildEarlyBird()
+    {
+        Header("Early Bird");
+        var text = Ui.Text("Recevez les nouvelles versions de Plume dès leur sortie et testez les dernières fonctionnalités.", 14, "TextMain", weight: FontWeights.SemiBold);
+        text.TextWrapping = TextWrapping.Wrap;
+        text.VerticalAlignment = VerticalAlignment.Center;
+        var button = GxButton("Vérifier dans les paramètres", () => _host.GxOpenSettingsPage("maj"), accent: true);
+        button.VerticalAlignment = VerticalAlignment.Center;
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        text.Margin = new Thickness(0, 0, 18, 0);
+        Grid.SetColumn(button, 1);
+        grid.Children.Add(text);
+        grid.Children.Add(button);
+        var a = ThemeManager.Accent;
+        var glow = new Border
+        {
+            Child = grid, Padding = new Thickness(28, 22, 28, 22),
+            Background = new RadialGradientBrush(Color.FromArgb(0x40, a.R, a.G, a.B), Colors.Transparent) { RadiusX = 0.75, RadiusY = 0.9 },
+        };
+        _stack.Children.Add(glow);
+    }
+
+    // ───────── Page de démarrage ─────────
+
+    void BuildStartPage()
+    {
+        Header("Page de démarrage");
+        var s = App.Settings;
+        var stack = new StackPanel();
+        ComboRow("Position d'Accès Rapide", new[] { ("auto", "Auto"), ("top", "Haut"), ("center", "Centre") }, s.QuickAccessPosition,
+            key => { s.QuickAccessPosition = key; StartChanged(); }, stack);
+        ComboRow("Effet de numérotation rapide", new[] { ("none", "Aucune"), ("lift", "Soulever"), ("glow", "Lueur"), ("zoom", "Zoom") }, s.TileAnimation,
+            key => { s.TileAnimation = key; StartChanged(); }, stack);
+        SwitchRow(stack, "Afficher les noms des accès rapides", s.ShowTileNames, on => { s.ShowTileNames = on; StartChanged(); });
+        SwitchRow(stack, "Utiliser des tuiles d'accès rapide plus grandes", s.TileSize == "large", on => { s.TileSize = on ? "large" : "normal"; StartChanged(); });
+        SwitchRow(stack, "Afficher les suggestions d'Accès rapide", s.ShowSuggestions, on => { s.ShowSuggestions = on; StartChanged(); });
+        SwitchRow(stack, "Afficher la barre de recherche", s.ShowStartSearch, on => { s.ShowStartSearch = on; StartChanged(); });
+        Box(stack, 16);
+    }
+
+    // ───────── Confidentialité & sécurité ─────────
+
     void BuildPrivacy()
     {
+        Header("Confidentialité & sécurité");
         var s = App.Settings;
-        Section("Confidentialité et sécurité", "I_Shield");
-        ToggleRow("Bloquer les pubs", s.AdBlock, async on =>
+        var stack = new StackPanel();
+        SwitchRow(stack, "Bloquer les publicités", s.AdBlock, async on =>
         {
             s.AdBlock = on;
             s.Save();
             _host.ApplyAllProfiles();
             _host.UpdateToolbar();
             await _host.RefreshYouTubeAdBlock();
-        }, "Pubs, pisteurs et pop-ups publicitaires, y compris sur YouTube.");
-        ToggleRow("Protection contre le pistage", s.StripTrackingParams && s.GlobalPrivacyControl, on =>
+        }, "Pubs et pop-ups publicitaires, y compris sur YouTube.");
+        SwitchRow(stack, "Bloquer les traqueurs", s.StripTrackingParams && s.GlobalPrivacyControl, on =>
         {
             s.StripTrackingParams = on;
             s.GlobalPrivacyControl = on;
             s.Save();
-        }, "Retire les paramètres de pistage des liens (utm_, fbclid…) et demande aux sites de ne pas revendre tes données (GPC).");
-        ToggleRow("HTTPS automatique", s.HttpsOnly, on => { s.HttpsOnly = on; s.Save(); });
-        var clear = Ui.TextButton("Effacer les données de navigation…", "OutlineButton", (_, _) => _host.ShowClearDataMenu());
-        clear.Height = 34;
-        clear.Margin = new Thickness(0, 8, 0, 0);
-        clear.HorizontalAlignment = HorizontalAlignment.Stretch;
-        _stack.Children.Add(clear);
+        }, "Retire les paramètres de pistage des liens et demande aux sites de ne pas te suivre (GPC).");
+        var row = new DockPanel { Margin = new Thickness(0, 6, 0, 6) };
+        var clear = GxButton("Effacer", () => _host.ShowClearDataMenu(), glyph: "\uE74D");
+        clear.Width = 130;
+        DockPanel.SetDock(clear, Dock.Right);
+        row.Children.Add(clear);
+        var t = Ui.Text("Données de navigation", 14.5);
+        t.VerticalAlignment = VerticalAlignment.Center;
+        row.Children.Add(t);
+        stack.Children.Add(row);
+        Box(stack, 16);
     }
 
     Border WallTile(Brush fill, string name, bool selected, Action click)

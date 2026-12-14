@@ -86,6 +86,8 @@ public static class StartPage
             var layout = new
             {
                 size = s.TileSize, cols = s.DialColumns, sugg = s.ShowSuggestions, search = s.ShowStartSearch, hover = s.TileAnimation,
+                focus = s.FocusMode, pos = s.QuickAccessPosition, names = s.ShowTileNames,
+                vignette = s.StartUi == "custom" ? s.StartVignette : 0,
             };
             var config = new { tiles, suggestions, wall, ui, layout, anim = s.LiveWallpaper && !BatterySaver.Active };
             File.WriteAllText(Path.Combine(Folder, "config.js"),

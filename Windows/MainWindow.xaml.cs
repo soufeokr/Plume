@@ -71,6 +71,7 @@ public partial class MainWindow : Window
         ThemeManager.Changed += OnThemeChanged;
         InitTopTabs();
         InitGxPlus();
+        ApplyWindowFrame();
         InitTabs();
         PreviewKeyUp += CyclerKeyUp;
         Deactivated += (_, _) => CloseCycler(false);
@@ -556,7 +557,7 @@ public partial class MainWindow : Window
     {
         // Une fenêtre sans bordure "déborde" de l'écran quand elle est agrandie : on compense
         // Pas de bordure quand la fenêtre occupe tout l'écran
-        RootBorder.BorderThickness = WindowState == WindowState.Maximized || _fullscreen ? new Thickness(0) : new Thickness(1);
+        ApplyWindowFrame();
         MaxIcon.SetResourceReference(System.Windows.Shapes.Path.DataProperty, WindowState == WindowState.Maximized ? "I_Restore" : "I_Max");
     }
 

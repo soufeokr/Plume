@@ -29,7 +29,7 @@ public partial class MainWindow
         ChromeExtensions.DownloadHost = () =>
         {
             CefSharp.IBrowserHost? host = null;
-            Engine.OnUiSync(() => host = (_active?.Browser ?? _tabs.FirstOrDefault(t => t.Browser != null)?.Browser)?.GetBrowserHost());
+            Engine.OnUiSync(() => host = (_active?.Browser ?? _tabs.FirstOrDefault(t => t.Browser != null)?.Browser)?.GetBrowser()?.GetHost());
             return host;
         };
         // Les pages d'arrière-plan vivent dans un coin invisible de la fenêtre (le moteur a besoin de les afficher)

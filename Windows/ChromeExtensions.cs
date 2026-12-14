@@ -369,9 +369,7 @@ function __plumeRun(at,f){if(at==='document_start')return f();if(at==='document_
         var baseUrl = $"https://{BrowserTab.StartHost}/ext/{Uri.EscapeDataString(Path.GetFileName(ext.Folder))}/";
         return "(function(){" + ExtensionApi.For() +
                "var c=__plx.api(" + Json(ext.Id) + ",'content'," + Json(baseUrl) + "," + JsonSerializer.Serialize(ext.Messages) + "," + ext.ManifestJson + ");" +
-               "return (function(chrome,browser){
-" + code + "
-}).call(window,c,c);})()";
+               "return (function(chrome,browser){\n" + code + "\n}).call(window,c,c);})()";
     }
 
     static string? PatternToRegex(string pattern)

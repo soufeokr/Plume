@@ -175,6 +175,16 @@ public static class ExtensionHost
         b.RequestHandler = new PlumeRequestHandler();
         b.DownloadHandler = Engine.Downloads;
         var script = ApiScript(ext, ctx);
+        // Erreurs des pages d'extension dans le journal (pour comprendre ce qui manque à une extension)
+        var logged = 0;
+        b.ConsoleMessage += (_, e) =>
+        {
+            if (e.Level < LogSeverity.Warning || logged++ > 200) return;
+            var msg = e.Message ?? "";
+            if (msg.Length > 600) msg = msg[..600] + "…";
+            ChromeExtensions.Log($"[{ext.Id} {ctx}] {e.Level}: {msg} @ {e.Source}:{e.Line}");
+        };
+        b.LoadError += (_, e) => ChromeExtensions.Log($"[{ext.Id} {ctx}] chargement raté {e.ErrorCode} {e.FailedUrl}");
         b.IsBrowserInitializedChanged += async (_, _) =>
         {
             if (!b.IsBrowserInitialized) return;
@@ -453,7 +463,7 @@ public static class ExtensionHost
                     pv.Height = Math.Clamp(Arg(1).ValueKind == JsonValueKind.Number ? Arg(1).GetDouble() : 480, 25, 600);
                 }
                 break;
-            default: Ok(null); break;
+            default: ChromeExtensions.Log($"[{extId}] opération non gérée : {op}"); Ok(null); break;
         }
     }
 

@@ -26,7 +26,9 @@ public static class GxShell
     /// </summary>
     public static Color Secondary(double lightness, byte alpha = 255)
     {
-        var (r, g, b) = Hsl(168, 0.085, lightness / 100);
+        // Teinte et saturation de la couleur secondaire du thème (relevées sur son fond de carte)
+        var (h, s, _) = Theme.ToHsl(Theme.Parse(ThemeManager.Current.BgPanel));
+        var (r, g, b) = Hsl(h, s / 100, lightness / 100);
         return Color.FromArgb(alpha, r, g, b);
     }
 
@@ -253,6 +255,7 @@ public static class GxShell
         viewer.PreviewMouseWheel += (_, e) =>
         {
             if (viewer.ScrollableHeight <= 0) return;
+            if (InsideCarousel(e.OriginalSource as DependencyObject, viewer)) return; // la molette fait défiler la rangée
             if (!animating) target = viewer.VerticalOffset;
             target = Math.Clamp(target - e.Delta / 120.0 * pixelsPerNotch, 0, viewer.ScrollableHeight);
             e.Handled = true;
@@ -264,6 +267,95 @@ public static class GxShell
             }
         };
         viewer.Unloaded += (_, _) => { if (animating) { CompositionTarget.Rendering -= Step; animating = false; } };
+    }
+
+    static bool InsideCarousel(DependencyObject? d, DependencyObject stop)
+    {
+        while (d != null && d != stop)
+        {
+            if (d is ScrollViewer { Tag: "hscroll", ScrollableWidth: > 0 }) return true;
+            d = d is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Rangée qui défile horizontalement, comme les thèmes d'Opera GX : la molette la fait glisser (en douceur),
+    /// et une fine barre en dessous montre la position (accent sur la piste) ; on peut aussi cliquer ou glisser
+    /// sur la barre.
+    /// </summary>
+    public static FrameworkElement Carousel(FrameworkElement content)
+    {
+        var sv = new ScrollViewer
+        {
+            Content = content, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Tag = "hscroll", Focusable = false,
+        };
+        var track = new Border { Height = 3, CornerRadius = new CornerRadius(1.5) };
+        track.SetResourceReference(Border.BackgroundProperty, "Border");
+        var thumb = new Border { Height = 3, CornerRadius = new CornerRadius(1.5), HorizontalAlignment = HorizontalAlignment.Left };
+        thumb.SetResourceReference(Border.BackgroundProperty, "Accent");
+        var bar = new Grid { Margin = new Thickness(0, 10, 0, 0), Background = Brushes.Transparent, Cursor = System.Windows.Input.Cursors.Hand, Height = 11 };
+        track.VerticalAlignment = thumb.VerticalAlignment = VerticalAlignment.Center;
+        bar.Children.Add(track);
+        bar.Children.Add(thumb);
+        void Update()
+        {
+            double vw = sv.ViewportWidth, ew = sv.ExtentWidth, w = bar.ActualWidth;
+            bar.Visibility = ew > vw + 1 ? Visibility.Visible : Visibility.Hidden;
+            if (ew <= 0 || w <= 0) return;
+            double tw = Math.Max(30, w * vw / ew);
+            thumb.Width = tw;
+            thumb.Margin = new Thickness((w - tw) * (sv.HorizontalOffset / Math.Max(1, ew - vw)), 0, 0, 0);
+        }
+        sv.ScrollChanged += (_, _) => Update();
+        bar.SizeChanged += (_, _) => Update();
+
+        double target = 0;
+        bool animating = false;
+        TimeSpan last = TimeSpan.Zero;
+        void Step(object? s, EventArgs e)
+        {
+            var now = e is RenderingEventArgs r ? r.RenderingTime : TimeSpan.Zero;
+            if (now == last) return;
+            double dt = last == TimeSpan.Zero ? 1 / 60.0 : Math.Min((now - last).TotalSeconds, 0.1);
+            last = now;
+            var cur = sv.HorizontalOffset;
+            var next = cur + (target - cur) * (1 - Math.Exp(-dt / 0.05));
+            if (Math.Abs(target - next) < 0.5) next = target;
+            sv.ScrollToHorizontalOffset(Math.Round(next));
+            if (next == target) { CompositionTarget.Rendering -= Step; animating = false; }
+        }
+        void GoTo(double offset)
+        {
+            target = Math.Clamp(offset, 0, sv.ScrollableWidth);
+            if (animating) return;
+            animating = true;
+            last = TimeSpan.Zero;
+            CompositionTarget.Rendering += Step;
+        }
+        sv.PreviewMouseWheel += (_, e) =>
+        {
+            if (sv.ScrollableWidth <= 0) return;
+            if (!animating) target = sv.HorizontalOffset;
+            GoTo(target - e.Delta / 120.0 * 160);
+            e.Handled = true;
+        };
+        sv.Unloaded += (_, _) => { if (animating) { CompositionTarget.Rendering -= Step; animating = false; } };
+        void FromBar(double x)
+        {
+            double w = bar.ActualWidth, tw = thumb.Width;
+            if (w <= tw) return;
+            GoTo((x - tw / 2) / (w - tw) * sv.ScrollableWidth);
+        }
+        bar.MouseLeftButtonDown += (_, e) => { bar.CaptureMouse(); FromBar(e.GetPosition(bar).X); e.Handled = true; };
+        bar.MouseMove += (_, e) => { if (bar.IsMouseCaptured) FromBar(e.GetPosition(bar).X); };
+        bar.MouseLeftButtonUp += (_, _) => bar.ReleaseMouseCapture();
+
+        var stack = new StackPanel();
+        stack.Children.Add(sv);
+        stack.Children.Add(bar);
+        return stack;
     }
 
     /// <summary>Petit titre de groupe en capitales (« THÈMES », « FONDS D'ÉCRAN »…), avec des boutons à droite.</summary>
@@ -309,7 +401,9 @@ public sealed class GxBackdrop : FrameworkElement
         {
             // Centre plus sombre (#090B0B) qui remonte vers #131615 sur les bords, comme les pages d'Opera GX
             var centre = new Point(w * 0.5, h * 0.62);
-            var dark = new RadialGradientBrush(GxShell.PageCenter, Color.FromArgb(0, GxShell.PageCenter.R, GxShell.PageCenter.G, GxShell.PageCenter.B))
+            // Mesuré sur GX : #131615 sur les bords, à peine plus sombre au centre (#0F1211)
+            var mid = GxShell.Secondary(6.5);
+            var dark = new RadialGradientBrush(mid, Color.FromArgb(0, mid.R, mid.G, mid.B))
             { Center = centre, GradientOrigin = centre, RadiusX = w * 0.55, RadiusY = h * 0.6, MappingMode = BrushMappingMode.Absolute };
             dc.DrawRectangle(dark, null, new Rect(0, 0, w, h));
         }
@@ -330,7 +424,9 @@ public sealed class GxBackdrop : FrameworkElement
             if (c.Y - yCeil > 8) dc.DrawLine(pen, new Point(0, yCeil), new Point(w, yCeil));
         }
         // Le centre s'assombrit : la grille disparaît au loin
-        var fade = new RadialGradientBrush(light ? ((bg as SolidColorBrush)?.Color ?? GxShell.PageBg) : GxShell.PageCenter, Colors.Transparent) { Center = c, GradientOrigin = c, RadiusX = w * 0.45, RadiusY = h * 0.42, MappingMode = BrushMappingMode.Absolute };
+        // (fondu vers la même couleur transparente : « Colors.Transparent » est du blanc transparent et dessinait un halo gris)
+        var fc = light ? ((bg as SolidColorBrush)?.Color ?? GxShell.PageBg) : GxShell.Secondary(6.5);
+        var fade = new RadialGradientBrush(fc, Color.FromArgb(0, fc.R, fc.G, fc.B)) { Center = c, GradientOrigin = c, RadiusX = w * 0.45, RadiusY = h * 0.42, MappingMode = BrushMappingMode.Absolute };
         fade.GradientStops[0].Offset = 0.25;
         dc.DrawRectangle(fade, null, new Rect(0, 0, w, h));
     }

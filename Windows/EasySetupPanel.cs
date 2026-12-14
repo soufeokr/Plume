@@ -316,11 +316,8 @@ public class EasySetupPanel : ScrollViewer
             shape.MouseLeftButtonUp += (_, _) => radio.IsChecked = true;
             row.Children.Add(cell);
         }
-        stack.Children.Add(new ScrollViewer
-        {
-            Content = row, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Padding = new Thickness(0, 0, 0, 8),
-        });
+        // Rangée qui défile à la molette, avec la barre de position de GX
+        stack.Children.Add(GxShell.Carousel(row));
 
         // Clair / Auto / Sombre
         var modes = new UniformGrid { Rows = 1, Margin = new Thickness(0, 14, 0, 0) };
@@ -693,7 +690,7 @@ public class EasySetupPanel : ScrollViewer
         var glow = new Border
         {
             Child = grid, Padding = new Thickness(28, 22, 28, 22),
-            Background = new RadialGradientBrush(Color.FromArgb(0x40, a.R, a.G, a.B), Colors.Transparent) { RadiusX = 0.75, RadiusY = 0.9 },
+            Background = new RadialGradientBrush(Color.FromArgb(0x40, a.R, a.G, a.B), Color.FromArgb(0, a.R, a.G, a.B)) { RadiusX = 0.75, RadiusY = 0.9 },
         };
         _stack.Children.Add(glow);
     }

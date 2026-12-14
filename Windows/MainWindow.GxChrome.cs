@@ -96,9 +96,20 @@ public partial class MainWindow
             TopLogoHost.ToolTip = "Menu";
 
             // « + » : petit carré clair de 20 px, comme GX
+            // (contenu remplacé : dans 22 px, le modèle « bouton texte » rognait la croix)
+            var plus = new Path
+            {
+                Data = Geometry.Parse("M6,1 V11 M1,6 H11"), StrokeThickness = 1.6, Width = 12, Height = 12,
+                StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+            };
+            plus.SetResourceReference(Shape.StrokeProperty, "TextMain");
+            NewTabButton.SetResourceReference(StyleProperty, "FlatButton");
+            NewTabButton.Content = plus;
+            NewTabButton.Padding = new Thickness(0);
             NewTabButton.Width = 22;
             NewTabButton.Height = 22;
-            NewTabButton.Margin = new Thickness(2, 13, 8, 0);
+            NewTabButton.Margin = new Thickness(2, 14, 8, 0);
             NewTabButton.VerticalAlignment = VerticalAlignment.Top;
             NewTabButton.SetResourceReference(BackgroundProperty, "BgHover");
         }

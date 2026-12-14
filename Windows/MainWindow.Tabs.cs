@@ -98,9 +98,12 @@ public partial class MainWindow
         foreach (var tab in _tabs) tab.SetCompact(compact);
         var expanded = compact ? Visibility.Collapsed : Visibility.Visible;
 
-        NewTabButton.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
-        NewTabButton.HorizontalContentAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
-        NewTabButton.Margin = compact ? new Thickness(0, 2, 0, 8) : new Thickness(6, 2, 6, 8);
+        if (!BrowserTab.Horizontal) // onglets en haut : le « + » garde sa forme de GX (MainWindow.GxChrome.cs)
+        {
+            NewTabButton.HorizontalAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
+            NewTabButton.HorizontalContentAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
+            NewTabButton.Margin = compact ? new Thickness(0, 2, 0, 8) : new Thickness(6, 2, 6, 8);
+        }
         NewTabLabel.Visibility = NewTabShortcut.Visibility = expanded;
 
         MusicButton.HorizontalAlignment = NewTabButton.HorizontalAlignment;

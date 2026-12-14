@@ -130,13 +130,8 @@ public partial class MainWindow
                 "on" => "toujours", "off" => "jamais", _ => "sur batterie",
             }) + (BatterySaver.Active ? " (actif)" : "") + "\nClic : changer";
         }
-        battery.Click += (_, _) =>
-        {
-            App.Settings.BatterySaverMode = App.Settings.BatterySaverMode switch { "auto" => "on", "on" => "off", _ => "auto" };
-            App.Settings.Save();
-            BatterySaver.Update();
-            ShowBattery();
-        };
+        // Comme GX : un clic ouvre la fenêtre de l'économiseur (temps restant + interrupteur), il ne change rien tout seul
+        battery.Click += (_, _) => ShowBatteryPopup(battery);
         BatterySaver.Changed += ShowBattery;
         ShowBattery();
         parent.Children.Insert(parent.Children.IndexOf(_easySetupButton), battery);
@@ -319,5 +314,106 @@ public partial class MainWindow
     internal void GxApplyPageStyles()
     {
         foreach (var tab in _tabs) ApplyPageStyles(tab);
+    }
+
+    // ───────── Économiseur de batterie : fenêtre de GX ─────────
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct SystemPowerStatus
+    {
+        public byte ACLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag;
+        public int BatteryLifeTime, BatteryFullLifeTime;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern bool GetSystemPowerStatus(out SystemPowerStatus status);
+
+    /// <summary>Temps restant sur batterie selon Windows (null : sur secteur, pas de batterie ou estimation en cours).</summary>
+    static (TimeSpan? Left, int Percent, bool Plugged) BatteryState()
+    {
+        if (!GetSystemPowerStatus(out var st)) return (null, -1, true);
+        bool plugged = st.ACLineStatus == 1;
+        int pct = st.BatteryLifePercent <= 100 ? st.BatteryLifePercent : -1;
+        TimeSpan? left = !plugged && st.BatteryLifeTime > 0 ? TimeSpan.FromSeconds(st.BatteryLifeTime) : null;
+        return (left, pct, plugged);
+    }
+
+    System.Windows.Controls.Primitives.Popup? _batteryPopup;
+
+    void ShowBatteryPopup(Button anchor)
+    {
+        if (_batteryPopup?.IsOpen == true) { _batteryPopup.IsOpen = false; return; }
+        var stack = new StackPanel();
+
+        var head = new DockPanel();
+        var toggle = Gx.Toggle(App.Settings.BatterySaverMode == "on" || BatterySaver.Active, on =>
+        {
+            App.Settings.BatterySaverMode = on ? "on" : "off";
+            App.Settings.Save();
+            BatterySaver.Update();
+        });
+        DockPanel.SetDock(toggle, Dock.Right);
+        head.Children.Add(toggle);
+        var title = new TextBlock { Text = "ÉCONOMISEUR DE BATTERIE", FontSize = 12.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
+        title.SetResourceReference(TextBlock.FontFamilyProperty, "GxFont");
+        title.SetResourceReference(TextBlock.ForegroundProperty, "TextMain");
+        head.Children.Add(title);
+        stack.Children.Add(head);
+
+        // Grand compteur « 6 H 43 MIN », comme GX
+        var (left, pct, plugged) = BatteryState();
+        var big = new TextBlock { FontSize = 30, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 18, 0, 0) };
+        big.SetResourceReference(TextBlock.FontFamilyProperty, "GxFont");
+        big.SetResourceReference(TextBlock.ForegroundProperty, "TextMain");
+        void Part(string number, string unit)
+        {
+            big.Inlines.Add(new System.Windows.Documents.Run(number));
+            big.Inlines.Add(new System.Windows.Documents.Run(" " + unit + " ") { FontSize = 13 });
+        }
+        if (left is TimeSpan t)
+        {
+            if (t.TotalHours >= 1) Part(((int)t.TotalHours).ToString(), "H");
+            Part(t.Minutes.ToString(), "MIN");
+        }
+        else big.Text = pct >= 0 ? pct + " %" : "—";
+        stack.Children.Add(big);
+        var sub = new TextBlock
+        {
+            Text = left != null ? "temps restant" : plugged ? (pct >= 0 ? "branché sur secteur" : "pas de batterie détectée") : "estimation en cours…",
+            FontSize = 11.5, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 16),
+        };
+        sub.SetResourceReference(TextBlock.ForegroundProperty, "TextDim");
+        stack.Children.Add(sub);
+
+        var info = new TextBlock
+        {
+            Text = "Économisez la batterie et naviguez jusqu'à 50 % plus longtemps.", FontSize = 12, TextWrapping = TextWrapping.Wrap,
+        };
+        info.SetResourceReference(TextBlock.ForegroundProperty, "TextDim");
+        stack.Children.Add(info);
+
+        var auto = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
+        var autoToggle = Gx.Toggle(App.Settings.BatterySaverMode == "auto", on =>
+        {
+            App.Settings.BatterySaverMode = on ? "auto" : "off";
+            App.Settings.Save();
+            BatterySaver.Update();
+        });
+        DockPanel.SetDock(autoToggle, Dock.Right);
+        auto.Children.Add(autoToggle);
+        var autoText = new TextBlock { Text = "Activer automatiquement sur batterie", FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        autoText.SetResourceReference(TextBlock.ForegroundProperty, "TextMain");
+        auto.Children.Add(autoText);
+        stack.Children.Add(auto);
+
+        var card = new Border { Child = stack, Width = 300 };
+        card.SetResourceReference(StyleProperty, "PopupCard");
+        _batteryPopup = new System.Windows.Controls.Primitives.Popup
+        {
+            Child = card, PlacementTarget = anchor, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+            HorizontalOffset = -260, VerticalOffset = 6, StaysOpen = false, AllowsTransparency = true,
+            PopupAnimation = System.Windows.Controls.Primitives.PopupAnimation.Fade,
+        };
+        _batteryPopup.IsOpen = true;
     }
 }

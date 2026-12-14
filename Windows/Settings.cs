@@ -56,7 +56,7 @@ public class Settings
     /// <summary>Couleur secondaire (fonds de l'interface), ex. "#2A1240". Vide = celle du thème.</summary>
     public string SecondaryColor { get; set; } = "";
     /// <summary>Dernier thème sombre choisi (pour revenir du mode clair).</summary>
-    public string LastDarkTheme { get; set; } = "gx";
+    public string LastDarkTheme { get; set; } = "lambda";
     /// <summary>Fond de la page de démarrage : vagues (fond GX), aurore, synthwave, nebuleuse, particules, uni, custom ou mod.</summary>
     public string Wallpaper { get; set; } = "vagues";
     /// <summary>Fond d'écran affiché sur la page de démarrage (interrupteur de Configuration facile).</summary>
@@ -169,7 +169,7 @@ public class Settings
     public int UnloadTabsAfterMinutes { get; set; } = 15;
 
     /// <summary>Thème de l'interface : rubis, amethyste, neon, lagon, ambre, sakura, glacier ou nacre.</summary>
-    public string Theme { get; set; } = "gx";
+    public string Theme { get; set; } = "lambda";
 
     /// <summary>Passage unique à l'apparence exacte d'Opera GX (thème « GX Classic », la couleur d'accent est gardée).</summary>
     public int GxLookVersion { get; set; }

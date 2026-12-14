@@ -11,8 +11,21 @@ public record Theme(
 {
     public static readonly Theme[] All =
     {
-        // Couleurs d'Opera GX relevées au pixel : cadre #050607, onglets #090B0C, barre d'adresse #131615
-        new("gx",        "GX Classic", false, "#050607", "#131615", "#1C2120", "#090B0C", "#252C2B", "#E6E9E8", "#9AA3A0", "#FA1E4E"),
+        // Les 13 thèmes d'Opera GX, dans son ordre, avec ses couleurs (accent + couleur secondaire en TSL)
+        Gx("gx-classic", "GX Classic", 347, 96, 55, 258, 24),
+        Gx("ultraviolet", "Ultraviolet", 259, 86.7, 61.2, 245, 14.7),
+        Gx("sub-zero", "Sub Zero", 230, 83, 60, 235, 10.7),
+        Gx("frutti-di-mare", "Frutti Di Mare", 0, 100, 72, 230, 40),
+        Gx("purple-haze", "Purple Haze", 85, 100, 61.7, 272, 29.2),
+        Gx("vaporwave", "Vaporwave", 171, 100, 44.9, 300, 21.3),
+        Gx("rose-quartz", "Rose Quartz", 348, 100, 72, 315, 25),
+        Gx("coming-soon", "Coming Soon", 56, 100, 46.7, 187, 39),
+        Gx("hackerman", "Hackerman", 135, 100, 46.5, 140, 12.1),
+        Gx("lambda", "Lambda", 36, 100, 50, 164, 8),
+        Gx("after-eight", "After Eight", 160, 80, 64, 28, 12),
+        Gx("pay-to-win", "Pay-To-Win", 43, 90.4, 65, 40, 12.4),
+        Gx("white-wolf", "White Wolf", 0, 0, 80, 0, 0),
+        // Thèmes propres à Plume
         new("rubis",     "Rubis",     false, "#0E0C15", "#17141F", "#241F30", "#0A0910", "#2A2537", "#EDEAF5", "#8D869E", "#FA1E4E"),
         new("amethyste", "Améthyste", false, "#0F0B18", "#191326", "#261D3A", "#0A0712", "#31264A", "#EEE9FA", "#9187AB", "#A970FF"),
         new("neon",      "Néon",      false, "#070D0A", "#0E1712", "#16251D", "#050A07", "#1E3328", "#E4F5EC", "#7E9C8C", "#1EF28F"),
@@ -23,7 +36,18 @@ public record Theme(
         new("nacre",     "Nacre",     true,  "#E9E6EF", "#F7F5FA", "#DEDAE7", "#FFFFFF", "#D2CCDD", "#1B1726", "#6B6580", "#E0144A"),
     };
 
-    public static Theme Find(string? key) => All.FirstOrDefault(t => t.Key == key) ?? All[0];
+    public static Theme Find(string? key) => All.FirstOrDefault(t => t.Key == key) ?? All.First(t => t.Key == "lambda");
+
+    /// <summary>
+    /// Thème d'Opera GX : toute l'interface est faite de la teinte secondaire à différentes luminosités
+    /// (cadre ~2 %, champs 4 %, cartes 8 %, survol 12 %, traits 16 %), comme mesuré sur GX.
+    /// </summary>
+    static Theme Gx(string key, string name, double ah, double asat, double al, double sh, double ss)
+    {
+        string C(double l, double sat) => Hex(FromHsl(sh, sat, l));
+        return new Theme(key, name, false, C(2.4, ss), C(8, ss), C(12, ss), C(4, ss), C(16, ss),
+            C(91, Math.Min(ss, 12)), C(62, Math.Min(ss, 10)), Hex(FromHsl(ah, asat, al)));
+    }
 
     public static Color Parse(string hex) => (Color)ColorConverter.ConvertFromString(hex);
 

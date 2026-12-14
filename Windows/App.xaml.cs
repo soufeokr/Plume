@@ -54,6 +54,14 @@ public partial class App : Application
             Settings.GxLookVersion = 1;
             Settings.Save();
         }
+        if (Settings.GxLookVersion < 2)
+        {
+            // Thèmes d'Opera GX : on passe sur « Lambda », celui de l'Opera GX de cet ordinateur (accent #FF9900)
+            if (Settings.Theme is "gx" or "") { Settings.Theme = "lambda"; Settings.AccentColor = ""; }
+            if (Settings.LastDarkTheme == "gx") Settings.LastDarkTheme = "lambda";
+            Settings.GxLookVersion = 2;
+            Settings.Save();
+        }
         if (Settings.ThemeMode == "auto") Settings.Theme = ThemeForMode();
         ThemeManager.Apply(Theme.Find(Settings.Theme));
         GxAssets.ApplyFonts(Resources); // polices d'Opera GX, lues dans son installation si elle existe

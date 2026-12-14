@@ -458,6 +458,31 @@ public partial class BrowserTab
         }
     }
 
+    /// <summary>
+    /// Onglet remis au premier plan : on le réveille (s'il dormait) puis on force Chromium à redessiner la page.
+    /// Sans cela, un onglet endormi par l'économiseur de batterie restait noir jusqu'à la page suivante.
+    /// </summary>
+    async Task WakeAsync(bool frozen)
+    {
+        if (Browser?.IsBrowserInitialized != true) return;
+        if (frozen) { try { await DevToolsAsync("Page.setWebLifecycleState", new() { ["state"] = "active" }); } catch { } }
+        Repaint();
+        await Task.Delay(120);
+        if (_active) Repaint();
+    }
+
+    void Repaint()
+    {
+        try
+        {
+            var host = Browser?.GetBrowserHost();
+            if (host == null) return;
+            host.WasHidden(false);
+            host.Invalidate(PaintElementType.View);
+        }
+        catch { }
+    }
+
     public void SetActive(bool active)
     {
         if (_active && !active) LastActive = DateTime.UtcNow;
@@ -473,7 +498,7 @@ public partial class BrowserTab
         {
             if (!IsReady) { _ = EnsureLoadedAsync(); return; }
             if (PendingUrl != null) { var u = PendingUrl; PendingUrl = null; Navigate(u); }
-            if (_frozen && Browser?.IsBrowserInitialized == true) _ = DevToolsAsync("Page.setWebLifecycleState", new() { ["state"] = "active" });
+            _ = WakeAsync(_frozen);
             _frozen = false;
             return;
         }

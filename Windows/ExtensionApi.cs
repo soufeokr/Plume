@@ -1,0 +1,177 @@
+namespace Plume;
+
+/// <summary>
+/// API chrome.* écrite pour Plume, partagée par toutes les parties d'une extension : scripts de page,
+/// arrière-plan (service worker ou page d'arrière-plan), fenêtre d'action (popup) et page d'options.
+/// Les appels qui demandent le navigateur (stockage, messages, onglets…) passent par le pont de CefSharp
+/// (CefSharp.PostMessage) jusqu'à ExtensionHost, qui répond par une fonction au nom secret.
+/// Tout ce que Plume ne sait pas faire existe quand même (fonctions qui ne font rien, évènements muets) :
+/// une extension ne plante pas sur une fonction absente.
+/// </summary>
+public static class ExtensionApi
+{
+    /// <summary>Le code de l'API, prêt à être injecté (jeton et nom du répartiteur de cette session).</summary>
+    public static string For() => Core.Replace("__TOKEN__", ExtensionHost.Token).Replace("__DISPATCH__", ExtensionHost.DispatchName);
+
+    /// <summary>
+    /// Fonction __plx.api(id, ctx, base, msgs, manifest) et répartiteur. Le jeton remplace __TOKEN__ et le nom
+    /// du répartiteur __DISPATCH__ (voir For).
+    /// Le texte est enveloppé dans une fonction : rien n'est exposé à la page à part le dispatcher, au nom secret.
+    /// </summary>
+    public const string Core = """
+var __plx = (function(){
+ var TOKEN = "__TOKEN__", DNAME = '__pxd___DISPATCH__';
+ var CS = window.CefSharp || window.cefSharp;
+ var post = CS && (CS.PostMessage || CS.postMessage) ? (CS.PostMessage || CS.postMessage).bind(CS) : null;
+ var stringify = JSON.stringify, parse = JSON.parse, P = Promise;
+ var reg = {}, pending = {}, seq = Math.floor(Math.random() * 1e9);
+ function call(ext, ctx, op, args) {
+  return new P(function (ok, ko) {
+   if (!post) { ko(new Error('Plume : pont des extensions indisponible')); return; }
+   var id = ++seq; pending[id] = [ok, ko];
+   try { post(stringify({ p: 'plx', t: TOKEN, ext: ext, ctx: ctx, op: op, a: args, cb: id })); }
+   catch (e) { delete pending[id]; ko(e); }
+  });
+ }
+ function R(ext) { return reg[ext] || (reg[ext] = { ev: {}, ports: {}, ctx: 'content' }); }
+ function fire(ext, name, args) {
+  var l = (R(ext).ev[name] || []).slice();
+  for (var i = 0; i < l.length; i++) { try { l[i].apply(null, args); } catch (e) { console.error('[Plume extension]', e); } }
+ }
+ function makePort(ext, ctx, id, name, sender) {
+  var r = R(ext), p = { name: name || '', sender: sender, _id: id,
+   postMessage: function (m) { call(ext, ctx, 'port.post', [id, m]); },
+   disconnect: function () { delete r.ports[id]; call(ext, ctx, 'port.close', [id]); } };
+  p.onMessage = evt(ext, 'port.' + id + '.msg'); p.onDisconnect = evt(ext, 'port.' + id + '.close');
+  r.ports[id] = p; return p;
+ }
+ function evt(ext, name) {
+  var r = R(ext);
+  function l() { return r.ev[name] || (r.ev[name] = []); }
+  return { addListener: function (f) { if (l().indexOf(f) < 0) l().push(f); }, removeListener: function (f) { var a = l(), i = a.indexOf(f); if (i >= 0) a.splice(i, 1); },
+   hasListener: function (f) { return l().indexOf(f) >= 0; }, hasListeners: function () { return l().length > 0; },
+   addRules: function () {}, removeRules: function () {}, getRules: function (a, cb) { if (typeof cb === 'function') cb([]); } };
+ }
+ function deliver(o) {
+  try {
+   if (o.k === 'res') { var p = pending[o.cb]; if (!p) return; delete pending[o.cb]; if (o.error) p[1](new Error(o.error)); else p[0](o.value); return; }
+   var r = R(o.ext);
+   if (o.k === 'msg') {
+    var done = false, async = false;
+    var respond = function (v) { if (done) return; done = true; call(o.ext, r.ctx, 'reply', [o.reply, v === undefined ? null : v, false]); };
+    var ls = (r.ev['runtime.onMessage'] || []).slice();
+    for (var i = 0; i < ls.length; i++) {
+     try { var res = ls[i](o.msg, o.sender, respond); if (res === true) async = true; else if (res && typeof res.then === 'function') { async = true; res.then(respond, function () { respond(); }); } }
+     catch (e) { console.error('[Plume extension]', e); }
+    }
+    if (!async && !done) { done = true; call(o.ext, r.ctx, 'reply', [o.reply, null, true]); }
+    return;
+   }
+   if (o.k === 'port.open') { var port = makePort(o.ext, r.ctx, o.port, o.name, o.sender); fire(o.ext, 'runtime.onConnect', [port]); return; }
+   if (o.k === 'port.msg') { var pt = r.ports[o.port]; if (pt) fire(o.ext, 'port.' + o.port + '.msg', [o.msg, pt]); return; }
+   if (o.k === 'port.close') { var pc = r.ports[o.port]; if (pc) { delete r.ports[o.port]; fire(o.ext, 'port.' + o.port + '.close', [pc]); } return; }
+   if (o.k === 'event') { fire(o.ext, o.name, o.args || []); return; }
+  } catch (e) { console.error('[Plume extension]', e); }
+ }
+ // Un seul répartiteur par page (nom secret, sans le jeton) ; un second exemplaire de l'API (scripting.executeScript)
+ // s'y inscrit en prouvant qu'il connaît le jeton : une page web ne peut ni l'imiter ni écouter les réponses.
+ var existing = window[DNAME];
+ if (typeof existing === 'function') existing({ k: '__reg', t: TOKEN, fn: deliver });
+ else {
+  var extra = [];
+  Object.defineProperty(window, DNAME, { value: function (s) {
+   var o = typeof s === 'string' ? parse(s) : s;
+   if (o && o.k === '__reg') { if (o.t === TOKEN && typeof o.fn === 'function') extra.push(o.fn); return; }
+   deliver(o); for (var i = 0; i < extra.length; i++) { try { extra[i](o); } catch (e) {} }
+  }, enumerable: false, configurable: false, writable: false });
+ }
+
+ function api(ID, CTX, BASE, MSGS, MAN) {
+  var r = R(ID); r.ctx = CTX;
+  var api = {};
+  function last(args) { for (var i = args.length - 1; i >= 0; i--) if (typeof args[i] === 'function') return args[i]; return null; }
+  function plain(args) { return [].slice.call(args).filter(function (x) { return typeof x !== 'function'; }); }
+  function wrap(p, args) {
+   var cb = last(args);
+   if (cb) p.then(function (v) { cb(v); }, function (e) { api.runtime.lastError = { message: String(e && e.message || e) }; try { cb(); } finally { api.runtime.lastError = undefined; } });
+   return p;
+  }
+  function op(name, map) { return function () { var a = plain(arguments); return wrap(call(ID, CTX, name, map ? map(a) : a), arguments); }; }
+  function res(v) { return function () { return wrap(P.resolve(typeof v === 'function' ? v.apply(null, arguments) : v), arguments); }; }
+  function ev(name) { return evt(ID, name); }
+  function stub(path) {
+   return new Proxy(function () {}, {
+    get: function (t, k) { if (k === 'then' || typeof k === 'symbol') return undefined; if (/^on[A-Z]/.test(k)) return ev(path + '.' + k); return stub(path + '.' + k); },
+    apply: function (t, self, args) { var cb = last(args); if (cb) setTimeout(function () { cb(); }, 0); return P.resolve(); }
+   });
+  }
+  function area(n) {
+   var a = { get: op('storage.get', function (x) { return [n, x.length ? x[0] : null]; }), set: op('storage.set', function (x) { return [n, x[0] || {}]; }),
+    remove: op('storage.remove', function (x) { return [n, x[0]]; }), clear: op('storage.clear', function () { return [n]; }),
+    getBytesInUse: res(0), setAccessLevel: res(undefined), onChanged: ev('storage.' + n + '.onChanged'),
+    QUOTA_BYTES: 10485760 };
+   return a;
+  }
+  var url = function (p) { return BASE + String(p || '').replace(/^\//, ''); };
+  var tabMsg = function () { var a = plain(arguments); return wrap(call(ID, CTX, 'tabs.sendMessage', [a[0], a[1]]), arguments); };
+  var exec = function () { var a = plain(arguments), d = a[0] || {}; return wrap(call(ID, CTX, 'scripting.exec', [d.target && d.target.tabId, d.func ? String(d.func) : null, d.args || [], d.files || [], !!(d.target && d.target.allFrames)]), arguments); };
+  var exec2 = function () { var a = plain(arguments), id = typeof a[0] === 'number' ? a[0] : null, d = (id === null ? a[0] : a[1]) || {}; return wrap(call(ID, CTX, 'scripting.exec', [id, d.code ? '()=>{' + d.code + '\n}' : null, [], d.file ? [d.file] : [], !!d.allFrames]).then(function (x) { return (x || []).map(function (y) { return y.result; }); }), arguments); };
+  var css = function () { var a = plain(arguments), d = a[0] || {}; return wrap(call(ID, CTX, 'scripting.css', [d.target && d.target.tabId, d.css || null, d.files || []]), arguments); };
+  var css2 = function () { var a = plain(arguments), id = typeof a[0] === 'number' ? a[0] : null, d = (id === null ? a[0] : a[1]) || {}; return wrap(call(ID, CTX, 'scripting.css', [id, d.code || null, d.file ? [d.file] : []]), arguments); };
+  var action = { setBadgeText: op('action.set', function (x) { return ['badge', x[0] || {}]; }), setBadgeBackgroundColor: op('action.set', function (x) { return ['color', x[0] || {}]; }),
+   setBadgeTextColor: res(undefined), setTitle: op('action.set', function (x) { return ['title', x[0] || {}]; }), setIcon: res(undefined),
+   getBadgeText: op('action.get', function () { return ['badge']; }), getTitle: op('action.get', function () { return ['title']; }),
+   setPopup: op('action.set', function (x) { return ['popup', x[0] || {}]; }), getPopup: op('action.get', function () { return ['popup']; }),
+   enable: res(undefined), disable: res(undefined), openPopup: op('action.open'), getUserSettings: res({ isOnToolbar: true }), onClicked: ev('action.onClicked') };
+  var alarms = {}, alarmEv = ev('alarms.onAlarm');
+  api = {
+   runtime: { id: ID, getURL: url, getManifest: function () { return MAN; },
+    sendMessage: function () { var a = plain(arguments); if (a.length > 1 && typeof a[0] === 'string' && /^[a-z0-9_-]{6,}$/i.test(a[0]) && a[0] !== ID) a.shift(); else if (a.length > 1 && a[0] === ID) a.shift(); return wrap(call(ID, CTX, 'runtime.sendMessage', [a[0]]), arguments); },
+    connect: function () { var a = plain(arguments), info = a.find ? a.find(function (x) { return x && typeof x === 'object'; }) : null; var id = CTX + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2); var p = makePort(ID, CTX, id, info && info.name, { id: ID }); call(ID, CTX, 'port.open', [id, info && info.name || '', null]); return p; },
+    onMessage: ev('runtime.onMessage'), onConnect: ev('runtime.onConnect'), onInstalled: ev('runtime.onInstalled'), onStartup: ev('runtime.onStartup'),
+    onSuspend: ev('runtime.onSuspend'), onUpdateAvailable: ev('runtime.onUpdateAvailable'), onMessageExternal: ev('runtime.onMessageExternal'), onConnectExternal: ev('runtime.onConnectExternal'),
+    openOptionsPage: op('runtime.options'), getPlatformInfo: res({ os: 'win', arch: 'x86-64', nacl_arch: 'x86-64' }), setUninstallURL: res(undefined),
+    reload: op('runtime.reload'), requestUpdateCheck: res(['no_update']), getContexts: res([]), lastError: undefined,
+    getBackgroundPage: res(null), sendNativeMessage: function () { return wrap(P.reject(new Error('Messages natifs non pris en charge')), arguments); } },
+   storage: { local: area('local'), sync: area('sync'), session: area('session'), managed: { get: res({}), onChanged: ev('storage.managed.onChanged') }, onChanged: ev('storage.onChanged') },
+   i18n: { getMessage: function (k, s) { var m = MSGS[k] || MSGS[String(k).toLowerCase()] || ''; if (s != null) [].concat(s).forEach(function (v, i) { m = m.split('$' + (i + 1)).join(v); }); return m; },
+    getUILanguage: function () { return navigator.language; }, getAcceptLanguages: res([navigator.language]), detectLanguage: res({ isReliable: false, languages: [] }) },
+   tabs: { query: op('tabs.query', function (x) { return [x[0] || {}]; }), get: op('tabs.get'), getCurrent: op('tabs.current'), create: op('tabs.create', function (x) { return [x[0] || {}]; }),
+    update: op('tabs.update', function (x) { return typeof x[0] === 'number' ? [x[0], x[1] || {}] : [null, x[0] || {}]; }), remove: op('tabs.remove'), reload: op('tabs.reload'),
+    sendMessage: tabMsg, connect: function (tabId, info) { var id = CTX + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2); var p = makePort(ID, CTX, id, info && info.name, {}); call(ID, CTX, 'port.open', [id, info && info.name || '', tabId]); return p; },
+    executeScript: exec2, insertCSS: css2, removeCSS: res(undefined), captureVisibleTab: res(''), detectLanguage: res('und'), setZoom: res(undefined), getZoom: res(1),
+    onUpdated: ev('tabs.onUpdated'), onActivated: ev('tabs.onActivated'), onRemoved: ev('tabs.onRemoved'), onCreated: ev('tabs.onCreated'), onReplaced: ev('tabs.onReplaced'), onHighlighted: ev('tabs.onHighlighted'),
+    TAB_ID_NONE: -1 },
+   windows: { getCurrent: res({ id: 1, focused: true, type: 'normal', state: 'normal' }), getLastFocused: res({ id: 1, focused: true, type: 'normal' }), getAll: res([{ id: 1, focused: true, type: 'normal' }]),
+    get: res({ id: 1, focused: true, type: 'normal' }), create: op('tabs.create', function (x) { var d = x[0] || {}; return [{ url: [].concat(d.url || [])[0] }]; }), update: res({ id: 1 }), remove: res(undefined),
+    onFocusChanged: ev('windows.onFocusChanged'), onRemoved: ev('windows.onRemoved'), onCreated: ev('windows.onCreated'), WINDOW_ID_CURRENT: -2, WINDOW_ID_NONE: -1 },
+   scripting: { executeScript: exec, insertCSS: css, removeCSS: res(undefined), registerContentScripts: res(undefined), unregisterContentScripts: res(undefined), getRegisteredContentScripts: res([]) },
+   action: action, browserAction: action, pageAction: action,
+   alarms: { create: function (name, info) { if (typeof name === 'object') { info = name; name = ''; } info = info || {}; var old = alarms[name]; if (old) { clearTimeout(old.t); clearInterval(old.i); }
+     var d = info.when ? Math.max(0, info.when - Date.now()) : (info.delayInMinutes || info.periodInMinutes || 0) * 60000; var a = { name: name, scheduledTime: Date.now() + d, periodInMinutes: info.periodInMinutes };
+     a.t = setTimeout(function () { fire(ID, 'alarms.onAlarm', [{ name: name, scheduledTime: a.scheduledTime, periodInMinutes: a.periodInMinutes }]); if (info.periodInMinutes) a.i = setInterval(function () { fire(ID, 'alarms.onAlarm', [{ name: name, scheduledTime: Date.now(), periodInMinutes: a.periodInMinutes }]); }, info.periodInMinutes * 60000); else delete alarms[name]; }, d);
+     alarms[name] = a; return P.resolve(); },
+    get: function (n, cb) { if (typeof n === 'function') { cb = n; n = ''; } var a = alarms[n || ''], v = a ? { name: a.name, scheduledTime: a.scheduledTime, periodInMinutes: a.periodInMinutes } : undefined; if (cb) cb(v); return P.resolve(v); },
+    getAll: function (cb) { var v = Object.keys(alarms).map(function (k) { var a = alarms[k]; return { name: a.name, scheduledTime: a.scheduledTime, periodInMinutes: a.periodInMinutes }; }); if (cb) cb(v); return P.resolve(v); },
+    clear: function (n, cb) { if (typeof n === 'function') { cb = n; n = ''; } var a = alarms[n || '']; if (a) { clearTimeout(a.t); clearInterval(a.i); delete alarms[n || '']; } if (cb) cb(!!a); return P.resolve(!!a); },
+    clearAll: function (cb) { Object.keys(alarms).forEach(function (k) { clearTimeout(alarms[k].t); clearInterval(alarms[k].i); }); alarms = {}; if (cb) cb(true); return P.resolve(true); }, onAlarm: alarmEv },
+   notifications: { create: function () { var a = plain(arguments), id = typeof a[0] === 'string' ? a.shift() : 'n' + Date.now(); var o = a[0] || {}; return wrap(call(ID, CTX, 'notify', [o.title || '', o.message || '']).then(function () { return id; }), arguments); },
+    clear: res(true), update: res(true), getAll: res({}), onClicked: ev('notifications.onClicked'), onClosed: ev('notifications.onClosed'), onButtonClicked: ev('notifications.onButtonClicked') },
+   contextMenus: { create: function (p, cb) { if (typeof cb === 'function') setTimeout(cb, 0); return (p && p.id) || Date.now(); }, update: res(undefined), remove: res(undefined), removeAll: res(undefined), onClicked: ev('contextMenus.onClicked') },
+   permissions: { contains: res(true), request: res(true), remove: res(true), getAll: res({ permissions: (MAN.permissions || []).filter(function (x) { return x.indexOf('://') < 0; }), origins: ['<all_urls>'] }), onAdded: ev('permissions.onAdded'), onRemoved: ev('permissions.onRemoved') },
+   extension: { getURL: url, getBackgroundPage: function () { return null; }, getViews: function () { return []; }, isAllowedIncognitoAccess: res(false), isAllowedFileSchemeAccess: res(false), inIncognitoContext: false, onRequest: ev('extension.onRequest'), sendRequest: function () {} },
+   management: { getSelf: res({ id: ID, name: MAN.name, version: MAN.version, enabled: true, installType: 'normal', type: 'extension' }), getAll: res([]), onEnabled: ev('management.onEnabled'), onDisabled: ev('management.onDisabled') },
+   downloads: { download: op('downloads.download', function (x) { return [x[0] || {}]; }), search: res([]), onChanged: ev('downloads.onChanged'), onCreated: ev('downloads.onCreated') },
+   cookies: { get: res(null), getAll: res([]), set: res(null), remove: res(null), getAllCookieStores: res([{ id: '0', tabIds: [] }]), onChanged: ev('cookies.onChanged') },
+   webNavigation: { getFrame: res(null), getAllFrames: res([]), onCommitted: ev('webNavigation.onCommitted'), onCompleted: ev('webNavigation.onCompleted'), onBeforeNavigate: ev('webNavigation.onBeforeNavigate'), onDOMContentLoaded: ev('webNavigation.onDOMContentLoaded'), onHistoryStateUpdated: ev('webNavigation.onHistoryStateUpdated'), onCreatedNavigationTarget: ev('webNavigation.onCreatedNavigationTarget') },
+   commands: { getAll: res([]), onCommand: ev('commands.onCommand') },
+   offscreen: { createDocument: res(undefined), closeDocument: res(undefined), hasDocument: res(false), Reason: {} },
+   sidePanel: { setOptions: res(undefined), setPanelBehavior: res(undefined), open: res(undefined), getOptions: res({}) },
+   identity: { getRedirectURL: function (p) { return 'https://' + ID + '.chromiumapp.org/' + (p || ''); }, launchWebAuthFlow: function () { return wrap(P.reject(new Error('Connexion par extension non prise en charge')), arguments); }, getAuthToken: function () { return wrap(P.reject(new Error('Non pris en charge')), arguments); } }
+  };
+  return new Proxy(api, { get: function (t, k) { if (k in t) return t[k]; if (typeof k === 'symbol' || k === 'then') return undefined; return stub(String(k)); } });
+ }
+ return { api: api, call: call, reg: reg };
+})();
+""";
+}

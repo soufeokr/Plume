@@ -219,6 +219,7 @@ public partial class MainWindow : Window
         EnsureWorkspaceFor(tab);
         _active = tab;
         NoteTabSeen(tab);
+        ExtensionHost.TabActivated(tab);
         foreach (var t in _tabs) t.SetActive(t == tab);
         AfterSelect(tab);
         UpdateToolbar();
@@ -232,6 +233,7 @@ public partial class MainWindow : Window
     {
         int index = _tabs.IndexOf(tab);
         if (index < 0) return;
+        ExtensionHost.TabRemoved(tab);
 
         var url = tab.Url;
         if (url != "" && !tab.IsPrivate)

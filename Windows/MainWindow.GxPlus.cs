@@ -73,6 +73,7 @@ public partial class MainWindow
         GxMods.Changed += OnModsChangedEvent;
         AddEasySetupButton();
         ApplyGxChrome();
+        InitExtensions();
         Closed += (_, _) =>
         {
             KeyboardHook.Remove();

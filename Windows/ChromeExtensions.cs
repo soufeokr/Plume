@@ -17,19 +17,29 @@ public sealed class ChromeExtension
     public string Folder { get; init; } = "";
     public string? IconPath { get; init; }
     public List<ContentScript> Scripts { get; init; } = new();
-    /// <summary>Elle a une partie « arrière-plan » (service worker) ou une fenêtre d'action : pas encore prises en charge.</summary>
-    public bool HasBackground { get; init; }
-    public bool HasPopup { get; init; }
+    /// <summary>Partie d'arrière-plan (service worker MV3, page ou scripts MV2).</summary>
+    public BackgroundInfo? Background { get; init; }
+    /// <summary>Fenêtre d'action (popup) et page d'options, relatives à la racine de l'extension.</summary>
+    public string? Popup { get; init; }
+    public string? Options { get; init; }
+    /// <summary>manifest.json tel quel (rendu par chrome.runtime.getManifest()).</summary>
+    public string ManifestJson { get; init; } = "{}";
+    /// <summary>Elle filtre le réseau (webRequest bloquant, declarativeNetRequest) : pas disponible dans Plume.</summary>
+    public bool NeedsNetworkBlocking { get; init; }
+    public bool HasBackground => Background != null;
+    public bool HasPopup => Popup != null;
     public Dictionary<string, string> Messages { get; init; } = new();
     public bool Enabled => !App.Settings.DisabledExtensions.Contains(Id);
 
     /// <summary>Ce que Plume sait faire tourner de cette extension.</summary>
-    public string Support => Scripts.Count == 0
-        ? "Non compatible : cette extension n'agit pas directement sur les pages."
-        : HasBackground || HasPopup
-            ? "Compatible en partie : ses scripts de page fonctionnent ; sa fenêtre et sa partie d'arrière-plan pas encore."
-            : "Compatible.";
+    public string Support => NeedsNetworkBlocking
+        ? "Compatible en partie : tout fonctionne sauf le filtrage du réseau (le bloqueur de pubs de Plume s'en charge)."
+        : Scripts.Count == 0 && !HasBackground && !HasPopup
+            ? "Rien à faire tourner : cette extension ne contient ni script, ni fenêtre."
+            : "Compatible : scripts de page, fenêtre, arrière-plan, stockage et messages.";
 }
+
+public sealed record BackgroundInfo(string? Page, string? ServiceWorker, bool Module, string[] Scripts);
 
 public sealed record ContentScript(string[] Matches, string[] Excludes, string[] Js, string[] Css, string RunAt, bool AllFrames);
 
@@ -100,8 +110,32 @@ public static class ChromeExtensions
             if (best.Value.ValueKind == JsonValueKind.String) icon = Path.Combine(dir, best.Value.GetString()!.TrimStart('/'));
         }
 
+        BackgroundInfo? background = null;
+        if (m.TryGetProperty("background", out var bgEl) && bgEl.ValueKind == JsonValueKind.Object)
+        {
+            string? Get(string k) => bgEl.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+            var bgScripts = bgEl.TryGetProperty("scripts", out var sc) && sc.ValueKind == JsonValueKind.Array
+                ? sc.EnumerateArray().Select(x => x.GetString()).OfType<string>().ToArray() : Array.Empty<string>();
+            if (Get("page") != null || Get("service_worker") != null || bgScripts.Length > 0)
+                background = new BackgroundInfo(Get("page"), Get("service_worker"), Get("type") == "module", bgScripts);
+        }
+        string? popup = null;
+        foreach (var key in new[] { "action", "browser_action", "page_action" })
+            if (popup == null && m.TryGetProperty(key, out var act) && act.ValueKind == JsonValueKind.Object &&
+                act.TryGetProperty("default_popup", out var dp) && dp.GetString() is { Length: > 0 } pp) popup = pp;
+        string? options = m.TryGetProperty("options_ui", out var ou) && ou.ValueKind == JsonValueKind.Object && ou.TryGetProperty("page", out var op) ? op.GetString()
+                        : m.TryGetProperty("options_page", out var opg) ? opg.GetString() : null;
+        var perms = new List<string>();
+        foreach (var key in new[] { "permissions", "optional_permissions" })
+            if (m.TryGetProperty(key, out var pa) && pa.ValueKind == JsonValueKind.Array) perms.AddRange(pa.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.String ? x.GetString()! : ""));
+
         return new ChromeExtension
         {
+            Background = background,
+            Popup = popup,
+            Options = options,
+            ManifestJson = m.GetRawText(),
+            NeedsNetworkBlocking = perms.Contains("webRequestBlocking") || perms.Any(p => p.StartsWith("declarativeNetRequest")),
             Id = id,
             Name = Str("name") is { Length: > 0 } n ? n : id,
             Version = Str("version"),
@@ -109,9 +143,6 @@ public static class ChromeExtensions
             Folder = dir,
             IconPath = icon != null && File.Exists(icon) ? icon : null,
             Scripts = scripts,
-            HasBackground = m.TryGetProperty("background", out _),
-            HasPopup = (m.TryGetProperty("action", out var act) && act.TryGetProperty("default_popup", out _))
-                       || (m.TryGetProperty("browser_action", out var ba) && ba.TryGetProperty("default_popup", out _)),
             Messages = messages,
         };
     }
@@ -173,10 +204,14 @@ public static class ChromeExtensions
             var dest = Path.Combine(Folder, id);
             if (Directory.Exists(dest)) Directory.Delete(dest, true);
             CopyDir(root, dest);
-            App.Settings.DisabledExtensions.Remove(id);
-            App.Settings.Save();
-            Load();
-            RaiseChanged();
+            // La liste des extensions est lue par l'interface : on la met à jour sur son fil
+            Engine.OnUiSync(() =>
+            {
+                App.Settings.DisabledExtensions.Remove(id);
+                App.Settings.Save();
+                Load();
+                RaiseChanged();
+            });
             return probe.Name;
         }
         finally
@@ -273,8 +308,10 @@ public static class ChromeExtensions
         var active = Installed.Where(e => e.Enabled && e.Scripts.Count > 0).ToList();
         if (active.Count == 0) return null;
         var sb = new StringBuilder();
-        sb.Append("(function(){if(window.__plumeExt)return;window.__plumeExt=1;var top=window===window.top,href=location.href;");
+        // Pas dans les pages de Plume elles-mêmes (Accès rapide, pages d'extensions)
+        sb.Append("(function(){if(window.__plumeExt||location.host===").Append(Json(BrowserTab.StartHost)).Append(")return;window.__plumeExt=1;var top=window===window.top,href=location.href;");
         sb.Append(Runtime);
+        sb.Append(ExtensionApi.For());
         foreach (var ext in active)
         {
             var mark = sb.Length;
@@ -289,8 +326,8 @@ public static class ChromeExtensions
     {
         {
             var baseUrl = $"https://{BrowserTab.StartHost}/ext/{Uri.EscapeDataString(Path.GetFileName(ext.Folder))}/";
-            sb.Append("(function(){var c=__plumeChrome(").Append(Json(ext.Id)).Append(',').Append(Json(baseUrl)).Append(',')
-              .Append(JsonSerializer.Serialize(ext.Messages)).Append(");");
+            sb.Append("(function(){var c=__plx.api(").Append(Json(ext.Id)).Append(",'content',").Append(Json(baseUrl)).Append(',')
+              .Append(JsonSerializer.Serialize(ext.Messages)).Append(',').Append(ext.ManifestJson).Append(");");
             foreach (var s in ext.Scripts)
             {
                 var match = s.Matches.Select(PatternToRegex).Where(r => r != null).ToArray();
@@ -321,25 +358,22 @@ public static class ChromeExtensions
 function __plumeMatch(u,inc,exc){try{for(var i=0;i<exc.length;i++)if(new RegExp(exc[i]).test(u))return false;for(var j=0;j<inc.length;j++)if(new RegExp(inc[j]).test(u))return true;}catch(e){}return false;}
 function __plumeCss(t){try{var s=new CSSStyleSheet();s.replaceSync(t);var add=function(){document.adoptedStyleSheets=[].concat(document.adoptedStyleSheets,[s]);};if(document.documentElement)add();else document.addEventListener('readystatechange',add,{once:true});}catch(e){var st=document.createElement('style');st.textContent=t;(document.head||document.documentElement).appendChild(st);}}
 function __plumeRun(at,f){if(at==='document_start')return f();if(at==='document_end'){if(document.readyState!=='loading')f();else document.addEventListener('DOMContentLoaded',f,{once:true});return;}var idle=function(){setTimeout(f,0);};if(document.readyState==='complete')idle();else window.addEventListener('load',idle,{once:true});}
-function __plumeChrome(id,base,msgs){
- function area(n){var pre='__plumeExt_'+id+'_'+n+':';var ls;try{ls=window.localStorage;}catch(e){ls=null;}
-  function all(){var o={};if(!ls)return o;for(var i=0;i<ls.length;i++){var k=ls.key(i);if(k&&k.indexOf(pre)===0){try{o[k.slice(pre.length)]=JSON.parse(ls.getItem(k));}catch(e){}}}return o;}
-  function done(cb,v){if(typeof cb==='function')setTimeout(function(){cb(v);},0);return Promise.resolve(v);}
-  return{get:function(keys,cb){if(typeof keys==='function'){cb=keys;keys=null;}var a=all(),r={};if(keys==null)r=a;else if(typeof keys==='string')r[keys]=a[keys];else if(Array.isArray(keys))keys.forEach(function(k){if(k in a)r[k]=a[k];});else{for(var k in keys){r[k]=(k in a)?a[k]:keys[k];}}return done(cb,r);},
-   set:function(items,cb){if(ls)for(var k in items){try{ls.setItem(pre+k,JSON.stringify(items[k]));}catch(e){}}return done(cb);},
-   remove:function(keys,cb){if(ls)[].concat(keys).forEach(function(k){ls.removeItem(pre+k);});return done(cb);},
-   clear:function(cb){if(ls)Object.keys(all()).forEach(function(k){ls.removeItem(pre+k);});return done(cb);},
-   getBytesInUse:function(k,cb){return done(cb,0);}};}
- var ev={addListener:function(){},removeListener:function(){},hasListener:function(){return false;}};
- return{runtime:{id:id,getURL:function(p){return base+String(p).replace(/^\//,'');},getManifest:function(){return{};},
-   sendMessage:function(){var cb=[].slice.call(arguments).filter(function(a){return typeof a==='function';})[0];if(cb)setTimeout(function(){cb(undefined);},0);return Promise.resolve(undefined);},
-   connect:function(){return{postMessage:function(){},disconnect:function(){},onMessage:ev,onDisconnect:ev};},onMessage:ev,onConnect:ev,onInstalled:ev,lastError:undefined},
-  storage:{local:area('l'),sync:area('s'),session:area('t'),onChanged:ev},
-  i18n:{getMessage:function(k,s){var m=msgs[k]||msgs[String(k).toLowerCase()]||'';if(s!=null){[].concat(s).forEach(function(v,i){m=m.split('$'+(i+1)).join(v);});}return m;},getUILanguage:function(){return navigator.language;}},
-  extension:{getURL:function(p){return base+String(p).replace(/^\//,'');}}};}
 """;
 
     /// <summary>Motif d'adresse d'extension (« *://*.exemple.com/* », « &lt;all_urls&gt; ») → expression régulière.</summary>
+    public static string? PatternRegex(string pattern) => PatternToRegex(pattern);
+
+    /// <summary>Code d'une extension exécuté dans une page (scripting.executeScript avec files) : avec son chrome.*.</summary>
+    public static string WrapForPage(ChromeExtension ext, string code)
+    {
+        var baseUrl = $"https://{BrowserTab.StartHost}/ext/{Uri.EscapeDataString(Path.GetFileName(ext.Folder))}/";
+        return "(function(){" + ExtensionApi.For() +
+               "var c=__plx.api(" + Json(ext.Id) + ",'content'," + Json(baseUrl) + "," + JsonSerializer.Serialize(ext.Messages) + "," + ext.ManifestJson + ");" +
+               "return (function(chrome,browser){
+" + code + "
+}).call(window,c,c);})()";
+    }
+
     static string? PatternToRegex(string pattern)
     {
         if (pattern == "<all_urls>") return "^(https?|file|ftp)://";

@@ -134,6 +134,8 @@ public class Settings
     public string WebRtcPolicy { get; set; } = "";
     /// <summary>Extensions Chrome installées mais coupées (identifiants).</summary>
     public List<string> DisabledExtensions { get; set; } = new();
+    /// <summary>Extensions déjà lancées une fois (runtime.onInstalled « install » seulement la première fois).</summary>
+    public List<string> ExtensionsStarted { get; set; } = new();
     /// <summary>Tab Traces : les derniers onglets consultés sont marqués d'un point.</summary>
     public bool TabTraces { get; set; } = true;
     /// <summary>Historique de navigation de Plume (panneau Historique, Ctrl+H).</summary>

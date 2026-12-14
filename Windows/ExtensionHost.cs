@@ -1,0 +1,703 @@
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using CefSharp;
+using CefSharp.Wpf;
+
+namespace Plume;
+
+/// <summary>
+/// Fait tourner les extensions Chrome / Opera dans Plume, au-delà de leurs scripts de page :
+///  • leur partie d'arrière-plan (service worker MV3 ou page MV2) dans une page cachée ;
+///  • leur fenêtre d'action (popup) sous le bouton Extensions de la barre d'outils, et leur page d'options ;
+///  • les échanges entre ces parties (runtime.sendMessage, ports, tabs.sendMessage) ;
+///  • le stockage chrome.storage (fichier par extension), les onglets (tabs.*), scripting.executeScript,
+///    les badges, les notifications, les alarmes.
+/// Ce qui demande le moteur réseau de Chrome (webRequest bloquant, declarativeNetRequest) n'est pas disponible :
+/// le moteur embarqué de Plume ne fait pas tourner le système d'extensions de Chrome.
+///
+/// Le pont : chaque partie appelle CefSharp.PostMessage avec un jeton tiré au hasard à chaque lancement (une page
+/// web ne peut donc pas se faire passer pour une extension), et reçoit les réponses par une fonction au nom secret.
+/// </summary>
+public static class ExtensionHost
+{
+    public static readonly string Token = Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
+    /// <summary>Nom (secret aussi, mais distinct du jeton) de la fonction qui reçoit les réponses dans les pages.</summary>
+    public static readonly string DispatchName = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
+
+    static MainWindow? _main;
+    static Grid? _layer;
+    static readonly Dictionary<string, ChromiumWebBrowser> Backgrounds = new();
+    static readonly Dictionary<ChromiumWebBrowser, string> PageOwners = new(); // popups et pages d'options ouvertes hors onglet
+    static readonly Dictionary<string, Dictionary<string, string>> ActionState = new();
+
+    /// <summary>Un endroit où envoyer une réponse : une page (et si possible le cadre qui a parlé).</summary>
+    sealed record Endpoint(ChromiumWebBrowser Browser, IFrame? Frame, string Ext, string Ctx, BrowserTab? Tab)
+    {
+        public void Send(object payload)
+        {
+            var json = JsonSerializer.Serialize(payload);
+            var script = $"window.__pxd_{DispatchName}&&window.__pxd_{DispatchName}({JsonSerializer.Serialize(json)})";
+            try
+            {
+                if (Frame is { IsValid: true }) { Frame.ExecuteJavaScriptAsync(script); return; }
+            }
+            catch { /* cadre fermé : on répond à la page */ }
+            Engine.Run(Browser, script);
+        }
+        public bool Same(Endpoint o) => o.Browser == Browser;
+    }
+
+    sealed class PendingReply
+    {
+        public required Endpoint Asker;
+        public required long Callback;
+        public int Remaining;
+        public bool Done;
+    }
+
+    static readonly Dictionary<string, PendingReply> Replies = new();
+    static readonly Dictionary<string, (Endpoint A, Endpoint? B)> Ports = new();
+    static long _seq;
+
+    // ───────── Démarrage ─────────
+
+    public static void Start(MainWindow main, Grid layer)
+    {
+        _main = main;
+        _layer = layer;
+        ChromeExtensions.Changed += () => Engine.OnUi(RestartBackgrounds);
+        RestartBackgrounds();
+    }
+
+    /// <summary>Recrée les pages d'arrière-plan des extensions actives (après installation, activation…).</summary>
+    static void RestartBackgrounds()
+    {
+        if (_layer == null) return;
+        var wanted = ChromeExtensions.Installed.Where(e => e.Enabled && e.Background != null).ToDictionary(e => e.Id);
+        foreach (var (id, b) in Backgrounds.ToList())
+        {
+            if (wanted.ContainsKey(id)) continue;
+            _layer.Children.Remove(b);
+            try { b.Dispose(); } catch { }
+            Backgrounds.Remove(id);
+        }
+        foreach (var ext in wanted.Values)
+        {
+            if (Backgrounds.ContainsKey(ext.Id)) continue;
+            try
+            {
+                var url = PrepareBackground(ext);
+                if (url == null) continue;
+                var b = new ChromiumWebBrowser(url) { Width = 4, Height = 4, IsHitTestVisible = false };
+                b.BrowserSettings = new BrowserSettings { WindowlessFrameRate = 1 };
+                b.RequestHandler = new PlumeRequestHandler();
+                b.DownloadHandler = Engine.Downloads;
+                var id = ext.Id;
+                b.JavascriptMessageReceived += (_, e) => Receive(b, e.Frame, e.Message, null, id);
+                b.FrameLoadEnd += (_, e) =>
+                {
+                    if (!e.Frame.IsMain) return;
+                    var first = !App.Settings.ExtensionsStarted.Contains(id);
+                    Engine.OnUi(() =>
+                    {
+                        if (first) { App.Settings.ExtensionsStarted.Add(id); App.Settings.Save(); }
+                        Fire(id, "runtime.onInstalled", first ? new object[] { new { reason = "install" } } : Array.Empty<object>(), b, first);
+                        Fire(id, "runtime.onStartup", Array.Empty<object>(), b, !first);
+                    });
+                };
+                _layer.Children.Add(b);
+                Backgrounds[ext.Id] = b;
+            }
+            catch { }
+        }
+    }
+
+    static void Fire(string ext, string name, object[] args, ChromiumWebBrowser target, bool really = true)
+    {
+        if (!really) return;
+        new Endpoint(target, null, ext, "bg", null).Send(new { k = "event", ext, name, args });
+    }
+
+    // ───────── Fichiers servis aux pages de l'extension ─────────
+
+    static string BaseUrl(ChromeExtension ext) => $"https://{BrowserTab.StartHost}/ext/{Uri.EscapeDataString(Path.GetFileName(ext.Folder))}/";
+
+    /// <summary>Script chrome.* d'une page d'extension (arrière-plan, popup, options) : __plume_api.js à sa racine.</summary>
+    static void WriteApiFile(ChromeExtension ext)
+    {
+        var sb = new StringBuilder();
+        sb.Append(ExtensionApi.For());
+        sb.Append("\n(function(){var s=document.currentScript,ctx=(s&&s.dataset.ctx)||'page';")
+          .Append("var c=__plx.api(").Append(J(ext.Id)).Append(",ctx,").Append(J(BaseUrl(ext))).Append(',')
+          .Append(JsonSerializer.Serialize(ext.Messages)).Append(',').Append(ext.ManifestJson).Append(");")
+          .Append("try{Object.defineProperty(window,'chrome',{value:c,configurable:true,writable:true});}catch(e){window.chrome=c;}")
+          .Append("window.browser=c;")
+          // Service worker lu comme un script de page : importScripts, self.clients, skipWaiting…
+          .Append("if(ctx==='bg'){var sw=s&&s.dataset.sw;window.importScripts=function(){for(var i=0;i<arguments.length;i++){var u=new URL(arguments[i],sw?new URL(sw,location.href):location.href).href;var x=new XMLHttpRequest();x.open('GET',u,false);x.send();if(x.status>=400)throw new Error('importScripts: '+u);(0,eval)(x.responseText+'\\n//# sourceURL='+u);}};")
+          .Append("window.skipWaiting=function(){return Promise.resolve();};window.clients={claim:function(){return Promise.resolve();},matchAll:function(){return Promise.resolve([]);},openWindow:function(u){return c.tabs.create({url:u});}};")
+          .Append("window.registration={scope:location.origin+'/',showNotification:function(t,o){return c.notifications.create({title:t,message:(o&&o.body)||''});},unregister:function(){return Promise.resolve(true);}};")
+          .Append("setTimeout(function(){try{dispatchEvent(new Event('install'));dispatchEvent(new Event('activate'));}catch(e){}},0);}")
+          // Popup : sa taille suit son contenu, comme dans Chrome
+          .Append("if(ctx==='popup'){var send=function(){var d=document.documentElement,b=document.body;if(!b)return;__plx.call(").Append(J(ext.Id))
+          .Append(",'popup','popup.size',[Math.max(d.scrollWidth,b.scrollWidth),Math.max(d.scrollHeight,b.scrollHeight)]);};")
+          .Append("addEventListener('load',function(){send();try{new ResizeObserver(send).observe(document.body);}catch(e){}});}")
+          .Append("})();");
+        File.WriteAllText(Path.Combine(ext.Folder, "__plume_api.js"), sb.ToString());
+    }
+
+    /// <summary>Copie d'une page HTML de l'extension avec l'API de Plume chargée en premier (popup, options…).</summary>
+    static string? WrapPage(ChromeExtension ext, string relative, string ctx, string? extraHead = null)
+    {
+        var full = Path.GetFullPath(Path.Combine(ext.Folder, relative.Split('?', '#')[0].TrimStart('/')));
+        if (!full.StartsWith(Path.GetFullPath(ext.Folder), StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return null;
+        WriteApiFile(ext);
+        var html = File.ReadAllText(full);
+        var inject = $"<script src=\"{BaseUrl(ext)}__plume_api.js\" data-ctx=\"{ctx}\"></script>{extraHead}";
+        var m = Regex.Match(html, @"<head[^>]*>", RegexOptions.IgnoreCase);
+        html = m.Success ? html.Insert(m.Index + m.Length, inject)
+             : Regex.IsMatch(html, @"<html[^>]*>", RegexOptions.IgnoreCase) ? Regex.Replace(html, @"<html[^>]*>", x => x.Value + "<head>" + inject + "</head>", RegexOptions.IgnoreCase)
+             : inject + html;
+        var dir = Path.GetDirectoryName(full)!;
+        var name = "__plume_" + Path.GetFileName(full);
+        File.WriteAllText(Path.Combine(dir, name), html);
+        var rel = Path.GetRelativePath(ext.Folder, Path.Combine(dir, name)).Replace('\\', '/');
+        return BaseUrl(ext) + string.Join('/', rel.Split('/').Select(Uri.EscapeDataString));
+    }
+
+    static string? PrepareBackground(ChromeExtension ext)
+    {
+        var bg = ext.Background!;
+        WriteApiFile(ext);
+        if (bg.Page != null) return WrapPage(ext, bg.Page, "bg");
+        var sb = new StringBuilder("<!doctype html><html><head><meta charset=\"utf-8\">");
+        var sw = bg.ServiceWorker;
+        sb.Append($"<script src=\"{BaseUrl(ext)}__plume_api.js\" data-ctx=\"bg\"{(sw != null ? $" data-sw=\"{System.Net.WebUtility.HtmlEncode(sw)}\"" : "")}></script>");
+        if (sw != null) sb.Append($"<script{(bg.Module ? " type=\"module\"" : "")} src=\"{System.Net.WebUtility.HtmlEncode(sw.TrimStart('/'))}\"></script>");
+        foreach (var s in bg.Scripts) sb.Append($"<script src=\"{System.Net.WebUtility.HtmlEncode(s.TrimStart('/'))}\"></script>");
+        sb.Append("</head><body></body></html>");
+        File.WriteAllText(Path.Combine(ext.Folder, "__plume_background.html"), sb.ToString());
+        return BaseUrl(ext) + "__plume_background.html";
+    }
+
+    // ───────── Fenêtre d'action (popup) et options ─────────
+
+    static Popup? _popup;
+
+    /// <summary>Clic sur l'extension (barre d'outils) : sa fenêtre, ou action.onClicked pour son arrière-plan.</summary>
+    public static void OpenAction(ChromeExtension ext, UIElement anchor)
+    {
+        var popupPage = ActionState.TryGetValue(ext.Id, out var st) && st.TryGetValue("popup", out var p) && p != "" ? p : ext.Popup;
+        if (popupPage == null)
+        {
+            if (Backgrounds.TryGetValue(ext.Id, out var b) && _main?.ExtActiveTab() is { } tab)
+                Fire(ext.Id, "action.onClicked", new object[] { TabInfo(tab) }, b);
+            return;
+        }
+        var url = WrapPage(ext, popupPage, "popup");
+        if (url == null) return;
+        _popup?.SetValue(Popup.IsOpenProperty, false);
+        var view = new ChromiumWebBrowser(url) { Width = 360, Height = 480 };
+        var bg = Theme.Parse(ThemeManager.Current.BgPanel);
+        view.BrowserSettings = new BrowserSettings { BackgroundColor = Cef.ColorSetARGB(255, bg.R, bg.G, bg.B) };
+        view.RequestHandler = new PlumeRequestHandler();
+        view.DownloadHandler = Engine.Downloads;
+        view.LifeSpanHandler = new PlumeLifeSpanHandler { Popup = (target, background, gesture) => Engine.OnUi(() => _ = _main?.GxOpenUrlTab(target)) };
+        var id = ext.Id;
+        view.JavascriptMessageReceived += (_, e) => Receive(view, e.Frame, e.Message, null, id);
+        PageOwners[view] = id;
+        var card = new Border { Child = view, CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), Padding = new Thickness(0) };
+        card.SetResourceReference(Border.BorderBrushProperty, "Border");
+        card.SetResourceReference(Border.BackgroundProperty, "BgPanel");
+        var popup = new Popup
+        {
+            Child = card, PlacementTarget = anchor, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true,
+            HorizontalOffset = -300, VerticalOffset = 6,
+        };
+        popup.Closed += (_, _) =>
+        {
+            PageOwners.Remove(view);
+            try { view.Dispose(); } catch { }
+            if (_popup == popup) _popup = null;
+        };
+        _popup = popup;
+        popup.IsOpen = true;
+    }
+
+    /// <summary>Page d'options de l'extension, dans un onglet.</summary>
+    public static void OpenOptions(ChromeExtension ext)
+    {
+        if (ext.Options == null) return;
+        var url = WrapPage(ext, ext.Options, "page");
+        if (url != null) _ = _main?.GxOpenUrlTab(url);
+    }
+
+    // ───────── Pont : messages reçus des pages ─────────
+
+    /// <summary>Message d'une page (onglet, arrière-plan, popup). Appelé sur le fil du moteur.</summary>
+    public static void Receive(ChromiumWebBrowser source, IFrame? frame, object? message, BrowserTab? tab, string? ownerExt = null)
+    {
+        if (message is not string text || !text.Contains(Token)) return;
+        Engine.OnUi(() =>
+        {
+            try { Handle(source, frame, text, tab, ownerExt); }
+            catch { }
+        });
+    }
+
+    static void Handle(ChromiumWebBrowser source, IFrame? frame, string text, BrowserTab? tab, string? ownerExt)
+    {
+        using var doc = JsonDocument.Parse(text);
+        var m = doc.RootElement;
+        if (m.GetProperty("p").GetString() != "plx" || m.GetProperty("t").GetString() != Token) return;
+        var extId = m.GetProperty("ext").GetString() ?? "";
+        var ctx = m.GetProperty("ctx").GetString() ?? "content";
+        var ext = ChromeExtensions.Installed.FirstOrDefault(e => e.Id == extId);
+        if (ext == null) return;
+        // Une page d'extension ne parle qu'au nom de son extension
+        if (ownerExt != null && ownerExt != extId) return;
+        if (ctx is "bg" && !(Backgrounds.TryGetValue(extId, out var bgb) && bgb == source)) ctx = "page";
+        var op = m.GetProperty("op").GetString() ?? "";
+        var args = m.TryGetProperty("a", out var a) && a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().Select(x => x.Clone()).ToArray() : Array.Empty<JsonElement>();
+        long cb = m.TryGetProperty("cb", out var c) && c.TryGetInt64(out var cv) ? cv : 0;
+        var me = new Endpoint(source, frame, extId, ctx, tab);
+
+        void Ok(object? value) => me.Send(new { k = "res", cb, value });
+        void Err(string error) => me.Send(new { k = "res", cb, error });
+        JsonElement Arg(int i) => i < args.Length ? args[i] : default;
+
+        switch (op)
+        {
+            case "storage.get": Ok(Storage.Get(extId, Arg(0).GetString() ?? "local", Arg(1))); break;
+            case "storage.set": Ok(null); Storage.Set(extId, Arg(0).GetString() ?? "local", Arg(1)); break;
+            case "storage.remove": Ok(null); Storage.Remove(extId, Arg(0).GetString() ?? "local", Arg(1)); break;
+            case "storage.clear": Ok(null); Storage.Clear(extId, Arg(0).GetString() ?? "local"); break;
+
+            case "runtime.sendMessage": SendRuntimeMessage(me, ext, cb, Arg(0)); break;
+            case "tabs.sendMessage":
+            {
+                var target = Arg(0).ValueKind == JsonValueKind.Number ? _main?.ExtFindTab(Arg(0).GetInt32()) : null;
+                if (target?.Browser == null) { Err("Could not establish connection. Receiving end does not exist."); break; }
+                var targetEp = new Endpoint(target.Browser, null, extId, "content", target);
+                Ask(me, cb, new[] { targetEp }, Arg(1), SenderOf(me, ext));
+                break;
+            }
+            case "reply":
+            {
+                var key = Arg(0).GetString() ?? "";
+                if (!Replies.TryGetValue(key, out var pr) || pr.Done) break;
+                bool none = Arg(2).ValueKind == JsonValueKind.True;
+                pr.Remaining--;
+                if (!none || pr.Remaining <= 0)
+                {
+                    pr.Done = true;
+                    Replies.Remove(key);
+                    pr.Asker.Send(new { k = "res", cb = pr.Callback, value = none ? (object?)null : Arg(1) });
+                }
+                break;
+            }
+
+            case "port.open":
+            {
+                var portId = Arg(0).GetString() ?? "";
+                var name = Arg(1).GetString() ?? "";
+                Endpoint? other = null;
+                if (Arg(2).ValueKind == JsonValueKind.Number)
+                {
+                    var t = _main?.ExtFindTab(Arg(2).GetInt32());
+                    if (t?.Browser != null) other = new Endpoint(t.Browser, null, extId, "content", t);
+                }
+                else other = ExtensionPages(extId).FirstOrDefault(p => !p.Same(me));
+                Ports[portId] = (me, other);
+                other?.Send(new { k = "port.open", ext = extId, port = portId, name, sender = SenderOf(me, ext) });
+                if (other == null) me.Send(new { k = "port.close", ext = extId, port = portId });
+                break;
+            }
+            case "port.post":
+            {
+                var portId = Arg(0).GetString() ?? "";
+                if (!Ports.TryGetValue(portId, out var pair)) break;
+                var to = pair.A.Same(me) ? pair.B : pair.A;
+                to?.Send(new { k = "port.msg", ext = extId, port = portId, msg = Arg(1) });
+                break;
+            }
+            case "port.close":
+            {
+                var portId = Arg(0).GetString() ?? "";
+                if (!Ports.Remove(portId, out var pair)) break;
+                var to = pair.A.Same(me) ? pair.B : pair.A;
+                to?.Send(new { k = "port.close", ext = extId, port = portId });
+                break;
+            }
+
+            case "tabs.query": Ok(QueryTabs(Arg(0))); break;
+            case "tabs.get": Ok(Arg(0).ValueKind == JsonValueKind.Number && _main?.ExtFindTab(Arg(0).GetInt32()) is { } tg ? TabInfo(tg) : null); break;
+            case "tabs.current": Ok(tab != null ? TabInfo(tab) : null); break;
+            case "tabs.create":
+            {
+                var url = Arg(0).ValueKind == JsonValueKind.Object && Arg(0).TryGetProperty("url", out var u) ? u.GetString() : null;
+                bool active = !(Arg(0).ValueKind == JsonValueKind.Object && Arg(0).TryGetProperty("active", out var ac) && ac.ValueKind == JsonValueKind.False);
+                url = Absolute(ext, url);
+                _ = CreateTabAsync(url, active, Ok);
+                break;
+            }
+            case "tabs.update":
+            {
+                var t = Arg(0).ValueKind == JsonValueKind.Number ? _main?.ExtFindTab(Arg(0).GetInt32()) : _main?.ExtActiveTab();
+                if (t != null && Arg(1).ValueKind == JsonValueKind.Object)
+                {
+                    if (Arg(1).TryGetProperty("url", out var u) && u.GetString() is { } url) t.Navigate(Absolute(ext, url) ?? url);
+                    if (Arg(1).TryGetProperty("active", out var ac) && ac.ValueKind == JsonValueKind.True) _main?.ExtSelect(t);
+                }
+                Ok(t != null ? TabInfo(t) : null);
+                break;
+            }
+            case "tabs.remove":
+            {
+                var ids = Arg(0).ValueKind == JsonValueKind.Array ? Arg(0).EnumerateArray().Select(x => x.GetInt32()).ToArray()
+                        : Arg(0).ValueKind == JsonValueKind.Number ? new[] { Arg(0).GetInt32() } : Array.Empty<int>();
+                foreach (var id in ids) if (_main?.ExtFindTab(id) is { } t) _main.ExtClose(t);
+                Ok(null);
+                break;
+            }
+            case "tabs.reload":
+            {
+                var t = Arg(0).ValueKind == JsonValueKind.Number ? _main?.ExtFindTab(Arg(0).GetInt32()) : _main?.ExtActiveTab();
+                t?.Reload();
+                Ok(null);
+                break;
+            }
+
+            case "scripting.exec": _ = ExecuteAsync(ext, Arg(0), Arg(1), Arg(2), Arg(3), Ok, Err, tab); break;
+            case "scripting.css":
+            {
+                var t = Arg(0).ValueKind == JsonValueKind.Number ? _main?.ExtFindTab(Arg(0).GetInt32()) : tab ?? _main?.ExtActiveTab();
+                var css = new StringBuilder(Arg(1).ValueKind == JsonValueKind.String ? Arg(1).GetString() : "");
+                if (Arg(2).ValueKind == JsonValueKind.Array)
+                    foreach (var f in Arg(2).EnumerateArray()) if (ReadExtFile(ext, f.GetString()) is { } text2) css.Append('\n').Append(text2);
+                if (t?.Browser != null)
+                    Engine.Run(t.Browser, "(function(t){var s=document.createElement('style');s.textContent=t;(document.head||document.documentElement).appendChild(s);})(" + J(css.ToString()) + ")");
+                Ok(null);
+                break;
+            }
+
+            case "action.set":
+            {
+                var what = Arg(0).GetString() ?? "";
+                var details = Arg(1);
+                string? value = what switch
+                {
+                    "badge" => details.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "",
+                    "color" => details.TryGetProperty("color", out var co) ? co.ToString() : "",
+                    "title" => details.TryGetProperty("title", out var ti) ? ti.GetString() ?? "" : "",
+                    "popup" => details.TryGetProperty("popup", out var po) ? po.GetString() ?? "" : "",
+                    _ => null,
+                };
+                if (value != null)
+                {
+                    if (!ActionState.TryGetValue(extId, out var st)) ActionState[extId] = st = new();
+                    st[what] = value;
+                    ActionChanged?.Invoke();
+                }
+                Ok(null);
+                break;
+            }
+            case "action.get":
+                Ok(ActionState.TryGetValue(extId, out var st2) && st2.TryGetValue(Arg(0).GetString() ?? "", out var v2) ? v2 : "");
+                break;
+            case "action.open": Ok(null); if (_main?.ExtToolbarButton is { } anchor) OpenAction(ext, anchor); break;
+
+            case "runtime.options": Ok(null); OpenOptions(ext); break;
+            case "runtime.reload": Ok(null); if (Backgrounds.Remove(extId, out var old)) { _layer?.Children.Remove(old); try { old.Dispose(); } catch { } RestartBackgrounds(); } break;
+            case "notify": Ok(null); _main?.ShowToast(ext.Name + " — " + (Arg(0).GetString() ?? "") + (Arg(1).GetString() is { Length: > 0 } msg ? " : " + msg : ""), 5000); break;
+            case "downloads.download":
+            {
+                var url = Arg(0).ValueKind == JsonValueKind.Object && Arg(0).TryGetProperty("url", out var u) ? u.GetString() : null;
+                if (url != null && Uri.TryCreate(url, UriKind.Absolute, out var du) && (du.Scheme == "https" || du.Scheme == "http"))
+                    _main?.ExtActiveTab()?.Browser?.GetBrowserHost()?.StartDownload(url);
+                Ok(1);
+                break;
+            }
+            case "popup.size":
+                if (_popup?.Child is Border { Child: ChromiumWebBrowser pv } && pv == source)
+                {
+                    pv.Width = Math.Clamp(Arg(0).ValueKind == JsonValueKind.Number ? Arg(0).GetDouble() : 360, 25, 800);
+                    pv.Height = Math.Clamp(Arg(1).ValueKind == JsonValueKind.Number ? Arg(1).GetDouble() : 480, 25, 600);
+                }
+                break;
+            default: Ok(null); break;
+        }
+    }
+
+    /// <summary>Le badge ou la fenêtre d'une extension a changé (barre d'outils).</summary>
+    public static event Action? ActionChanged;
+    public static string Badge(string extId) => ActionState.TryGetValue(extId, out var st) && st.TryGetValue("badge", out var b) ? b : "";
+
+    static string? Absolute(ChromeExtension ext, string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return null;
+        if (Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme is "http" or "https") return url;
+        if (url.StartsWith("chrome-extension://")) url = Regex.Replace(url, "^chrome-extension://[^/]+/", "");
+        // Page de l'extension : avec son API
+        var path = url.Split('?', '#')[0];
+        if (path.EndsWith(".html", StringComparison.OrdinalIgnoreCase)) return WrapPage(ext, path, "page") + url[path.Length..];
+        return BaseUrl(ext) + url.TrimStart('/');
+    }
+
+    static async Task CreateTabAsync(string? url, bool active, Action<object?> ok)
+    {
+        if (_main == null) { ok(null); return; }
+        var tab = await _main.ExtCreateTab(url, active);
+        ok(TabInfo(tab));
+    }
+
+    /// <summary>Toutes les pages ouvertes de l'extension (arrière-plan, popup) sauf les onglets.</summary>
+    static IEnumerable<Endpoint> ExtensionPages(string extId)
+    {
+        if (Backgrounds.TryGetValue(extId, out var bg)) yield return new Endpoint(bg, null, extId, "bg", null);
+        foreach (var (view, owner) in PageOwners) if (owner == extId) yield return new Endpoint(view, null, extId, "popup", null);
+    }
+
+    static object SenderOf(Endpoint from, ChromeExtension ext) => from.Tab != null
+        ? new { id = ext.Id, tab = TabInfo(from.Tab), frameId = 0, url = from.Tab.Url, origin = Origin(from.Tab.Url) }
+        : new { id = ext.Id, url = BaseUrl(ext), origin = $"https://{BrowserTab.StartHost}" };
+
+    static string Origin(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.GetLeftPart(UriPartial.Authority) : "";
+
+    static void SendRuntimeMessage(Endpoint me, ChromeExtension ext, long cb, JsonElement msg)
+    {
+        // Comme Chrome : un message de page arrive aux pages de l'extension (arrière-plan, popup), pas aux onglets
+        var targets = ExtensionPages(ext.Id).Where(p => !p.Same(me)).ToArray();
+        if (targets.Length == 0) { me.Send(new { k = "res", cb, error = "Could not establish connection. Receiving end does not exist." }); return; }
+        Ask(me, cb, targets, msg, SenderOf(me, ext));
+    }
+
+    static void Ask(Endpoint asker, long cb, Endpoint[] targets, JsonElement msg, object sender)
+    {
+        var key = "r" + Interlocked.Increment(ref _seq);
+        Replies[key] = new PendingReply { Asker = asker, Callback = cb, Remaining = targets.Length };
+        foreach (var t in targets) t.Send(new { k = "msg", ext = t.Ext, msg, sender, reply = key });
+        // Personne ne répond jamais (page fermée…) : on libère l'attente au bout de 5 minutes
+        _ = Task.Delay(TimeSpan.FromMinutes(5)).ContinueWith(_ => Engine.OnUi(() =>
+        {
+            if (Replies.Remove(key, out var pr) && !pr.Done) pr.Asker.Send(new { k = "res", cb = pr.Callback, value = (object?)null });
+        }));
+    }
+
+    static object TabInfo(BrowserTab t) => new
+    {
+        id = t.ExtId, index = _main?.ExtIndex(t) ?? 0, windowId = 1, active = t.IsActive, highlighted = t.IsActive, selected = t.IsActive,
+        pinned = t.IsPinned, incognito = t.IsPrivate, url = t.Url, title = t.Title, status = t.IsLoading ? "loading" : "complete",
+        audible = t.IsPlayingAudio, discarded = false, autoDiscardable = true, groupId = -1,
+    };
+
+    static object[] QueryTabs(JsonElement q)
+    {
+        if (_main == null) return Array.Empty<object>();
+        IEnumerable<BrowserTab> tabs = _main.ExtTabs();
+        if (q.ValueKind == JsonValueKind.Object)
+        {
+            if ((q.TryGetProperty("active", out var a) && a.ValueKind == JsonValueKind.True) ||
+                (q.TryGetProperty("highlighted", out var h) && h.ValueKind == JsonValueKind.True))
+                tabs = tabs.Where(t => t.IsActive);
+            if (q.TryGetProperty("url", out var u))
+            {
+                var patterns = u.ValueKind == JsonValueKind.Array ? u.EnumerateArray().Select(x => x.GetString() ?? "").ToArray() : new[] { u.GetString() ?? "" };
+                var res = patterns.Select(ChromeExtensions.PatternRegex).Where(r => r != null).Select(r => new Regex(r!)).ToArray();
+                tabs = tabs.Where(t => res.Any(r => r.IsMatch(t.Url)));
+            }
+            if (q.TryGetProperty("pinned", out var p) && p.ValueKind is JsonValueKind.True or JsonValueKind.False) tabs = tabs.Where(t => t.IsPinned == (p.ValueKind == JsonValueKind.True));
+            if (q.TryGetProperty("audible", out var au) && au.ValueKind is JsonValueKind.True or JsonValueKind.False) tabs = tabs.Where(t => t.IsPlayingAudio == (au.ValueKind == JsonValueKind.True));
+        }
+        return tabs.Select(TabInfo).ToArray();
+    }
+
+    static async Task ExecuteAsync(ChromeExtension ext, JsonElement tabId, JsonElement func, JsonElement args, JsonElement files,
+        Action<object?> ok, Action<string> err, BrowserTab? fromTab)
+    {
+        var tab = tabId.ValueKind == JsonValueKind.Number ? _main?.ExtFindTab(tabId.GetInt32()) : fromTab ?? _main?.ExtActiveTab();
+        if (tab?.Browser == null || !tab.Browser.IsBrowserInitialized) { err("Cannot access contents of the page."); return; }
+        try
+        {
+            var results = new List<object>();
+            if (files.ValueKind == JsonValueKind.Array)
+                foreach (var f in files.EnumerateArray())
+                    if (ReadExtFile(ext, f.GetString()) is { } code)
+                    {
+                        // Comme un script de page de l'extension : avec son chrome.*
+                        var wrapped = ChromeExtensions.WrapForPage(ext, code);
+                        var r = await tab.Browser.EvaluateScriptAsync(wrapped, TimeSpan.FromSeconds(20));
+                        results.Add(new { frameId = 0, result = r.Success ? r.Result : null });
+                    }
+            if (func.ValueKind == JsonValueKind.String)
+            {
+                var argList = args.ValueKind == JsonValueKind.Array ? args.GetRawText() : "[]";
+                var expr = $"(async function(){{try{{var r=await ({func.GetString()}).apply(null,{argList});return JSON.stringify(r===undefined?null:r);}}catch(e){{return JSON.stringify(null);}}}})()";
+                var r = await tab.Browser.EvaluateScriptAsPromiseAsync("return " + expr, TimeSpan.FromSeconds(20));
+                object? value = null;
+                if (r.Success && r.Result is string json) { try { value = JsonSerializer.Deserialize<JsonElement>(json); } catch { } }
+                results.Add(new { frameId = 0, result = value });
+            }
+            ok(results);
+        }
+        catch (Exception ex) { err(ex.Message); }
+    }
+
+    static string? ReadExtFile(ChromeExtension ext, string? relative)
+    {
+        if (string.IsNullOrEmpty(relative)) return null;
+        try
+        {
+            var full = Path.GetFullPath(Path.Combine(ext.Folder, relative.TrimStart('/')));
+            if (!full.StartsWith(Path.GetFullPath(ext.Folder), StringComparison.OrdinalIgnoreCase)) return null;
+            return File.Exists(full) ? File.ReadAllText(full) : null;
+        }
+        catch { return null; }
+    }
+
+    // ───────── Évènements des onglets, transmis aux arrière-plans ─────────
+
+    public static void TabUpdated(BrowserTab tab, bool complete)
+    {
+        if (Backgrounds.Count == 0) return;
+        var info = TabInfo(tab);
+        foreach (var (id, b) in Backgrounds)
+            Fire(id, "tabs.onUpdated", new object[] { tab.ExtId, new { status = complete ? "complete" : "loading", url = tab.Url }, info }, b);
+    }
+
+    public static void TabActivated(BrowserTab tab)
+    {
+        foreach (var (id, b) in Backgrounds) Fire(id, "tabs.onActivated", new object[] { new { tabId = tab.ExtId, windowId = 1 } }, b);
+    }
+
+    public static void TabRemoved(BrowserTab tab)
+    {
+        foreach (var (id, b) in Backgrounds) Fire(id, "tabs.onRemoved", new object[] { tab.ExtId, new { windowId = 1, isWindowClosing = false } }, b);
+    }
+
+    static string J(string s) => JsonSerializer.Serialize(s);
+
+    // ───────── chrome.storage : un fichier JSON par extension ─────────
+
+    static class Storage
+    {
+        static readonly Dictionary<string, JsonObject> Cache = new();
+        static readonly Dictionary<string, JsonObject> Session = new();
+        static string FileOf(string ext) => Path.Combine(Settings.Folder, "extdata", ext + ".json");
+
+        static JsonObject Area(string ext, string area)
+        {
+            if (area == "session")
+            {
+                if (!Session.TryGetValue(ext, out var s)) Session[ext] = s = new JsonObject();
+                return s;
+            }
+            if (!Cache.TryGetValue(ext, out var root))
+            {
+                root = new JsonObject();
+                try { if (File.Exists(FileOf(ext)) && JsonNode.Parse(File.ReadAllText(FileOf(ext))) is JsonObject o) root = o; } catch { }
+                Cache[ext] = root;
+            }
+            var key = area == "sync" ? "sync" : "local";
+            if (root[key] is not JsonObject a) root[key] = a = new JsonObject();
+            return a;
+        }
+
+        static void Save(string ext)
+        {
+            if (!Cache.TryGetValue(ext, out var root)) return;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(FileOf(ext))!);
+                File.WriteAllText(FileOf(ext), root.ToJsonString());
+            }
+            catch { }
+        }
+
+        public static JsonObject Get(string ext, string area, JsonElement keys)
+        {
+            var a = Area(ext, area);
+            var result = new JsonObject();
+            switch (keys.ValueKind)
+            {
+                case JsonValueKind.Undefined:
+                case JsonValueKind.Null:
+                    foreach (var (k, v) in a) result[k] = v?.DeepClone();
+                    break;
+                case JsonValueKind.String:
+                    if (a.TryGetPropertyValue(keys.GetString()!, out var one)) result[keys.GetString()!] = one?.DeepClone();
+                    break;
+                case JsonValueKind.Array:
+                    foreach (var k in keys.EnumerateArray().Select(x => x.GetString()).OfType<string>())
+                        if (a.TryGetPropertyValue(k, out var v)) result[k] = v?.DeepClone();
+                    break;
+                case JsonValueKind.Object:
+                    foreach (var p in keys.EnumerateObject())
+                        result[p.Name] = a.TryGetPropertyValue(p.Name, out var v) ? v?.DeepClone() : JsonNode.Parse(p.Value.GetRawText());
+                    break;
+            }
+            return result;
+        }
+
+        public static void Set(string ext, string area, JsonElement items)
+        {
+            if (items.ValueKind != JsonValueKind.Object) return;
+            var a = Area(ext, area);
+            var changes = new JsonObject();
+            foreach (var p in items.EnumerateObject())
+            {
+                var old = a.TryGetPropertyValue(p.Name, out var o) ? o?.DeepClone() : null;
+                var nv = JsonNode.Parse(p.Value.GetRawText());
+                a[p.Name] = nv;
+                var change = new JsonObject { ["newValue"] = nv?.DeepClone() };
+                if (old != null) change["oldValue"] = old;
+                changes[p.Name] = change;
+            }
+            Done(ext, area, changes);
+        }
+
+        public static void Remove(string ext, string area, JsonElement keys)
+        {
+            var a = Area(ext, area);
+            var list = keys.ValueKind == JsonValueKind.Array ? keys.EnumerateArray().Select(x => x.GetString()).OfType<string>().ToArray()
+                     : keys.ValueKind == JsonValueKind.String ? new[] { keys.GetString()! } : Array.Empty<string>();
+            var changes = new JsonObject();
+            foreach (var k in list)
+                if (a.Remove(k, out var old)) changes[k] = new JsonObject { ["oldValue"] = old };
+            Done(ext, area, changes);
+        }
+
+        public static void Clear(string ext, string area)
+        {
+            var a = Area(ext, area);
+            var changes = new JsonObject();
+            foreach (var k in a.Select(p => p.Key).ToList())
+                if (a.Remove(k, out var old)) changes[k] = new JsonObject { ["oldValue"] = old };
+            Done(ext, area, changes);
+        }
+
+        static void Done(string ext, string area, JsonObject changes)
+        {
+            if (area != "session") Save(ext);
+            if (changes.Count == 0) return;
+            var json = changes.ToJsonString();
+            var payloadArgs = new object[] { JsonSerializer.Deserialize<JsonElement>(json), area };
+            var areaArgs = new object[] { JsonSerializer.Deserialize<JsonElement>(json) };
+            // Toutes les parties de l'extension l'apprennent : pages, popup, onglets
+            var targets = ExtensionPages(ext).Select(p => p.Browser).ToList();
+            if (_main != null) targets.AddRange(_main.ExtTabs().Where(t => t.Browser != null).Select(t => t.Browser!));
+            foreach (var b in targets.Distinct())
+            {
+                var ep = new Endpoint(b, null, ext, "", null);
+                ep.Send(new { k = "event", ext, name = "storage.onChanged", args = payloadArgs });
+                ep.Send(new { k = "event", ext, name = "storage." + area + ".onChanged", args = areaArgs });
+            }
+        }
+    }
+}

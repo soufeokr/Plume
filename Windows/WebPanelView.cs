@@ -62,12 +62,17 @@ public sealed class WebPanelView : Grid
         view.IsBrowserInitializedChanged += async (_, _) =>
         {
             if (!view.IsBrowserInitialized || _view != view) return;
+            // Réglages envoyés ensemble et jamais attendus plus de 0,7 s : le lecteur s'ouvre tout de suite
             try
             {
                 _devTools = view.GetDevToolsClient();
-                if (youTubeAdBlock && YouTubeAdBlock.Script() is { Length: > 0 } yt) _youTubeScriptId = await Engine.AddDocumentScriptAsync(_devTools, yt);
-                if (documentScript != null) await Engine.AddDocumentScriptAsync(_devTools, documentScript);
-                if (App.Settings.GlobalPrivacyControl) await Engine.AddDocumentScriptAsync(_devTools, Privacy.GpcScript);
+                var pending = new List<Task>();
+                Task<string?>? yt = null;
+                if (youTubeAdBlock && YouTubeAdBlock.Script() is { Length: > 0 } ytScript) pending.Add(yt = Engine.AddDocumentScriptAsync(_devTools, ytScript));
+                if (documentScript != null) pending.Add(Engine.AddDocumentScriptAsync(_devTools, documentScript));
+                if (App.Settings.GlobalPrivacyControl) pending.Add(Engine.AddDocumentScriptAsync(_devTools, Privacy.GpcScript));
+                await Task.WhenAny(Task.WhenAll(pending), Task.Delay(700));
+                if (yt is { IsCompletedSuccessfully: true }) _youTubeScriptId = yt.Result;
             }
             catch { }
             if (_view != view) return;

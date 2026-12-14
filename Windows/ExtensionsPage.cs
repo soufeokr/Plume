@@ -243,8 +243,9 @@ public sealed class ExtensionsPage : Border
             none.Margin = new Thickness(4, 10, 0, 0);
             _cards.Children.Add(none);
         }
-        var info = Gx.Label("Plume fait tourner les scripts et styles de page des extensions Chrome et Opera (la plupart des extensions qui modifient les sites). " +
-                            "Leurs fenêtres d'action et leurs parties d'arrière-plan ne fonctionnent pas encore : chaque carte indique ce qui marche.", 12.5, "TextDim", bold: false);
+        var info = Gx.Label("Plume fait tourner les extensions Chrome et Opera : scripts de page, fenêtre (bouton Extensions de la barre d'outils), " +
+                            "partie d'arrière-plan, stockage, messages et onglets. Seul le filtrage du réseau (webRequest, declarativeNetRequest) n'existe pas : " +
+                            "le bloqueur de pubs de Plume s'en charge. Chaque carte indique ce qui marche.", 12.5, "TextDim", bold: false);
         info.Margin = new Thickness(4, 18, 0, 0);
         _cards.Children.Add(info);
 

@@ -205,6 +205,15 @@ public static class Engine
         try { browser.ExecuteScriptAsync(script); } catch { }
     }
 
+    /// <summary>Exécute sur le fil de l'interface et attend la fin.</summary>
+    public static void OnUiSync(Action action)
+    {
+        var app = Application.Current;
+        if (app == null) { action(); return; }
+        if (app.Dispatcher.CheckAccess()) action();
+        else app.Dispatcher.Invoke(action);
+    }
+
     public static void OnUi(Action action)
     {
         var app = Application.Current;

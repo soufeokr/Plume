@@ -66,6 +66,10 @@ public partial class BrowserTab
     public int BlockedCount { get; private set; }
     public int BlockedPopups { get; private set; }
     public bool IsLoading { get; private set; }
+
+    /// <summary>Numéro de l'onglet pour les extensions (chrome.tabs).</summary>
+    public int ExtId { get; } = Interlocked.Increment(ref _nextExtId);
+    static int _nextExtId;
     public bool IsReady => Browser != null;
 
     /// <summary>Prépare le moteur web de l'onglet (fourni par la fenêtre : environnement, profil, extensions).</summary>
@@ -653,9 +657,12 @@ public partial class BrowserTab
             Header.ToolTip = IsPrivate ? Title + "\n(onglet privé)" : Title;
             Changed?.Invoke(this);
         };
+        // Pont des extensions (scripts de page → arrière-plan, stockage, messages)
+        b.JavascriptMessageReceived += (_, e) => ExtensionHost.Receive(b, e.Frame, e.Message, this);
         b.LoadingStateChanged += (_, e) => Engine.OnUi(() =>
         {
             bool loading = e.IsLoading;
+            if (loading != IsLoading) ExtensionHost.TabUpdated(this, !loading);
             if (loading && !IsLoading) { BlockedCount = 0; BlockedPopups = 0; _navigation++; }
             IsLoading = loading;
             UpdateIcon();
@@ -710,7 +717,7 @@ public partial class BrowserTab
                 ["features"] = new object[] { new Dictionary<string, object> { ["name"] = "prefers-color-scheme", ["value"] = App.Settings.DarkSites ? "dark" : "light" } },
             }));
             // Jamais plus de 2 s : si le moteur ne répond pas à un réglage, la page s'ouvre quand même
-            try { await Task.WhenAny(Task.WhenAll(pending), Task.Delay(2000)); } catch { }
+            try { await Task.WhenAny(Task.WhenAll(pending), Task.Delay(700)); } catch { }
             if (youTube is { IsCompletedSuccessfully: true }) _youTubeScriptId = youTube.Result;
             _extraScriptIds = extra.Where(t => t.IsCompletedSuccessfully && t.Result != null).Select(t => t.Result!).ToList();
         }

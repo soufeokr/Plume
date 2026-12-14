@@ -1,0 +1,90 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace Plume;
+
+/// <summary>
+/// Extensions : ce que ExtensionHost demande à la fenêtre (onglets), et le bouton Extensions de la barre
+/// d'outils (pièce de puzzle) qui ouvre leurs fenêtres d'action, comme dans Opera GX et Chrome.
+/// </summary>
+public partial class MainWindow
+{
+    Button? _extButton;
+    readonly Grid _extLayer = new() { Width = 4, Height = 4, Opacity = 0, IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+
+    internal UIElement? ExtToolbarButton => _extButton;
+    internal IEnumerable<BrowserTab> ExtTabs() => _tabs.ToList();
+    internal BrowserTab? ExtActiveTab() => _active;
+    internal BrowserTab? ExtFindTab(int id) => _tabs.FirstOrDefault(t => t.ExtId == id);
+    internal int ExtIndex(BrowserTab t) => _tabs.IndexOf(t);
+    internal void ExtSelect(BrowserTab t) => Select(t);
+    internal void ExtClose(BrowserTab t) => CloseTab(t);
+    internal Task<BrowserTab> ExtCreateTab(string? url, bool active) => NewTab(url ?? SpeedDialUrl(), activate: active);
+
+    /// <summary>Appelé une fois la fenêtre prête : pages d'arrière-plan des extensions et bouton de la barre.</summary>
+    void InitExtensions()
+    {
+        // Les pages d'arrière-plan vivent dans un coin invisible de la fenêtre (le moteur a besoin de les afficher)
+        if (RootBorder.Child is Grid root && !root.Children.Contains(_extLayer))
+        {
+            Grid.SetRowSpan(_extLayer, 99);
+            Grid.SetColumnSpan(_extLayer, 99);
+            Panel.SetZIndex(_extLayer, -1);
+            root.Children.Add(_extLayer);
+        }
+        AddExtensionsButton();
+        // Un peu après l'ouverture : la première page passe avant
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        timer.Tick += (_, _) => { timer.Stop(); ExtensionHost.Start(this, _extLayer); };
+        timer.Start();
+    }
+
+    void AddExtensionsButton()
+    {
+        if (_extButton != null || MenuButton.Parent is not Panel tools) return;
+        var icon = new System.Windows.Shapes.Path { Data = (Geometry)FindResource("G_Extensions") };
+        icon.SetResourceReference(StyleProperty, "IcoGx");
+        icon.LayoutTransform = new ScaleTransform(0.85, 0.85);
+        icon.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "TextMain");
+        _extButton = new Button { Content = icon, ToolTip = "Extensions" };
+        _extButton.SetResourceReference(StyleProperty, "ToolButton");
+        _extButton.Click += (_, _) => ShowExtensionsMenu();
+        // Juste avant la capture d'écran, comme le bouton Extensions d'Opera GX
+        var snap = tools.Children.OfType<Button>().FirstOrDefault(b => b.Content is System.Windows.Shapes.Path p && p.Data == TryFindResource("G_Snap"));
+        tools.Children.Insert(snap != null ? tools.Children.IndexOf(snap) : 0, _extButton);
+        void Show() => _extButton.Visibility = ChromeExtensions.Installed.Any(e => e.Enabled) ? Visibility.Visible : Visibility.Collapsed;
+        ChromeExtensions.Changed += () => Dispatcher.BeginInvoke(new Action(Show));
+        Show();
+    }
+
+    void ShowExtensionsMenu()
+    {
+        if (_extButton == null) return;
+        var menu = new ContextMenu { PlacementTarget = _extButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        foreach (var ext in ChromeExtensions.Installed.Where(e => e.Enabled))
+        {
+            var e = ext;
+            var badge = ExtensionHost.Badge(e.Id);
+            var item = new MenuItem { Header = e.Name + (badge != "" ? $"   [{badge}]" : ""), ToolTip = e.Support };
+            if (e.IconPath != null)
+            {
+                try { item.Icon = new Image { Source = new BitmapImage(new Uri(e.IconPath)), Width = 16, Height = 16 }; } catch { }
+            }
+            item.Click += (_, _) => ExtensionHost.OpenAction(e, _extButton);
+            menu.Items.Add(item);
+            if (e.Options != null)
+            {
+                var opt = new MenuItem { Header = "    Options de " + e.Name };
+                opt.Click += (_, _) => ExtensionHost.OpenOptions(e);
+                menu.Items.Add(opt);
+            }
+        }
+        if (menu.Items.Count > 0) menu.Items.Add(new Separator());
+        var manage = new MenuItem { Header = "Gérer les extensions" };
+        manage.Click += (_, _) => OpenExtensionsPage();
+        menu.Items.Add(manage);
+        menu.IsOpen = true;
+    }
+}

@@ -3,9 +3,9 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!-- Bahnschrift (livrée avec Windows) pour les titres, comme la police anguleuse d'Opera GX -->
-    <FontFamily x:Key="HeadFont">pack://application:,,,/Fonts/#Chakra Petch, Bahnschrift</FontFamily>
+    <FontFamily x:Key="HeadFont">./Fonts/#Chakra Petch, Bahnschrift</FontFamily>
     <!-- Police des menus et titres d'Opera GX (anguleuse) ; Bahnschrift si elle manque -->
-    <FontFamily x:Key="GxFont">pack://application:,,,/Fonts/#Chakra Petch, Bahnschrift</FontFamily>
+    <FontFamily x:Key="GxFont">./Fonts/#Chakra Petch, Bahnschrift</FontFamily>
 
     <Style x:Key="AccentButton" TargetType="Button">
                 <Setter Property="Foreground" Value="{DynamicResource OnAccent}"/>
@@ -227,6 +227,40 @@
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Opacity" Value="0.4"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Bouton radio d'Opera GX : anneau gris, anneau et point à la couleur d'accent quand il est choisi -->
+    <Style x:Key="GxRadio" TargetType="RadioButton">
+        <Setter Property="Foreground" Value="{DynamicResource TextMain}"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Grid Background="Transparent">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid Width="18" Height="18" VerticalAlignment="Center">
+                            <Ellipse x:Name="Ring" Stroke="{DynamicResource TextMain}" StrokeThickness="1.4" Opacity="0.85"/>
+                            <Ellipse x:Name="Dot" Width="10" Height="10" Fill="{DynamicResource Accent}" Visibility="Collapsed"/>
+                        </Grid>
+                        <ContentPresenter Grid.Column="1" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource Accent}"/>
+                            <Setter TargetName="Ring" Property="Opacity" Value="1"/>
+                            <Setter TargetName="Dot" Property="Visibility" Value="Visible"/>
+                        </Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Ring" Property="Stroke" Value="{DynamicResource Accent}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

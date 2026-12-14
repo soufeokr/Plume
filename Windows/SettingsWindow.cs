@@ -373,6 +373,7 @@ public class SettingsWindow : Border
             var k = key;
             var rb = new RadioButton { GroupName = group, IsChecked = key == current, Margin = new Thickness(0, 6, 0, 6), VerticalContentAlignment = VerticalAlignment.Center,
                 Content = new TextBlock { Text = text, FontSize = 14, Margin = new Thickness(8, 0, 0, 0), TextWrapping = TextWrapping.Wrap } };
+            rb.SetResourceReference(StyleProperty, "GxRadio");
             rb.Checked += (_, _) => { GxSounds.Play("SWITCH_TOGGLE"); picked(k); };
             stack.Children.Add(rb);
         }

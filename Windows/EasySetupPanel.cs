@@ -204,6 +204,7 @@ public class EasySetupPanel : ScrollViewer
     static RadioButton Radio(bool on, Action picked, string group)
     {
         var r = new RadioButton { IsChecked = on, GroupName = group, VerticalAlignment = VerticalAlignment.Center };
+        r.SetResourceReference(StyleProperty, "GxRadio");
         r.Checked += (_, _) => picked();
         return r;
     }
@@ -677,7 +678,7 @@ public class EasySetupPanel : ScrollViewer
         var text = Ui.Text("Recevez les nouvelles versions de Plume dès leur sortie et testez les dernières fonctionnalités.", 14, "TextMain", weight: FontWeights.SemiBold);
         text.TextWrapping = TextWrapping.Wrap;
         text.VerticalAlignment = VerticalAlignment.Center;
-        var button = GxButton("Vérifier dans les paramètres", () => _host.GxOpenSettingsPage("maj"), accent: true);
+        var button = GxButton("Vérifier les mises à jour", () => _host.OpenUpdatePage(), accent: true);
         button.VerticalAlignment = VerticalAlignment.Center;
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition());

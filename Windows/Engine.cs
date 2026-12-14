@@ -324,6 +324,13 @@ public sealed class PlumeResourceHandler : ResourceRequestHandler
     readonly PlumeRequestHandler _owner;
     public PlumeResourceHandler(PlumeRequestHandler owner) => _owner = owner;
 
+    // Pages d'extension : appels vers les sites sans blocage CORS (voir ExtensionCors)
+    protected override IResourceHandler? GetResourceHandler(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request)
+    {
+        try { if (ExtensionCors.Applies(browser, request)) return new ExtensionCors.Handler(); } catch { }
+        return null;
+    }
+
     protected override CefReturnValue OnBeforeResourceLoad(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request, IRequestCallback callback)
     {
         try

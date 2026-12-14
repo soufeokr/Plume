@@ -230,6 +230,38 @@ public static class ExtensionHost
         return b;
     }
 
+    // ───────── Documents hors écran (chrome.offscreen) ─────────
+
+    static readonly Dictionary<string, ChromiumWebBrowser> Offscreens = new();
+
+    /// <summary>chrome.offscreen.createDocument : une page cachée de l'extension, qui reçoit les messages comme les autres.</summary>
+    static void CreateOffscreen(ChromeExtension ext, string? relative)
+    {
+        if (_layer == null || string.IsNullOrEmpty(relative) || Offscreens.ContainsKey(ext.Id)) return;
+        var url = PageUrl(ext, relative);
+        if (url == null) { ChromeExtensions.Log($"[{ext.Id}] page hors écran introuvable : {relative}"); return; }
+        var b = CreateExtensionBrowser(ext, "offscreen", url);
+        b.Width = b.Height = 4;
+        b.IsHitTestVisible = false;
+        var id = ext.Id;
+        b.JavascriptMessageReceived += (_, e) => Receive(b, e.Frame, e.Message, null, id);
+        PageOwners[b] = id;
+        _layer.Children.Add(b);
+        Offscreens[id] = b;
+        ChromeExtensions.Log($"[{id}] page hors écran : {url}");
+    }
+
+    static void CloseOffscreen(string extId)
+    {
+        if (!Offscreens.Remove(extId, out var b)) return;
+        PageOwners.Remove(b);
+        _layer?.Children.Remove(b);
+        try { b.Dispose(); } catch { }
+    }
+
+    /// <summary>Navigateur appartenant à une extension (arrière-plan, popup, hors écran) ?</summary>
+    public static bool IsExtensionBrowser(IBrowser? browser) => browser != null && PageBrowsers.ContainsKey(browser.Identifier);
+
     // ───────── Fenêtre d'action (popup) et options ─────────
 
     static Popup? _popup;
@@ -487,6 +519,9 @@ public static class ExtensionHost
                 Ok(1);
                 break;
             }
+            case "offscreen.create": Ok(null); CreateOffscreen(ext, Arg(0).ValueKind == JsonValueKind.String ? Arg(0).GetString() : null); break;
+            case "offscreen.close": Ok(null); CloseOffscreen(extId); break;
+            case "offscreen.has": Ok(Offscreens.ContainsKey(extId)); break;
             case "popup.size":
                 if (_popup?.Child is Border { Child: ChromiumWebBrowser pv } && pv == source)
                 {

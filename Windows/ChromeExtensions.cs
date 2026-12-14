@@ -66,8 +66,12 @@ public static class ChromeExtensions
 
     // Client dédié : IPv4 d'abord, puis IPv6 (sans « happy eyeballs », un IPv6 en panne fait attendre ~20 s par essai),
     // décompression automatique ; pas de délai global (on suit l'avancement nous-mêmes)
-    static readonly HttpClient Http = new(new System.Net.Http.SocketsHttpHandler
+    static readonly HttpClient Http = new(NewHandler()) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
+
+    /// <summary>Connexions directes (IPv4 d'abord), décompression automatique, sans cookies gérés par .NET.</summary>
+    internal static System.Net.Http.SocketsHttpHandler NewHandler() => new()
     {
+        UseCookies = false,
         AutomaticDecompression = System.Net.DecompressionMethods.All,
         ConnectTimeout = TimeSpan.FromSeconds(20),
         ConnectCallback = async (ctx, ct) =>
@@ -88,7 +92,7 @@ public static class ChromeExtensions
             }
             throw last ?? new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.HostNotFound);
         },
-    }) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
+    };
 
     static readonly HashSet<string> Installing = new();
     static readonly object LogLock = new();

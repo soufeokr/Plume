@@ -541,6 +541,24 @@ public partial class BrowserTab
         Changed?.Invoke(this);
     }
 
+    int _blockedPending, _blockedPosted;
+
+    /// <summary>
+    /// Ressource bloquée (fil du moteur). On compte sans déranger l'interface, et on la met à jour au plus
+    /// toutes les 250 ms : une page chargée de pubs n'envoie plus des centaines de rafraîchissements.
+    /// </summary>
+    void OnBlocked()
+    {
+        Interlocked.Increment(ref _blockedPending);
+        if (Interlocked.Exchange(ref _blockedPosted, 1) == 1) return;
+        _ = Task.Delay(250).ContinueWith(_ => Engine.OnUi(() =>
+        {
+            Interlocked.Exchange(ref _blockedPosted, 0);
+            BlockedCount += Interlocked.Exchange(ref _blockedPending, 0);
+            Changed?.Invoke(this);
+        }));
+    }
+
     /// <summary>Crée la page (moteur Chromium) de l'onglet. Elle charge l'adresse en attente une fois prête.</summary>
     public void CreateBrowser()
     {
@@ -559,7 +577,7 @@ public partial class BrowserTab
         var requests = new PlumeRequestHandler
         {
             BeforeBrowse = OnBeforeBrowse,
-            Blocked = () => Engine.OnUi(() => { BlockedCount++; Changed?.Invoke(this); }),
+            Blocked = OnBlocked,
             Crashed = () => Engine.OnUi(() => { IsLoading = false; UpdateIcon(); Changed?.Invoke(this); }),
         };
         b.RequestHandler = requests;

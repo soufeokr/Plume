@@ -129,6 +129,22 @@ public partial class MainWindow
         ShowBattery();
         parent.Children.Insert(parent.Children.IndexOf(_easySetupButton), battery);
 
+        // Téléchargements dans la barre d'outils, dès qu'il y en a (Opera GX)
+        if (BrowserTab.Horizontal)
+        {
+            var dl = new Button { Content = Ui.Icon("I_Download"), ToolTip = "Téléchargements (Ctrl+J)", Visibility = Visibility.Collapsed };
+            dl.SetResourceReference(StyleProperty, "ToolButton");
+            dl.Click += (_, _) => ToggleFlyout("downloads");
+            void ShowDl()
+            {
+                dl.Visibility = _downloads.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                dl.Tag = _downloads.ActiveCount > 0 ? "on" : null;
+            }
+            _downloads.Changed += () => Dispatcher.BeginInvoke(new Action(ShowDl));
+            _downloads.Items.CollectionChanged += (_, _) => Dispatcher.BeginInvoke(new Action(ShowDl));
+            parent.Children.Insert(parent.Children.IndexOf(_easySetupButton), dl);
+        }
+
         var snapshot = new Button { Content = Ui.Icon("I_Camera"), ToolTip = "Capture de la page (Ctrl+Maj+S)" };
         snapshot.SetResourceReference(StyleProperty, "ToolButton");
         snapshot.Click += (_, _) => _ = TakeSnapshot();
@@ -156,6 +172,7 @@ public partial class MainWindow
 
     internal void GxToggleFavoritesBar() => ToggleFavoritesBar();
     internal void GxToggleFlyout(string key) => ToggleFlyout(key);
+    internal void FocusActivePage() { if (_active != null) _active.FocusPage(); else Focus(); }
     internal Task GxOpenUrlTab(string url) => NewTab(url);
 
     /// <summary>« Mise à jour et récupération » : page à part, comme dans Opera GX.</summary>

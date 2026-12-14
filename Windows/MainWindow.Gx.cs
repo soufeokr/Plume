@@ -37,6 +37,10 @@ public partial class MainWindow
         // Clic ailleurs (page, barres…) : les panneaux non épinglés se rangent, comme dans Opera GX
         PreviewMouseDown += (_, e) =>
         {
+            // Clic dans une liste déroulante, un menu ou une infobulle (fenêtres à part) : ce n'est pas « ailleurs »
+            DependencyObject? d = e.OriginalSource as DependencyObject;
+            while (d != null && d is not System.Windows.Media.Visual) d = LogicalTreeHelper.GetParent(d);
+            if (d is System.Windows.Media.Visual v && PresentationSource.FromVisual(v)?.RootVisual != this) return;
             foreach (var fly in _flyouts.Values.ToList())
                 if (fly.IsVisible && !fly.IsPinned && !fly.Contains(e.OriginalSource as DependencyObject)) fly.Hide();
         };

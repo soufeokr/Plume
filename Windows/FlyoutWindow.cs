@@ -212,8 +212,11 @@ public class FlyoutWindow : Border
             _slide.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(from, 0, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease });
             BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(120)));
         }
+        _focusBefore = Keyboard.FocusedElement as IInputElement;
         if (ShowActivated) Activate();
     }
+
+    IInputElement? _focusBefore;
 
     /// <summary>Range le panneau ; le clavier revient à la page si c'est lui qui l'avait.</summary>
     public void Hide()
@@ -221,7 +224,10 @@ public class FlyoutWindow : Border
         if (!IsVisible) return;
         bool hadFocus = IsKeyboardFocusWithin;
         Visibility = Visibility.Collapsed;
-        if (hadFocus) _owner.Focus();
+        if (!hadFocus) return;
+        // Le clavier revient où il était (la page, la barre d'adresse…), sinon à la page de l'onglet actif
+        if (_focusBefore is UIElement { IsVisible: true } before && !Contains(before as DependencyObject)) Keyboard.Focus(before);
+        else (_owner as MainWindow)?.FocusActivePage();
     }
 
     /// <summary>Donne le clavier au panneau (premier champ s'il y en a un, sinon le panneau lui-même).</summary>

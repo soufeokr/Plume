@@ -34,9 +34,12 @@ public partial class MainWindow
 
         if (_gxSidebar == null)
         {
-            _gxSidebar = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
-            DockPanel.SetDock(_gxSidebar, Dock.Top);
-            TabPanel.Children.Insert(0, _gxSidebar);
+            // Les pavés sont centrés verticalement entre le haut et « GX / ••• », comme dans Opera GX
+            _gxSidebar = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var host = new Border { Child = _gxSidebar };
+            DockPanel.SetDock(host, Dock.Top);
+            TabPanel.Children.Insert(0, host);
+            TabPanel.SizeChanged += (_, _) => host.Height = Math.Max(0, TabPanel.ActualHeight - 80);
             ThemeManager.Changed += ArrangeGxSidebar;
         }
         // Les traits de séparation de l'ancienne barre ne servent plus : les pavés séparent les groupes
@@ -53,13 +56,15 @@ public partial class MainWindow
             new UIElement?[] { _workspaceStrip },
             new UIElement?[] { ControlButton, CleanerButton, shaders, _modsButton },
             new UIElement?[] { _panelStrip, Tool("bookmarks") },
-            new UIElement?[] { MusicButton, DownloadsButton, Tool("history"), Tool("extensions"), _sidebarSettings },
+            new UIElement?[] { MusicButton, Tool("history"), Tool("extensions"), _sidebarSettings },
         };
 
         // Détache tout, puis reconstruit les pavés
         foreach (var group in groups)
             foreach (var e in group)
                 if (e is FrameworkElement fe) Detach(fe);
+        // Téléchargements : dans la barre d'outils (comme Opera GX), plus dans la barre latérale
+        DownloadsButton.Visibility = Visibility.Collapsed;
         _gxSidebar.Children.Clear();
         foreach (var group in groups)
         {

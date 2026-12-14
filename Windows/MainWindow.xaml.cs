@@ -669,6 +669,13 @@ public partial class MainWindow : Window
 
         if (_cycler != null && key == Key.Escape) { CloseCycler(false); e.Handled = true; return; }
 
+        // Clavier dans un panneau (WhatsApp, Discord…) : ses raccourcis restent à lui, pas à l'onglet actif
+        if (Keyboard.FocusedElement is DependencyObject focused && _flyouts.Values.Any(f => f.IsVisible && f.Contains(focused)))
+        {
+            if (IsPanicKey(key) && App.Settings.PanicButton) { TogglePanic(); e.Handled = true; }
+            return;
+        }
+
         var ch = ctrl ? KeyChar(key) : '\0';
 
         bool handled = true;

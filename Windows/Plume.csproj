@@ -40,6 +40,7 @@
     <!-- Logo : icône de la fenêtre et symbole de la barre latérale (sources dans ../logo) -->
     <Resource Include="Plume.ico" />
     <Resource Include="logo-mark.png" />
+    <Resource Include="Fonts\*.ttf" />
   </ItemGroup>
 
   <ItemGroup>

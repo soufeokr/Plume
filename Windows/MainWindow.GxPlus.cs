@@ -155,6 +155,15 @@ public partial class MainWindow
     }
 
     internal void GxToggleFavoritesBar() => ToggleFavoritesBar();
+    internal void GxToggleFlyout(string key) => ToggleFlyout(key);
+    internal void GxOpenAndroid() => OpenAndroidPopup();
+
+    /// <summary>Ouvre l'onglet Paramètres, éventuellement sur une rubrique (« fonctionnalites », « confidentialite »…).</summary>
+    internal void GxOpenSettingsPage(string? page = null)
+    {
+        OpenSettings();
+        if (page != null) Dispatcher.BeginInvoke(new Action(() => _settingsWindow?.ShowPage(page)));
+    }
     internal void GxOpenEasySetup() => ShowFlyout("easysetup");
 
     /// <summary>Clair, Sombre, ou Auto (comme le thème des applications de Windows).</summary>

@@ -30,6 +30,21 @@ public class EasySetupPanel : ScrollViewer
         ("#33121A", "Bordeaux"), ("#2B1E0E", "Brun"), ("#1F1F24", "Graphite"), ("#0A0A0C", "Noir"),
     };
 
+    /// <summary>Sections à afficher (null = tout le panneau Configuration facile).</summary>
+    readonly string[]? _only;
+
+    /// <summary>
+    /// Une partie seulement (« theme », « wallpaper », « appearance »), sans défilement propre :
+    /// c'est ainsi que la rubrique Apparence de la page Paramètres reprend ces réglages, comme dans Opera GX.
+    /// </summary>
+    public EasySetupPanel(MainWindow host, params string[] only) : this(host)
+    {
+        _only = only;
+        VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+        _stack.Margin = new Thickness(0);
+        Build();
+    }
+
     public EasySetupPanel(MainWindow host)
     {
         _host = host;
@@ -43,6 +58,21 @@ public class EasySetupPanel : ScrollViewer
     public void Build()
     {
         _stack.Children.Clear();
+        if (_only != null)
+        {
+            foreach (var part in _only)
+                switch (part)
+                {
+                    case "theme": BuildTheme(); break;
+                    case "wallpaper": BuildWallpaper(); break;
+                    case "appearance": BuildAppearance(); break;
+                    case "layout": BuildLayout(); break;
+                    case "sounds": BuildSounds(); break;
+                    case "shaders": BuildShaders(); break;
+                    case "mods": BuildMods(); break;
+                }
+            return;
+        }
         BuildPresets();
         BuildTheme();
         BuildWallpaper();
@@ -63,14 +93,11 @@ public class EasySetupPanel : ScrollViewer
 
     // ───────── Éléments communs ─────────
 
+    /// <summary>Titre de section comme dans Opera GX (capitales, police anguleuse, sans icône).</summary>
     void Section(string title, string iconKey)
     {
-        var icon = Ui.Icon(iconKey, "IcoSm");
-        icon.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "Accent");
-        icon.Margin = new Thickness(0, 0, 8, 0);
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 20, 0, 10) };
-        row.Children.Add(icon);
-        row.Children.Add(Ui.Text(title.ToUpperInvariant(), 13, "TextMain", head: true, weight: FontWeights.Bold));
+        var row = GxShell.GroupHeader(title);
+        row.Margin = new Thickness(0, 30, 0, 10);
         _stack.Children.Add(row);
     }
 
@@ -142,7 +169,6 @@ public class EasySetupPanel : ScrollViewer
     /// <summary>Titre de section en capitales, avec à droite « mélanger » et « Afficher tout » (facultatifs).</summary>
     void Header(string title, Action? shuffle = null, Action? showAll = null, bool expanded = false, UIElement? extra = null)
     {
-        var row = new DockPanel { Margin = new Thickness(0, 22, 0, 8) };
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         if (extra != null) right.Children.Add(extra);
         if (shuffle != null)
@@ -151,20 +177,10 @@ public class EasySetupPanel : ScrollViewer
             b.Margin = new Thickness(0, 0, 10, 0);
             right.Children.Add(b);
         }
-        if (showAll != null)
-        {
-            var link = new TextBlock
-            {
-                Text = expanded ? "Afficher moins" : "Afficher tout", FontSize = 13, TextDecorations = TextDecorations.Underline,
-                Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center,
-            };
-            link.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
-            link.MouseLeftButtonUp += (_, _) => showAll();
-            right.Children.Add(link);
-        }
-        DockPanel.SetDock(right, Dock.Right);
-        row.Children.Add(right);
-        row.Children.Add(Ui.Text(title.ToUpperInvariant(), 12, "TextDim", head: true, weight: FontWeights.SemiBold));
+        // Flèche « ⟶ » d'Opera GX : afficher tout (et revenir)
+        if (showAll != null) right.Children.Add(GxShell.Arrow(expanded ? "Afficher moins" : "Afficher tout", showAll));
+        var row = GxShell.GroupHeader(title, right);
+        if (_stack.Children.Count == 0) row.Margin = new Thickness(0, _only != null ? 0 : 14, 0, 12);
         _stack.Children.Add(row);
     }
 

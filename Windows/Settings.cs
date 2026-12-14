@@ -278,6 +278,7 @@ public class Settings
 
     public void Save()
     {
+        if (App.SkipSettingsSave) return; // réinitialisation en cours : le fichier neuf ne doit pas être réécrit
         try
         {
             Directory.CreateDirectory(Folder);

@@ -13,16 +13,22 @@ using System.Threading.Tasks;
 namespace Plume;
 
 /// <summary>
-/// Page Paramètres, ouverte dans un onglet comme sur Opera GX : menu à gauche, recherche, réglages par sections.
+/// Page Paramètres, copie de celle d'Opera GX : barre du haut (MODS … EXTENSIONS, PARAMÈTRES au centre en grand),
+/// menu à gauche dans une carte (mêmes rubriques, même ordre, mêmes icônes), recherche « Rechercher un paramètre »,
+/// réglages en groupes (« THÈMES », « FONDS D'ÉCRAN »…) dans une colonne centrale, défilement doux.
 /// Chaque changement est enregistré et appliqué tout de suite, sans bouton « Valider ».
 /// </summary>
 public class SettingsWindow : Border
 {
     readonly MainWindow _main;
-    readonly StackPanel _nav = new() { Margin = new Thickness(10, 4, 10, 10) };
-    readonly StackPanel _page = new() { Margin = new Thickness(32, 0, 32, 48), MaxWidth = 780 };
+    readonly StackPanel _nav = new() { Margin = new Thickness(16, 16, 16, 16) };
+    readonly StackPanel _page = new() { Margin = new Thickness(0, 0, 0, 80) };
     readonly ScrollViewer _scroll;
-    readonly List<(Button button, FrameworkElement section)> _sections = new();
+    readonly TextBox _search = new() { VerticalContentAlignment = VerticalAlignment.Center };
+    readonly Dictionary<string, StackPanel> _pages = new();
+    readonly Dictionary<string, Border> _navItems = new();
+    string _current = "apparence";
+    string _target = "apparence";
     int _chipGroup;
 
     static readonly (string Name, string Url)[] SearchEngines =
@@ -36,70 +42,195 @@ public class SettingsWindow : Border
         ("Bing", "https://www.bing.com/search?q="),
     };
 
+    /// <summary>Rubriques du menu de gauche, dans l'ordre d'Opera GX ("" = trait de séparation).</summary>
+    static readonly (string Id, string Label, string Icon, bool External)[] NavItems =
+    {
+        ("apparence", "Apparence", "\uE771", false),
+        ("fonctionnalites", "Fonctionnalités", "GX", false),
+        ("synchro", "Synchronisation", "\uE895", false),
+        ("earlybird", "Early Bird", "\uE709", false),
+        ("video", "Vidéo", "\uE714", false),
+        ("ai", "Opera AI", "\uE945", false),
+        ("maison", "Maison connectée", "\uE80F", false),
+        ("", "", "", false),
+        ("motsdepasse", "Saisie automatique et mots de passe", "\uE8D7", false),
+        ("vpn", "VPN", "\uE774", false),
+        ("confidentialite", "Confidentialité et sécurité", "\uE72E", false),
+        ("moteur", "Moteur de recherche", "\uE721", false),
+        ("navdefaut", "Navigateur par défaut", "\uE737", false),
+        ("demarrage", "Au démarrage", "\uE7E8", false),
+        ("", "", "", false),
+        ("langues", "Langues", "\uE8C1", false),
+        ("telechargements", "Téléchargements", "\uE896", false),
+        ("accessibilite", "Accessibilité", "\uE776", false),
+        ("systeme", "Système", "\uE770", false),
+        ("reset", "Réinitialiser les paramètres", "\uE72C", false),
+        ("", "", "", false),
+        ("maj", "Mise à jour et récupération", "\uE895", true),
+        ("apropos", "À propos de Plume", "\uE946", true),
+    };
+
     public SettingsWindow(MainWindow main)
     {
         _main = main;
+        GxShell.ApplyPalette(this);
         SetResourceReference(BackgroundProperty, "BgDeep");
         SetResourceReference(TextElement.ForegroundProperty, "TextMain");
         SetResourceReference(TextElement.FontFamilyProperty, "UiFont");
         Focusable = true;
 
-        _scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _page };
-        _scroll.ScrollChanged += (_, _) => HighlightSection();
+        _scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
+        GxShell.SmoothScroll(_scroll);
         Child = BuildLayout();
         Build();
 
-        Loaded += (_, _) => ThemeManager.Changed += Refresh;
-        Unloaded += (_, _) => ThemeManager.Changed -= Refresh;
+        Loaded += (_, _) => ThemeManager.Changed += OnThemeChanged;
+        Unloaded += (_, _) => ThemeManager.Changed -= OnThemeChanged;
+    }
+
+    void OnThemeChanged()
+    {
+        GxShell.ApplyPalette(this);
+        Refresh();
     }
 
     UIElement BuildLayout()
     {
+        var root = new Grid();
+        root.Children.Add(new GxBackdrop());
+
         var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(230) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition());
-        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(46) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(140) });
         grid.RowDefinitions.Add(new RowDefinition());
+        root.Children.Add(grid);
 
-        // Titre
-        var title = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(20, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-        title.Children.Add(Glyph("", 16, "Accent"));
-        title.Children.Add(new TextBlock { Text = "Paramètres", FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(10, 0, 0, 0) });
-        grid.Children.Add(title);
+        // Barre du haut
+        var top = GxShell.TopNav("settings", id => GxShell.Open(_main, id));
+        top.Margin = new Thickness(0, 20, 0, 0);
+        grid.Children.Add(top);
 
-        // Recherche dans les paramètres (comme la page Paramètres d'Opera GX)
-        var searchIcon = Ui.Icon("I_Search", "IcoSm");
-        searchIcon.SetResourceReference(TextElement.ForegroundProperty, "TextDim");
-        searchIcon.Margin = new Thickness(10, 0, 8, 0);
-        var search = new TextBox { VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "Rechercher dans les paramètres" };
-        search.SetResourceReference(StyleProperty, "BareTextBox");
-        var hint = Ui.Text("Rechercher dans les paramètres", 13, "TextDim");
-        hint.IsHitTestVisible = false;
-        search.TextChanged += (_, _) => { hint.Visibility = search.Text == "" ? Visibility.Visible : Visibility.Collapsed; Filter(search.Text); };
-        var searchGrid = new Grid();
-        searchGrid.Children.Add(hint);
-        searchGrid.Children.Add(search);
-        var searchRow = new DockPanel();
-        DockPanel.SetDock(searchIcon, Dock.Left);
-        searchRow.Children.Add(searchIcon);
-        searchRow.Children.Add(searchGrid);
-        var searchFrame = new Border { Child = searchRow, Height = 32, Width = 360, CornerRadius = new CornerRadius(4), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(32, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-        searchFrame.SetResourceReference(Border.BackgroundProperty, "BgPanel");
-        Grid.SetColumn(searchFrame, 1);
-        grid.Children.Add(searchFrame);
-
-        // Menu
-        var navHost = new Border { BorderThickness = new Thickness(0, 0, 1, 0), Child = new ScrollViewer { Content = _nav, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
-        navHost.SetResourceReference(Border.BorderBrushProperty, "Border");
-        Grid.SetRow(navHost, 1);
-        grid.Children.Add(navHost);
-
-        // Réglages
+        // Colonne centrale (recherche + réglages), centrée sur la page comme dans Opera GX
+        var column = new StackPanel { Width = 790, HorizontalAlignment = HorizontalAlignment.Center };
+        column.Children.Add(SearchBox());
+        column.Children.Add(_page);
+        _scroll.Content = column;
         Grid.SetRow(_scroll, 1);
-        Grid.SetColumn(_scroll, 1);
         grid.Children.Add(_scroll);
 
-        return grid;
+        // Menu de gauche : une carte fixe, le contenu défile à côté
+        var navCard = new Border
+        {
+            Width = 300, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(108, 0, 0, 16), CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1),
+            Child = new ScrollViewer { Content = _nav, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false },
+        };
+        navCard.SetResourceReference(Border.BackgroundProperty, "GxNavCard");
+        navCard.SetResourceReference(Border.BorderBrushProperty, "Border");
+        Grid.SetRow(navCard, 1);
+        grid.Children.Add(navCard);
+
+        // Fenêtre étroite : la colonne se décale pour ne pas passer sous le menu
+        SizeChanged += (_, _) =>
+        {
+            column.HorizontalAlignment = HorizontalAlignment.Left;
+            column.Margin = new Thickness(Math.Max((ActualWidth - 790) / 2, 108 + 300 + 40), 0, 0, 0);
+            navCard.MaxHeight = Math.Max(200, ActualHeight - 140 - 16);
+        };
+        BuildNav();
+        return root;
+    }
+
+    /// <summary>« Rechercher un paramètre » : un champ sombre dans une carte, loupe à gauche.</summary>
+    FrameworkElement SearchBox()
+    {
+        var icon = Ui.Icon("I_Search", "IcoSm");
+        icon.SetResourceReference(TextElement.ForegroundProperty, "TextDim");
+        icon.Margin = new Thickness(10, 0, 6, 0);
+        icon.Width = 13; icon.Height = 13;
+        _search.SetResourceReference(StyleProperty, "BareTextBox");
+        _search.FontSize = 14;
+        var hint = Ui.Text("Rechercher un paramètre", 14, "TextDim");
+        hint.IsHitTestVisible = false;
+        hint.VerticalAlignment = VerticalAlignment.Center;
+        _search.TextChanged += (_, _) => { hint.Visibility = _search.Text == "" ? Visibility.Visible : Visibility.Collapsed; Filter(_search.Text); };
+        var field = new Grid();
+        field.Children.Add(hint);
+        field.Children.Add(_search);
+        var row = new DockPanel();
+        DockPanel.SetDock(icon, Dock.Left);
+        row.Children.Add(icon);
+        row.Children.Add(field);
+        var inner = new Border { Child = row, Height = 32, CornerRadius = new CornerRadius(2) };
+        inner.SetResourceReference(Border.BackgroundProperty, "BgInput");
+        var outer = new Border { Child = inner, Padding = new Thickness(7), CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 14) };
+        outer.SetResourceReference(Border.BackgroundProperty, "GxCard");
+        outer.SetResourceReference(Border.BorderBrushProperty, "Border");
+        return outer;
+    }
+
+    void BuildNav()
+    {
+        _nav.Children.Clear();
+        _navItems.Clear();
+        foreach (var (id, label, icon, external) in NavItems)
+        {
+            if (id == "")
+            {
+                var sep = new Border { Height = 1, Margin = new Thickness(10, 6, 10, 6) };
+                sep.SetResourceReference(Border.BackgroundProperty, "Border");
+                _nav.Children.Add(sep);
+                continue;
+            }
+            FrameworkElement glyph;
+            if (icon == "GX")
+            {
+                var gx = new TextBlock { Text = "GX", FontSize = 13, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
+                gx.SetResourceReference(TextBlock.FontFamilyProperty, "GxFont");
+                gx.SetResourceReference(TextBlock.ForegroundProperty, "TextMain");
+                glyph = gx;
+            }
+            else glyph = Glyph(icon, 16, "TextMain");
+            glyph.Width = 22;
+            glyph.HorizontalAlignment = HorizontalAlignment.Center;
+            var text = new TextBlock
+            {
+                Text = label.ToUpperInvariant(), FontSize = 11.5, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0), LineHeight = 13,
+            };
+            text.SetResourceReference(TextBlock.FontFamilyProperty, "GxFont");
+            text.SetResourceReference(TextBlock.ForegroundProperty, "TextMain");
+            var dock = new DockPanel();
+            DockPanel.SetDock(glyph, Dock.Left);
+            dock.Children.Add(glyph);
+            if (external)
+            {
+                var ext = Glyph("\uE8A7", 13, "TextMain");
+                DockPanel.SetDock(ext, Dock.Right);
+                dock.Children.Add(ext);
+            }
+            dock.Children.Add(text);
+            var item = new Border { Child = dock, Padding = new Thickness(8, 0, 10, 0), MinHeight = 40, CornerRadius = new CornerRadius(3), Cursor = Cursors.Hand, Background = Brushes.Transparent };
+            var target = id;
+            item.MouseEnter += (_, _) => { if (_current != target) item.SetResourceReference(Border.BackgroundProperty, "GxNavSelected"); item.Opacity = _current == target ? 1 : 0.85; };
+            item.MouseLeave += (_, _) => { item.Opacity = 1; if (_current != target) item.Background = Brushes.Transparent; };
+            item.MouseLeftButtonUp += (_, _) => { GxSounds.Play("CLICK"); _search.Text = ""; ShowPage(target); };
+            _navItems[id] = item;
+            _nav.Children.Add(item);
+        }
+    }
+
+    /// <summary>Affiche une rubrique (comme un clic dans le menu de gauche) et remonte en haut.</summary>
+    public void ShowPage(string id)
+    {
+        if (!_pages.ContainsKey(id)) return;
+        _current = id;
+        foreach (var (key, page) in _pages) page.Visibility = key == id ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var (key, item) in _navItems)
+        {
+            if (key == id) item.SetResourceReference(Border.BackgroundProperty, "GxNavSelected");
+            else item.Background = Brushes.Transparent;
+        }
+        _scroll.ScrollToVerticalOffset(0);
     }
 
     /// <summary>Reconstruit la page (après un changement fait ailleurs, ou de thème), sans perdre la position.</summary>
@@ -107,20 +238,31 @@ public class SettingsWindow : Border
     {
         var offset = _scroll.VerticalOffset;
         Build();
+        if (_search.Text != "") Filter(_search.Text);
         _scroll.UpdateLayout();
         _scroll.ScrollToVerticalOffset(offset);
     }
 
-    /// <summary>Recherche : seules les sections qui contiennent le texte restent affichées.</summary>
+    /// <summary>
+    /// Recherche : comme dans Opera GX, elle porte sur toutes les rubriques ; seuls les groupes qui contiennent
+    /// le texte restent affichés.
+    /// </summary>
     void Filter(string text)
     {
         text = text.Trim();
-        foreach (var (button, section) in _sections)
+        if (text == "") { ShowPage(_current); foreach (var page in _pages.Values) foreach (UIElement g in page.Children) g.Visibility = Visibility.Visible; return; }
+        foreach (var (key, page) in _pages)
         {
-            bool show = text == "" || TextOf(section).Contains(text, StringComparison.CurrentCultureIgnoreCase);
-            section.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-            button.Visibility = section.Visibility;
+            bool any = false;
+            foreach (UIElement group in page.Children)
+            {
+                bool show = TextOf(group).Contains(text, StringComparison.CurrentCultureIgnoreCase);
+                group.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                any |= show;
+            }
+            page.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
         }
+        foreach (var item in _navItems.Values) item.Background = Brushes.Transparent;
     }
 
     static string TextOf(DependencyObject root)
@@ -140,9 +282,18 @@ public class SettingsWindow : Border
     void Build()
     {
         _page.Children.Clear();
-        _nav.Children.Clear();
-        _sections.Clear();
+        _pages.Clear();
+        foreach (var (id, _, _, _) in NavItems)
+            if (id != "" && !_pages.ContainsKey(id))
+            {
+                var page = new StackPanel();
+                _pages[id] = page;
+                _page.Children.Add(page);
+            }
         var s = App.Settings;
+
+        // ───────── Apparence : Thèmes, Fonds d'écran, Apparence — les mêmes réglages que la Configuration facile ─────────
+        _pages["apparence"].Children.Add(new EasySetupPanel(_main, "theme", "wallpaper", "appearance"));
 
         // ───────── Démarrage ─────────
         var homeInput = Input(s.HomeUrl, "https://exemple.com", text =>
@@ -155,7 +306,7 @@ public class SettingsWindow : Border
         });
         homeInput.Visibility = s.HomeUrl == "" ? Visibility.Collapsed : Visibility.Visible;
 
-        Section("", "Démarrage",
+        Section("demarrage", "Au démarrage",
             Card(
                 Row("Au démarrage", null, Chips(new[] { ("restore", "Rouvrir les onglets de la dernière fois"), ("home", "Ouvrir la page d'accueil") },
                     s.RestoreSession ? "restore" : "home", key => { s.RestoreSession = key == "restore"; s.Save(); }), stacked: true),
@@ -181,7 +332,7 @@ public class SettingsWindow : Border
         });
         searchInput.Visibility = known ? Visibility.Collapsed : Visibility.Visible;
 
-        Section("", "Recherche",
+        Section("moteur", "Moteur de recherche",
             Card(Row("Moteur de recherche", "Utilisé par la barre d'adresse et la page de nouvel onglet.",
                 Stack(Chips(SearchEngines.Select(e => (e.Url, e.Name)).Append(("custom", "Autre…")).ToArray(),
                     known ? s.SearchUrl : "custom", key =>
@@ -194,12 +345,8 @@ public class SettingsWindow : Border
                     }), searchInput), stacked: true)));
 
         // ───────── Apparence ─────────
-        var themes = new WrapPanel { Margin = new Thickness(-3, 0, 0, 0) };
-        _main.FillThemeCards(themes);
-
-        Section("", "Apparence",
+        Section("apparence", "Onglets et pages",
             Card(
-                Row("Thème", "Couleurs de Plume, de son logo et de la page de nouvel onglet.", themes, stacked: true),
                 Row("Position des onglets", "En haut comme Opera GX (la barre de gauche garde les outils), ou à gauche comme Brave. Après redémarrage de Plume.",
                     Chips(new[] { ("top", "En haut"), ("left", "À gauche") },
                         s.TabsOnTop ? "top" : "left", key => { s.TabsOnTop = key == "top"; s.Save(); }), stacked: true),
@@ -218,7 +365,7 @@ public class SettingsWindow : Border
 
         // ───────── Page de démarrage (comme Opera GX : Paramètres → Page de démarrage) ─────────
         void Start() { s.Save(); StartPage.WriteConfig(); _main.RefreshStartPages(); }
-        Section("", "Page de démarrage",
+        Section("apparence", "Page de démarrage",
             Card(
                 Row("Fond d'écran", "Fond animé « Vagues GX », d'autres fonds, ou ton image : Configuration facile → Fonds d'écran.",
                     Switch(s.ShowWallpaper, on => { s.ShowWallpaper = on; Start(); })),
@@ -242,7 +389,7 @@ public class SettingsWindow : Border
             s.Save();
             return null;
         });
-        Section("", "Opera GX",
+        Section("fonctionnalites", "Fonctions GX",
             Card(
                 Row("Panic Button", "Une touche coupe le son, met les vidéos en pause et cache tous les onglets derrière un site sage. La même touche ramène tout.",
                     Switch(s.PanicButton, on => { s.PanicButton = on; s.Save(); })),
@@ -286,7 +433,7 @@ public class SettingsWindow : Border
         }
         volumes.Add(Row("Musique d'ambiance", "Une musique calme qui s'intensifie quand tu cliques et tapes (Configuration facile → Sons et musique).",
             Switch(s.BackgroundMusic, on => { s.BackgroundMusic = on; s.Save(); BackgroundMusic.Apply(); })));
-        Section("", "Sons du navigateur", Card(volumes.ToArray()));
+        Section("fonctionnalites", "Sons du navigateur", Card(volumes.ToArray()));
 
         // ───────── Téléchargements ─────────
         var folderText = Dim(s.DownloadFolder == "" ? "Dossier Téléchargements de Windows" : s.DownloadFolder);
@@ -303,7 +450,7 @@ public class SettingsWindow : Border
         var folderButtons = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
         folderButtons.Children.Add(change);
         folderButtons.Children.Add(reset);
-        Section("", "Téléchargements",
+        Section("telechargements", "Téléchargements",
             Card(
                 Row("Emplacement", null, Stack(folderText, folderButtons), stacked: true),
                 Row("Demander où enregistrer chaque fichier", null, Switch(s.AskWhereToSave, on => { s.AskWhereToSave = on; s.Save(); }))));
@@ -345,10 +492,10 @@ public class SettingsWindow : Border
         privacy.Add(Row("Tout effacer à la fermeture de Plume", "Historique, cookies et cache. Les onglets ouverts ne sont pas gardés non plus.",
             Switch(s.ClearDataOnExit, on => { s.ClearDataOnExit = on; s.Save(); })));
 
-        Section("", "Confidentialité et sécurité", Card(privacy.ToArray()));
+        Section("confidentialite", "Confidentialité et sécurité", Card(privacy.ToArray()));
 
         // ───────── Performances ─────────
-        Section("", "Performances",
+        Section("systeme", "Performances",
             Card(Row("Mettre en veille les onglets inactifs", "Un onglet caché depuis ce temps libère la mémoire et le processeur. Il reprend dès que tu l'ouvres.",
                 Chips(new[] { ("0", "Jamais"), ("1", "1 min"), ("5", "5 min"), ("15", "15 min"), ("30", "30 min"), ("60", "1 heure") },
                     s.SuspendTabsAfterMinutes.ToString(), key => { s.SuspendTabsAfterMinutes = int.Parse(key); s.Save(); }), stacked: true),
@@ -374,7 +521,7 @@ public class SettingsWindow : Border
             };
             messengers.Children.Add(box);
         }
-        Section("", "Barre latérale",
+        Section("apparence", "Barre latérale",
             Card(
                 Row("Service du Music Player", "Icône ♪ de la barre latérale (Ctrl+Maj+M). Survole-la pour les commandes rapides. Les touches multimédia du clavier le pilotent aussi.",
                     Chips(services, s.PlayerService, key => _main.SwitchMusicService(key)), stacked: true),
@@ -436,7 +583,7 @@ public class SettingsWindow : Border
             Updater.SetToken(text);
             return null;
         });
-        Section("", "Mises à jour",
+        Section("maj", "Mise à jour",
             Card(
                 Row("Mettre à jour Plume", null, Stack(updateStatus, updateButton!), stacked: true),
                 Row("Jeton GitHub (facultatif)",
@@ -445,7 +592,7 @@ public class SettingsWindow : Border
 
         // ───────── À propos ─────────
         var version = typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "?";
-        Section("", "À propos",
+        Section("apropos", "À propos",
             Card(
                 Row("Version de Plume", null, Dim(version.Split('+')[0])),
                 Row("Moteur", "Chromium embarqué (CEF), comme Opera GX. Tous ses processus s'appellent Plume dans le Gestionnaire des tâches.",
@@ -464,74 +611,86 @@ public class SettingsWindow : Border
                 Row("Dossier des données", "Favoris, session, réglages et données des sites.",
                     Action("Ouvrir", () => OpenInExplorer(Settings.Folder)))));
 
-        HighlightSection();
+        BuildOtherPages(s);
+        ShowPage(_current);
+    }
+
+    /// <summary>Rubriques d'Opera GX sans réglage propre dans Plume : on dit ce qu'il en est, et où trouver l'équivalent.</summary>
+    void BuildOtherPages(Settings s)
+    {
+        Section("synchro", "Synchronisation",
+            Card(Row("Plume sur Android", "Plume n'a pas de compte en ligne : rien n'est envoyé sur un serveur. Pour avoir Plume sur ton téléphone, installe l'appli Android depuis ton PC.",
+                Action("Plume sur Android…", () => _main.GxOpenAndroid()))));
+        Section("earlybird", "Early Bird",
+            Card(Row("Versions en avant-première", "Plume n'a qu'un canal : chaque version est publiée dès qu'elle est prête. Mise à jour et récupération, en bas du menu, l'installe.",
+                Action("Mise à jour…", () => ShowPage("maj")))));
+        Section("video", "Vidéo",
+            Card(Row("Video Popout", "Un bouton en haut des vidéos les détache dans une fenêtre flottante, toujours au-dessus, que tu peux déplacer et redimensionner.",
+                    Switch(s.VideoPopout, on => { s.VideoPopout = on; s.Save(); })),
+                Row("Pause automatique du Music Player", "Le Music Player se met en pause quand une vidéo ou un son joue dans un onglet, puis reprend.",
+                    Switch(s.PlayerAutoPause, on => { s.PlayerAutoPause = on; s.Save(); }))));
+        Unavailable("ai", "Opera AI", "Les assistants d'Opera (Aria, ChatGPT intégré…) passent par les serveurs d'Opera : Plume ne les a pas. Tu peux ajouter ChatGPT ou un autre site en messagerie de la barre latérale, ou en tuile de la page de démarrage.");
+        Unavailable("maison", "Maison connectée", "Le pilotage d'objets connectés (et l'éclairage GX Lights) dépend des services d'Opera et des logiciels des fabricants : Plume ne l'a pas.");
+        Unavailable("motsdepasse", "Saisie automatique et mots de passe", "Plume n'enregistre pas de mots de passe. Les sites gardent ta connexion (cookies) tant que tu ne les effaces pas. Pour tes mots de passe, utilise un gestionnaire comme Bitwarden (application de bureau).");
+        Unavailable("vpn", "VPN", "Le VPN d'Opera passe par les serveurs d'Opera : Plume ne peut pas le proposer. Un VPN installé dans Windows protège aussi Plume.");
+        Section("navdefaut", "Navigateur par défaut",
+            Card(Row("Faire de Plume le navigateur par défaut", "Windows choisit le navigateur des liens dans ses Paramètres → Applications → Applications par défaut.",
+                Action("Ouvrir les paramètres de Windows", () =>
+                {
+                    try { Process.Start(new ProcessStartInfo("ms-settings:defaultapps") { UseShellExecute = true }); } catch { }
+                }))));
+        Section("demarrage", "Écran de démarrage",
+            Card(Row("Écran de démarrage animé", "Le logo animé à l'ouverture de Plume.", Switch(s.SplashScreen, on => { s.SplashScreen = on; s.Save(); }))));
+        Unavailable("langues", "Langues", "Plume est en français. La langue demandée aux sites suit celle de Windows.");
+        Section("accessibilite", "Accessibilité",
+            Card(Row("Zoom des pages", "Taille par défaut des pages. Ctrl++ et Ctrl+− changent le zoom d'un onglet ; Ctrl+0 revient à cette valeur.",
+                Chips(new[] { ("75", "75 %"), ("90", "90 %"), ("100", "100 %"), ("110", "110 %"), ("125", "125 %"), ("150", "150 %") },
+                    s.DefaultZoom.ToString(), key => { s.DefaultZoom = int.Parse(key); s.Save(); _main.UpdateToolbar(); }), stacked: true),
+                Row("Mode sombre forcé", "Assombrit même les sites sans version sombre (au prochain démarrage de Plume).",
+                    Switch(s.ForceDarkAllSites, on => { s.ForceDarkAllSites = on; s.Save(); }))));
+        Section("reset", "Réinitialiser les paramètres",
+            Card(Row("Rétablir les réglages d'origine", "Thème, page de démarrage, sons, barre latérale… reviennent comme à l'installation. Tes favoris, ton historique, tes onglets et tes connexions aux sites sont gardés. Plume redémarre.",
+                Action("Réinitialiser", () =>
+                {
+                    if (MessageBox.Show(Window.GetWindow(this)!, "Rétablir tous les réglages d'origine ? Favoris, historique, onglets et connexions sont gardés. Plume va redémarrer.",
+                            "Réinitialiser les paramètres", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
+                    var keep = App.Settings.SpeedDial;
+                    var fresh = new Settings { SpeedDial = keep };
+                    try { File.WriteAllText(Path.Combine(Settings.Folder, "settings.json"), System.Text.Json.JsonSerializer.Serialize(fresh)); } catch { return; }
+                    App.SkipSettingsSave = true;
+                    try { Updater.Restart(); } catch { } // attend la fermeture de cette instance avant de repartir
+                    _main.Close();
+                }))));
+    }
+
+    /// <summary>Rubrique d'Opera GX que Plume n'a pas : une carte qui l'explique (pour s'y retrouver comme dans GX).</summary>
+    void Unavailable(string page, string title, string text)
+    {
+        var t = Dim(text);
+        t.FontSize = 13.5;
+        Section(page, title, Card(new Border { Padding = new Thickness(26, 20, 26, 20), Child = t }));
     }
 
     // ───────── Éléments de la page ─────────
 
-    void Section(string glyph, string title, params UIElement[] content)
+    /// <summary>Un groupe de réglages (« THÈMES », « FONDS D'ÉCRAN »…) dans une rubrique du menu.</summary>
+    void Section(string page, string title, params UIElement[] content)
     {
-        var section = new StackPanel();
-        section.Children.Add(new TextBlock
-        {
-            Text = title, FontSize = 20, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 26, 0, 12),
-        });
-        foreach (var c in content) section.Children.Add(c);
-        _page.Children.Add(section);
-
-        var label = new StackPanel { Orientation = Orientation.Horizontal };
-        label.Children.Add(Glyph(glyph, 14, "TextDim"));
-        label.Children.Add(new TextBlock { Text = title, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
-        var button = new Button { Content = label, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 1, 0, 1) };
-        button.SetResourceReference(StyleProperty, "TextButton");
-        button.Click += (_, _) =>
-        {
-            var y = section.TransformToAncestor(_page).Transform(new Point(0, 0)).Y;
-            _scroll.ScrollToVerticalOffset(y);
-        };
-        _nav.Children.Add(button);
-        _sections.Add((button, section));
-    }
-
-    /// <summary>Met en avant, dans le menu, la section affichée.</summary>
-    void HighlightSection()
-    {
-        if (_sections.Count == 0) return;
-        var current = _sections[0];
-        if (_scroll.ScrollableHeight > 0 && _scroll.VerticalOffset >= _scroll.ScrollableHeight - 1) current = _sections[^1];
-        else
-        {
-            foreach (var entry in _sections)
-            {
-                if (!entry.section.IsLoaded) break;
-                var y = entry.section.TransformToAncestor(_page).Transform(new Point(0, 0)).Y;
-                if (y <= _scroll.VerticalOffset + 40) current = entry;
-            }
-        }
-        foreach (var (button, _) in _sections)
-        {
-            if (button == current.button) button.SetResourceReference(BackgroundProperty, "AccentSoft");
-            else button.Background = Brushes.Transparent;
-        }
+        if (!_pages.TryGetValue(page, out var target)) return;
+        var group = new StackPanel();
+        var header = GxShell.GroupHeader(title);
+        if (target.Children.Count == 0) header.Margin = new Thickness(0, 22, 0, 12);
+        group.Children.Add(header);
+        foreach (var c in content) group.Children.Add(c);
+        target.Children.Add(group);
     }
 
     static Border Card(params UIElement?[] rows)
     {
-        var stack = new StackPanel();
-        bool first = true;
-        foreach (var row in rows.Where(r => r != null))
-        {
-            if (!first)
-            {
-                var line = new Border { Height = 1, Margin = new Thickness(18, 0, 18, 0) };
-                line.SetResourceReference(Border.BackgroundProperty, "Border");
-                stack.Children.Add(line);
-            }
-            stack.Children.Add(row!);
-            first = false;
-        }
-        var card = new Border { CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), Child = stack, Margin = new Thickness(0, 0, 0, 4) };
-        card.SetResourceReference(Border.BackgroundProperty, "BgPanel");
+        var stack = new StackPanel { Margin = new Thickness(0, 6, 0, 6) };
+        foreach (var row in rows.Where(r => r != null)) stack.Children.Add(row!);
+        var card = new Border { CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1), Child = stack };
+        card.SetResourceReference(Border.BackgroundProperty, "GxCard");
         card.SetResourceReference(Border.BorderBrushProperty, "Border");
         return card;
     }
@@ -540,7 +699,7 @@ public class SettingsWindow : Border
     static FrameworkElement Row(string title, string? description, UIElement control, bool stacked = false)
     {
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        text.Children.Add(new TextBlock { Text = title, FontSize = 14, TextWrapping = TextWrapping.Wrap });
+        text.Children.Add(new TextBlock { Text = title, FontSize = 14.5, TextWrapping = TextWrapping.Wrap });
         if (description != null)
         {
             var d = Dim(description);
@@ -550,14 +709,14 @@ public class SettingsWindow : Border
 
         if (stacked)
         {
-            var panel = new StackPanel { Margin = new Thickness(18, 14, 18, 12) };
+            var panel = new StackPanel { Margin = new Thickness(26, 14, 26, 14) };
             panel.Children.Add(text);
             if (control is FrameworkElement fe) fe.Margin = new Thickness(0, 12, 0, 0);
             panel.Children.Add(control);
             return panel;
         }
 
-        var grid = new Grid { Margin = new Thickness(18, 14, 18, 14) };
+        var grid = new Grid { Margin = new Thickness(26, 13, 26, 13) };
         grid.ColumnDefinitions.Add(new ColumnDefinition());
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         if (control is FrameworkElement c) { c.Margin = new Thickness(24, 0, 0, 0); c.VerticalAlignment = VerticalAlignment.Center; }
@@ -596,23 +755,27 @@ public class SettingsWindow : Border
     static CheckBox Switch(bool value, Action<bool> changed)
     {
         var box = new CheckBox { IsChecked = value };
-        box.SetResourceReference(StyleProperty, "Switch");
+        box.SetResourceReference(StyleProperty, "GxToggle");
         box.Click += (_, _) => changed(box.IsChecked == true);
         return box;
     }
 
-    WrapPanel Chips((string key, string label)[] options, string current, Action<string> picked)
+    /// <summary>Choix unique en segments, comme « Clair | Auto | Sombre » d'Opera GX.</summary>
+    FrameworkElement Chips((string key, string label)[] options, string current, Action<string> picked)
     {
         var group = "chips" + _chipGroup++;
-        var panel = new WrapPanel();
+        var grid = new System.Windows.Controls.Primitives.UniformGrid { Rows = (options.Length + 5) / 6 };
         foreach (var (key, label) in options)
         {
-            var chip = new RadioButton { Content = label, GroupName = group, IsChecked = key == current };
-            chip.SetResourceReference(StyleProperty, "Chip");
-            chip.Checked += (_, _) => picked(key);
-            panel.Children.Add(chip);
+            var chip = new RadioButton { Content = label, GroupName = group, IsChecked = key == current, Height = 38, FontSize = 13.5 };
+            chip.SetResourceReference(StyleProperty, "GxSegment");
+            chip.Checked += (_, _) => { GxSounds.Play("SWITCH_TOGGLE"); picked(key); };
+            grid.Children.Add(chip);
         }
-        return panel;
+        var frame = new Border { Child = grid, CornerRadius = new CornerRadius(3), BorderThickness = new Thickness(1), Padding = new Thickness(1) };
+        frame.SetResourceReference(Border.BackgroundProperty, "BgInput");
+        frame.SetResourceReference(Border.BorderBrushProperty, "Border");
+        return frame;
     }
 
     /// <summary>Champ texte, validé avec Entrée ou en le quittant. commit renvoie un message d'erreur, ou null.</summary>
@@ -632,7 +795,7 @@ public class SettingsWindow : Border
         var frame = new Border
         {
             Height = 34, Width = 520, HorizontalAlignment = HorizontalAlignment.Left,
-            CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Child = inner,
+            CornerRadius = new CornerRadius(2), BorderThickness = new Thickness(1), Child = inner,
         };
         frame.SetResourceReference(Border.BackgroundProperty, "BgInput");
         frame.SetResourceReference(Border.BorderBrushProperty, "Border");

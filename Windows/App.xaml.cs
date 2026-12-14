@@ -6,6 +6,9 @@ namespace Plume;
 
 public partial class App : Application
 {
+    /// <summary>Paramètres réinitialisés : plus aucune sauvegarde jusqu'à la fermeture.</summary>
+    public static bool SkipSettingsSave;
+
     public static Settings Settings { get; private set; } = new();
 
     public App()

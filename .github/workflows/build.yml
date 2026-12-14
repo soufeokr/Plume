@@ -50,6 +50,18 @@ jobs:
           if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Numéro de version invalide : $v (attendu : v1.2.3)" }
           "value=$v" >> $env:GITHUB_OUTPUT
 
+      # Police « Chakra Petch » (licence OFL) : menus et titres façon Opera GX. Si le téléchargement échoue,
+      # Plume se rabat sur Bahnschrift.
+      - name: Polices
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          New-Item -ItemType Directory -Force Windows/Fonts | Out-Null
+          foreach ($w in 'Medium','SemiBold','Bold') {
+            Invoke-WebRequest "https://github.com/google/fonts/raw/main/ofl/chakrapetch/ChakraPetch-$w.ttf" -OutFile "Windows/Fonts/ChakraPetch-$w.ttf"
+          }
+          Get-ChildItem Windows/Fonts
+
       # Plume avec son moteur Chromium embarqué (CEF, via CefSharp), comme Opera GX : un dossier complet
       # (le moteur est fait de nombreux fichiers) qui fonctionne sans rien installer (.NET inclus).
       - name: Compilation

@@ -23,12 +23,15 @@ public sealed class ExtensionsPage : Border
     public ExtensionsPage(MainWindow main)
     {
         _main = main;
+        GxShell.ApplyPalette(this);
+        ThemeManager.Changed += () => Dispatcher.BeginInvoke(new Action(() => GxShell.ApplyPalette(this)));
         SetResourceReference(BackgroundProperty, "BgDeep");
         SetResourceReference(TextElement.ForegroundProperty, "TextMain");
         SetResourceReference(TextElement.FontFamilyProperty, "UiFont");
 
-        var title = Ui.Text("Extensions", 22, "TextMain", head: true, weight: FontWeights.Bold);
-        title.Margin = new Thickness(32, 26, 0, 4);
+        // Barre du haut d'Opera GX, EXTENSIONS au centre
+        var title = GxShell.TopNav("extensions", id => GxShell.Open(_main, id));
+        title.Margin = new Thickness(0, 46, 0, 40);
 
         // Recherche, comme en haut de la page Extensions d'Opera GX
         _search.SetResourceReference(StyleProperty, "BareTextBox");
@@ -55,12 +58,17 @@ public sealed class ExtensionsPage : Border
         info.MaxWidth = 900;
         info.HorizontalAlignment = HorizontalAlignment.Left;
 
-        var stack = new StackPanel();
+        var stack = new StackPanel { MaxWidth = 1100 };
         stack.Children.Add(title);
         stack.Children.Add(searchFrame);
         stack.Children.Add(info);
         stack.Children.Add(_cards);
-        Child = new ScrollViewer { Content = stack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var scroll = new ScrollViewer { Content = stack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        GxShell.SmoothScroll(scroll);
+        var root = new Grid();
+        root.Children.Add(new GxBackdrop());
+        root.Children.Add(scroll);
+        Child = root;
         GxMods.Changed += () => Dispatcher.BeginInvoke(new Action(Build));
         Build();
     }

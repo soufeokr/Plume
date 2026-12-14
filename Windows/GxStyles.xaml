@@ -4,6 +4,8 @@
 
     <!-- Bahnschrift (livrée avec Windows) pour les titres, comme la police anguleuse d'Opera GX -->
     <FontFamily x:Key="HeadFont">Bahnschrift, Segoe UI Semibold</FontFamily>
+    <!-- Police des menus et titres d'Opera GX (anguleuse) ; Bahnschrift si elle manque -->
+    <FontFamily x:Key="GxFont">pack://application:,,,/Fonts/#Chakra Petch, Bahnschrift</FontFamily>
 
     <Style x:Key="AccentButton" TargetType="Button">
                 <Setter Property="Foreground" Value="{DynamicResource OnAccent}"/>
@@ -95,7 +97,7 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="RepeatButton">
-                            <Border Height="4" CornerRadius="2" Background="{DynamicResource Accent}" VerticalAlignment="Center"/>
+                            <Border Height="3" CornerRadius="1" Background="{DynamicResource Accent}" VerticalAlignment="Center"/>
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
@@ -107,8 +109,8 @@
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Thumb">
-                            <Ellipse Fill="White">
-                            </Ellipse>
+                            <!-- Curseur carré à la couleur d'accent, comme Opera GX -->
+                            <Rectangle Fill="{DynamicResource Accent}" RadiusX="2" RadiusY="2"/>
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
@@ -132,7 +134,7 @@
                     <Setter.Value>
                         <ControlTemplate TargetType="Slider">
                             <Grid Background="Transparent">
-                                <Border Height="4" CornerRadius="2" Background="{DynamicResource Border}" VerticalAlignment="Center"/>
+                                <Border Height="3" CornerRadius="1" Background="{DynamicResource Border}" VerticalAlignment="Center"/>
                                 <Track x:Name="PART_Track">
                                     <Track.DecreaseRepeatButton>
                                         <RepeatButton Style="{StaticResource SliderFill}" Command="Slider.DecreaseLarge"/>

@@ -77,7 +77,19 @@ public static class Engine
         cef.CefCommandLineArgs["enable-smooth-scrolling"] = "1";
         if (s.ForceDarkAllSites) features += ",WebContentsForceDark";
         cef.CefCommandLineArgs["enable-features"] = features;
-        return Cef.Initialize(cef, performDependencyCheck: true, browserProcessHandler: new PlumeProcessHandler());
+        var ok = Cef.Initialize(cef, performDependencyCheck: true, browserProcessHandler: new PlumeProcessHandler());
+        // Comme dans Chrome, les pages d'extension (https://plume.local/ext/…) peuvent appeler les sites de leurs permissions
+        // sans être bloquées par CORS (PreMiD, Proton…). Seules les pages servies par Plume ont cette origine.
+        if (ok)
+        {
+            try
+            {
+                Cef.AddCrossOriginWhitelistEntry("https://" + BrowserTab.StartHost, "https", "", true);
+                Cef.AddCrossOriginWhitelistEntry("https://" + BrowserTab.StartHost, "http", "", true);
+            }
+            catch { }
+        }
+        return ok;
     }
 
     public static void Shutdown()

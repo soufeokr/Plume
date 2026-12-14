@@ -174,7 +174,7 @@ var __plx = (function(){
   // Service worker lu comme un script de page : importScripts, self.clients, skipWaiting…
   if (CTX === 'bg') {
    var swBase = OPT && OPT.sw ? new URL(OPT.sw, BASE).href : location.href;
-   window.importScripts = function () { for (var i = 0; i < arguments.length; i++) { var u = new URL(arguments[i], swBase).href; var x = new XMLHttpRequest(); x.open('GET', u, false); x.send(); if (x.status >= 400) throw new Error('importScripts: ' + u); (0, eval)(x.responseText + '\n//# sourceURL=' + u); } };
+   window.importScripts = function () { for (var i = 0; i < arguments.length; i++) { var a0 = String(arguments[i]), u = a0.charAt(0) === '/' && a0.charAt(1) !== '/' ? BASE + a0.slice(1) : new URL(a0, swBase).href; var x = new XMLHttpRequest(); x.open('GET', u, false); x.send(); if (x.status >= 400) throw new Error('importScripts: ' + u); (0, eval)(x.responseText + '\n//# sourceURL=' + u); } };
    window.skipWaiting = function () { return P.resolve(); };
    window.clients = { claim: function () { return P.resolve(); }, matchAll: function () { return P.resolve([]); }, openWindow: function (u) { return full.tabs.create({ url: u }); } };
    window.registration = { scope: BASE, showNotification: function (t, o) { return full.notifications.create({ title: t, message: (o && o.body) || '' }); }, unregister: function () { return P.resolve(true); } };

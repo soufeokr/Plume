@@ -168,7 +168,10 @@ public static class ExtensionHost
         var opt = ctx == "bg" && ext.Background?.ServiceWorker is { } sw ? "{sw:" + J(sw.TrimStart('/')) + "}" : "null";
         return "(function(){if(location.href.indexOf(" + J(BaseUrl(ext)) + ")!==0)return;" + ExtensionApi.For() +
                "var c=__plx.api(" + J(ext.Id) + "," + J(ctx) + "," + J(BaseUrl(ext)) + "," + JsonSerializer.Serialize(ext.Messages) + "," + ext.ManifestJson + "," + opt + ");" +
-               "try{Object.defineProperty(window,'chrome',{value:c,configurable:true,writable:true});}catch(e){window.chrome=c;}window.browser=c;})();";
+               "try{Object.defineProperty(window,'chrome',{value:c,configurable:true,writable:true});}catch(e){window.chrome=c;}window.browser=c;" +
+               // Pile d'appels des erreurs dans le journal de Plume (ext-install.log)
+               "var w=console.warn.bind(console);addEventListener('error',function(e){try{w('PLX-STACK '+((e.error&&e.error.stack)||e.message));}catch(_){}});" +
+               "addEventListener('unhandledrejection',function(e){try{w('PLX-STACK '+((e.reason&&e.reason.stack)||e.reason));}catch(_){}});})();";
     }
 
     /// <summary>Adresse d'une page de l'extension (popup, options…), ou null si le fichier n'existe pas.</summary>
@@ -208,7 +211,7 @@ public static class ExtensionHost
         {
             if (e.Level < LogSeverity.Warning || logged++ > 200) return;
             var msg = e.Message ?? "";
-            if (msg.Length > 600) msg = msg[..600] + "…";
+            if (msg.Length > 1500) msg = msg[..1500] + "…";
             ChromeExtensions.Log($"[{ext.Id} {ctx}] {e.Level}: {msg} @ {e.Source}:{e.Line}");
         };
         b.LoadError += (_, e) => ChromeExtensions.Log($"[{ext.Id} {ctx}] chargement raté {e.ErrorCode} {e.FailedUrl}");

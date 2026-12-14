@@ -29,7 +29,8 @@ var __plx = (function(){
   return new P(function (ok, ko) {
    if (!post) { ko(new Error('Plume : pont des extensions indisponible')); return; }
    var id = ++seq; pending[id] = [ok, ko];
-   try { post(stringify({ p: 'plx', t: TOKEN, ext: ext, ctx: ctx, op: op, a: args, cb: id })); }
+   // Enveloppe écrite à la main : aucun objet portant le jeton ne passe par JSON.stringify (qu'une page pourrait détourner)
+   try { post('{"p":"plx","t":"' + TOKEN + '","ext":' + stringify(String(ext)) + ',"ctx":' + stringify(String(ctx)) + ',"op":' + stringify(String(op)) + ',"a":' + stringify(args) + ',"cb":' + id + '}'); }
    catch (e) { delete pending[id]; ko(e); }
   });
  }
@@ -86,7 +87,7 @@ var __plx = (function(){
   }, enumerable: false, configurable: false, writable: false });
  }
 
- function api(ID, CTX, BASE, MSGS, MAN) {
+ function api(ID, CTX, BASE, MSGS, MAN, OPT) {
   var r = R(ID); r.ctx = CTX;
   var api = {};
   function last(args) { for (var i = args.length - 1; i >= 0; i--) if (typeof args[i] === 'function') return args[i]; return null; }
@@ -169,9 +170,24 @@ var __plx = (function(){
    sidePanel: { setOptions: res(undefined), setPanelBehavior: res(undefined), open: res(undefined), getOptions: res({}) },
    identity: { getRedirectURL: function (p) { return 'https://' + ID + '.chromiumapp.org/' + (p || ''); }, launchWebAuthFlow: function () { return wrap(P.reject(new Error('Connexion par extension non prise en charge')), arguments); }, getAuthToken: function () { return wrap(P.reject(new Error('Non pris en charge')), arguments); } }
   };
-  return new Proxy(api, { get: function (t, k) { if (k in t) return t[k]; if (typeof k === 'symbol' || k === 'then') return undefined; return stub(String(k)); } });
+  var full = new Proxy(api, { get: function (t, k) { if (k in t) return t[k]; if (typeof k === 'symbol' || k === 'then') return undefined; return stub(String(k)); } });
+  // Service worker lu comme un script de page : importScripts, self.clients, skipWaiting…
+  if (CTX === 'bg') {
+   var swBase = OPT && OPT.sw ? new URL(OPT.sw, BASE).href : location.href;
+   window.importScripts = function () { for (var i = 0; i < arguments.length; i++) { var u = new URL(arguments[i], swBase).href; var x = new XMLHttpRequest(); x.open('GET', u, false); x.send(); if (x.status >= 400) throw new Error('importScripts: ' + u); (0, eval)(x.responseText + '\n//# sourceURL=' + u); } };
+   window.skipWaiting = function () { return P.resolve(); };
+   window.clients = { claim: function () { return P.resolve(); }, matchAll: function () { return P.resolve([]); }, openWindow: function (u) { return full.tabs.create({ url: u }); } };
+   window.registration = { scope: BASE, showNotification: function (t, o) { return full.notifications.create({ title: t, message: (o && o.body) || '' }); }, unregister: function () { return P.resolve(true); } };
+   addEventListener('load', function () { try { dispatchEvent(new Event('install')); dispatchEvent(new Event('activate')); } catch (e) {} });
+  }
+  // Popup : sa taille suit son contenu, comme dans Chrome
+  if (CTX === 'popup') {
+   var send = function () { var d = document.documentElement, b = document.body; if (!b) return; call(ID, CTX, 'popup.size', [Math.max(d.scrollWidth, b.scrollWidth), Math.max(d.scrollHeight, b.scrollHeight)]); };
+   addEventListener('load', function () { send(); try { new ResizeObserver(send).observe(document.body); } catch (e) {} });
+  }
+  return full;
  }
- return { api: api, call: call, reg: reg };
+ return { api: api };
 })();
 """;
 }

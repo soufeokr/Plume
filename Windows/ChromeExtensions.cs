@@ -305,21 +305,47 @@ public static class ChromeExtensions
 
     static string? BuildScript()
     {
-        var active = Installed.Where(e => e.Enabled && e.Scripts.Count > 0).ToList();
-        if (active.Count == 0) return null;
+        var enabled = Installed.Where(e => e.Enabled).ToList();
+        if (enabled.Count == 0) return null;
         var sb = new StringBuilder();
-        // Pas dans les pages de Plume elles-mêmes (Accès rapide, pages d'extensions)
-        sb.Append("(function(){if(window.__plumeExt||location.host===").Append(Json(BrowserTab.StartHost)).Append(")return;window.__plumeExt=1;var top=window===window.top,href=location.href;");
-        sb.Append(Runtime);
+        sb.Append("(function(){if(window.__plumeExt)return;window.__plumeExt=1;var top=window===window.top,href=location.href;");
+        // Pages de Plume : rien, sauf les pages d'une extension (options…) ouvertes dans un onglet, qui reçoivent son chrome.*
+        sb.Append("if(location.host===").Append(Json(BrowserTab.StartHost)).Append("){");
+        sb.Append("var pages=[");
+        sb.Append(string.Join(',', enabled.Select(e => "[" + Json(e.Id) + "," + Json(BaseUrl(e)) + "]")));
+        sb.Append("],hit=null;for(var i=0;i<pages.length;i++)if(href.indexOf(pages[i][1])===0)hit=pages[i];if(!hit)return;");
         sb.Append(ExtensionApi.For());
-        foreach (var ext in active)
+        sb.Append("var info={");
+        sb.Append(string.Join(',', enabled.Select(e => Json(e.Id) + ":[" + JsonSerializer.Serialize(e.Messages) + "," + e.ManifestJson + "]")));
+        sb.Append("};var c=__plx.api(hit[0],'page',hit[1],info[hit[0]][0],info[hit[0]][1]);");
+        sb.Append("try{Object.defineProperty(window,'chrome',{value:c,configurable:true,writable:true});}catch(e){window.chrome=c;}window.browser=c;return;}");
+        var active = enabled.Where(e => e.Scripts.Count > 0).ToList();
+        if (active.Count > 0)
         {
-            var mark = sb.Length;
-            try { AppendExtension(sb, ext); }
-            catch { sb.Length = mark; } // une extension mal formée est ignorée, les autres tournent
+            sb.Append(Runtime);
+            sb.Append(ExtensionApi.For());
+            foreach (var ext in active)
+            {
+                var mark = sb.Length;
+                try { AppendExtension(sb, ext); }
+                catch { sb.Length = mark; } // une extension mal formée est ignorée, les autres tournent
+            }
         }
         sb.Append("})();");
         return sb.ToString();
+    }
+
+    public static string BaseUrl(ChromeExtension ext) => $"https://{BrowserTab.StartHost}/ext/{Uri.EscapeDataString(Path.GetFileName(ext.Folder))}/";
+
+    /// <summary>La page (adresse) fait partie de celles où l'extension injecte ses scripts.</summary>
+    public static bool MatchesContent(ChromeExtension ext, string url)
+    {
+        foreach (var s in ext.Scripts)
+        {
+            if (s.Excludes.Select(PatternToRegex).Any(r => r != null && Regex.IsMatch(url, r))) continue;
+            if (s.Matches.Select(PatternToRegex).Any(r => r != null && Regex.IsMatch(url, r))) return true;
+        }
+        return false;
     }
 
     static void AppendExtension(StringBuilder sb, ChromeExtension ext)

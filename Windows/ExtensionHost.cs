@@ -58,6 +58,7 @@ public static class ExtensionHost
     {
         public required Endpoint Asker;
         public required long Callback;
+        public required Endpoint[] Targets;
         public int Remaining;
         public bool Done;
     }
@@ -95,10 +96,10 @@ public static class ExtensionHost
             {
                 var url = PrepareBackground(ext);
                 if (url == null) continue;
-                var b = new ChromiumWebBrowser(url) { Width = 4, Height = 4, IsHitTestVisible = false };
+                var b = CreateExtensionBrowser(ext, "bg", url);
+                b.Width = b.Height = 4;
+                b.IsHitTestVisible = false;
                 b.BrowserSettings = new BrowserSettings { WindowlessFrameRate = 1 };
-                b.RequestHandler = new PlumeRequestHandler();
-                b.DownloadHandler = Engine.Downloads;
                 var id = ext.Id;
                 b.JavascriptMessageReceived += (_, e) => Receive(b, e.Frame, e.Message, null, id);
                 b.FrameLoadEnd += (_, e) =>
@@ -129,61 +130,62 @@ public static class ExtensionHost
 
     static string BaseUrl(ChromeExtension ext) => $"https://{BrowserTab.StartHost}/ext/{Uri.EscapeDataString(Path.GetFileName(ext.Folder))}/";
 
-    /// <summary>Script chrome.* d'une page d'extension (arrière-plan, popup, options) : __plume_api.js à sa racine.</summary>
-    static void WriteApiFile(ChromeExtension ext)
+    /// <summary>
+    /// API chrome.* d'une page de l'extension (arrière-plan, popup), injectée par le moteur avant tout chargement :
+    /// jamais écrite dans un fichier, pour que le jeton reste secret.
+    /// </summary>
+    public static string ApiScript(ChromeExtension ext, string ctx)
     {
-        var sb = new StringBuilder();
-        sb.Append(ExtensionApi.For());
-        sb.Append("\n(function(){var s=document.currentScript,ctx=(s&&s.dataset.ctx)||'page';")
-          .Append("var c=__plx.api(").Append(J(ext.Id)).Append(",ctx,").Append(J(BaseUrl(ext))).Append(',')
-          .Append(JsonSerializer.Serialize(ext.Messages)).Append(',').Append(ext.ManifestJson).Append(");")
-          .Append("try{Object.defineProperty(window,'chrome',{value:c,configurable:true,writable:true});}catch(e){window.chrome=c;}")
-          .Append("window.browser=c;")
-          // Service worker lu comme un script de page : importScripts, self.clients, skipWaiting…
-          .Append("if(ctx==='bg'){var sw=s&&s.dataset.sw;window.importScripts=function(){for(var i=0;i<arguments.length;i++){var u=new URL(arguments[i],sw?new URL(sw,location.href):location.href).href;var x=new XMLHttpRequest();x.open('GET',u,false);x.send();if(x.status>=400)throw new Error('importScripts: '+u);(0,eval)(x.responseText+'\\n//# sourceURL='+u);}};")
-          .Append("window.skipWaiting=function(){return Promise.resolve();};window.clients={claim:function(){return Promise.resolve();},matchAll:function(){return Promise.resolve([]);},openWindow:function(u){return c.tabs.create({url:u});}};")
-          .Append("window.registration={scope:location.origin+'/',showNotification:function(t,o){return c.notifications.create({title:t,message:(o&&o.body)||''});},unregister:function(){return Promise.resolve(true);}};")
-          .Append("setTimeout(function(){try{dispatchEvent(new Event('install'));dispatchEvent(new Event('activate'));}catch(e){}},0);}")
-          // Popup : sa taille suit son contenu, comme dans Chrome
-          .Append("if(ctx==='popup'){var send=function(){var d=document.documentElement,b=document.body;if(!b)return;__plx.call(").Append(J(ext.Id))
-          .Append(",'popup','popup.size',[Math.max(d.scrollWidth,b.scrollWidth),Math.max(d.scrollHeight,b.scrollHeight)]);};")
-          .Append("addEventListener('load',function(){send();try{new ResizeObserver(send).observe(document.body);}catch(e){}});}")
-          .Append("})();");
-        File.WriteAllText(Path.Combine(ext.Folder, "__plume_api.js"), sb.ToString());
+        var opt = ctx == "bg" && ext.Background?.ServiceWorker is { } sw ? "{sw:" + J(sw.TrimStart('/')) + "}" : "null";
+        return "(function(){if(location.href.indexOf(" + J(BaseUrl(ext)) + ")!==0)return;" + ExtensionApi.For() +
+               "var c=__plx.api(" + J(ext.Id) + "," + J(ctx) + "," + J(BaseUrl(ext)) + "," + JsonSerializer.Serialize(ext.Messages) + "," + ext.ManifestJson + "," + opt + ");" +
+               "try{Object.defineProperty(window,'chrome',{value:c,configurable:true,writable:true});}catch(e){window.chrome=c;}window.browser=c;})();";
     }
 
-    /// <summary>Copie d'une page HTML de l'extension avec l'API de Plume chargée en premier (popup, options…).</summary>
-    static string? WrapPage(ChromeExtension ext, string relative, string ctx, string? extraHead = null)
+    /// <summary>Adresse d'une page de l'extension (popup, options…), ou null si le fichier n'existe pas.</summary>
+    static string? PageUrl(ChromeExtension ext, string relative)
     {
-        var full = Path.GetFullPath(Path.Combine(ext.Folder, relative.Split('?', '#')[0].TrimStart('/')));
+        var clean = relative.TrimStart('/');
+        int q = clean.IndexOfAny(new[] { '?', '#' });
+        var path = q >= 0 ? clean[..q] : clean;
+        var suffix = q >= 0 ? clean[q..] : "";
+        var full = Path.GetFullPath(Path.Combine(ext.Folder, path));
         if (!full.StartsWith(Path.GetFullPath(ext.Folder), StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return null;
-        WriteApiFile(ext);
-        var html = File.ReadAllText(full);
-        var inject = $"<script src=\"{BaseUrl(ext)}__plume_api.js\" data-ctx=\"{ctx}\"></script>{extraHead}";
-        var m = Regex.Match(html, @"<head[^>]*>", RegexOptions.IgnoreCase);
-        html = m.Success ? html.Insert(m.Index + m.Length, inject)
-             : Regex.IsMatch(html, @"<html[^>]*>", RegexOptions.IgnoreCase) ? Regex.Replace(html, @"<html[^>]*>", x => x.Value + "<head>" + inject + "</head>", RegexOptions.IgnoreCase)
-             : inject + html;
-        var dir = Path.GetDirectoryName(full)!;
-        var name = "__plume_" + Path.GetFileName(full);
-        File.WriteAllText(Path.Combine(dir, name), html);
-        var rel = Path.GetRelativePath(ext.Folder, Path.Combine(dir, name)).Replace('\\', '/');
-        return BaseUrl(ext) + string.Join('/', rel.Split('/').Select(Uri.EscapeDataString));
+        return BaseUrl(ext) + string.Join('/', path.Split('/').Select(Uri.EscapeDataString)) + suffix;
     }
 
     static string? PrepareBackground(ChromeExtension ext)
     {
         var bg = ext.Background!;
-        WriteApiFile(ext);
-        if (bg.Page != null) return WrapPage(ext, bg.Page, "bg");
+        if (bg.Page != null) return PageUrl(ext, bg.Page);
+        // Service worker MV3 ou scripts MV2 : une page qui les charge (l'API est injectée avant par le moteur)
         var sb = new StringBuilder("<!doctype html><html><head><meta charset=\"utf-8\">");
-        var sw = bg.ServiceWorker;
-        sb.Append($"<script src=\"{BaseUrl(ext)}__plume_api.js\" data-ctx=\"bg\"{(sw != null ? $" data-sw=\"{System.Net.WebUtility.HtmlEncode(sw)}\"" : "")}></script>");
-        if (sw != null) sb.Append($"<script{(bg.Module ? " type=\"module\"" : "")} src=\"{System.Net.WebUtility.HtmlEncode(sw.TrimStart('/'))}\"></script>");
-        foreach (var s in bg.Scripts) sb.Append($"<script src=\"{System.Net.WebUtility.HtmlEncode(s.TrimStart('/'))}\"></script>");
+        if (bg.ServiceWorker is { } sw) sb.Append($"<script{(bg.Module ? " type=\"module\"" : "")} src=\"{System.Net.WebUtility.HtmlEncode(sw.TrimStart('/'))}\"></script>");
+        foreach (var sc in bg.Scripts) sb.Append($"<script src=\"{System.Net.WebUtility.HtmlEncode(sc.TrimStart('/'))}\"></script>");
         sb.Append("</head><body></body></html>");
         File.WriteAllText(Path.Combine(ext.Folder, "__plume_background.html"), sb.ToString());
         return BaseUrl(ext) + "__plume_background.html";
+    }
+
+    /// <summary>Navigateur caché ou de popup : l'API est installée avant le premier chargement.</summary>
+    static ChromiumWebBrowser CreateExtensionBrowser(ChromeExtension ext, string ctx, string url)
+    {
+        var b = new ChromiumWebBrowser();
+        b.RequestHandler = new PlumeRequestHandler();
+        b.DownloadHandler = Engine.Downloads;
+        var script = ApiScript(ext, ctx);
+        b.IsBrowserInitializedChanged += async (_, _) =>
+        {
+            if (!b.IsBrowserInitialized) return;
+            try
+            {
+                var client = b.GetDevToolsClient();
+                await Task.WhenAny(Engine.AddDocumentScriptAsync(client, script), Task.Delay(1500));
+            }
+            catch { }
+            try { b.LoadUrl(url); } catch { }
+        };
+        return b;
     }
 
     // ───────── Fenêtre d'action (popup) et options ─────────
@@ -200,14 +202,14 @@ public static class ExtensionHost
                 Fire(ext.Id, "action.onClicked", new object[] { TabInfo(tab) }, b);
             return;
         }
-        var url = WrapPage(ext, popupPage, "popup");
+        var url = PageUrl(ext, popupPage);
         if (url == null) return;
         _popup?.SetValue(Popup.IsOpenProperty, false);
-        var view = new ChromiumWebBrowser(url) { Width = 360, Height = 480 };
+        var view = CreateExtensionBrowser(ext, "popup", url);
+        view.Width = 360;
+        view.Height = 480;
         var bg = Theme.Parse(ThemeManager.Current.BgPanel);
         view.BrowserSettings = new BrowserSettings { BackgroundColor = Cef.ColorSetARGB(255, bg.R, bg.G, bg.B) };
-        view.RequestHandler = new PlumeRequestHandler();
-        view.DownloadHandler = Engine.Downloads;
         view.LifeSpanHandler = new PlumeLifeSpanHandler { Popup = (target, background, gesture) => Engine.OnUi(() => _ = _main?.GxOpenUrlTab(target)) };
         var id = ext.Id;
         view.JavascriptMessageReceived += (_, e) => Receive(view, e.Frame, e.Message, null, id);
@@ -234,7 +236,8 @@ public static class ExtensionHost
     public static void OpenOptions(ChromeExtension ext)
     {
         if (ext.Options == null) return;
-        var url = WrapPage(ext, ext.Options, "page");
+        // Ouverte dans un onglet : le script injecté dans les pages lui donne son chrome.* (pages de l'extension)
+        var url = PageUrl(ext, ext.Options);
         if (url != null) _ = _main?.GxOpenUrlTab(url);
     }
 
@@ -244,14 +247,24 @@ public static class ExtensionHost
     public static void Receive(ChromiumWebBrowser source, IFrame? frame, object? message, BrowserTab? tab, string? ownerExt = null)
     {
         if (message is not string text || !text.Contains(Token)) return;
+        // Adresse réelle du cadre qui parle, lue tout de suite (le cadre peut disparaître) : elle décide des droits
+        string frameUrl = "";
+        bool isMain = true;
+        try { if (frame is { IsValid: true }) { frameUrl = frame.Url ?? ""; isMain = frame.IsMain; } } catch { }
         Engine.OnUi(() =>
         {
-            try { Handle(source, frame, text, tab, ownerExt); }
+            try { Handle(source, frame, text, tab, ownerExt, frameUrl, isMain); }
             catch { }
         });
     }
 
-    static void Handle(ChromiumWebBrowser source, IFrame? frame, string text, BrowserTab? tab, string? ownerExt)
+    /// <summary>Ce qu'un script de page a le droit de demander (comme dans Chrome).</summary>
+    static readonly HashSet<string> ContentOps = new()
+    {
+        "storage.get", "storage.set", "storage.remove", "storage.clear", "runtime.sendMessage", "port.open", "port.post", "port.close", "reply",
+    };
+
+    static void Handle(ChromiumWebBrowser source, IFrame? frame, string text, BrowserTab? tab, string? ownerExt, string frameUrl, bool isMain)
     {
         using var doc = JsonDocument.Parse(text);
         var m = doc.RootElement;
@@ -262,8 +275,14 @@ public static class ExtensionHost
         if (ext == null) return;
         // Une page d'extension ne parle qu'au nom de son extension
         if (ownerExt != null && ownerExt != extId) return;
-        if (ctx is "bg" && !(Backgrounds.TryGetValue(extId, out var bgb) && bgb == source)) ctx = "page";
+        // Qui parle ? Jamais d'après le message lui-même, toujours d'après la page qui l'envoie.
+        if (Backgrounds.TryGetValue(extId, out var bgb) && bgb == source) ctx = "bg";
+        else if (PageOwners.TryGetValue(source, out var owner) && owner == extId) ctx = "popup";
+        else if (tab != null && isMain && frameUrl.StartsWith(ChromeExtensions.BaseUrl(ext), StringComparison.OrdinalIgnoreCase)) ctx = "page";
+        else if (tab != null && !frameUrl.Contains("://" + BrowserTab.StartHost + "/", StringComparison.OrdinalIgnoreCase) && ChromeExtensions.MatchesContent(ext, frameUrl)) ctx = "content";
+        else return;
         var op = m.GetProperty("op").GetString() ?? "";
+        if (ctx == "content" && !ContentOps.Contains(op)) { if (m.TryGetProperty("cb", out var dc) && dc.TryGetInt64(out var dcv)) new Endpoint(source, frame, extId, ctx, tab).Send(new { k = "res", cb = dcv, error = "Non disponible depuis un script de page." }); return; }
         var args = m.TryGetProperty("a", out var a) && a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().Select(x => x.Clone()).ToArray() : Array.Empty<JsonElement>();
         long cb = m.TryGetProperty("cb", out var c) && c.TryGetInt64(out var cv) ? cv : 0;
         var me = new Endpoint(source, frame, extId, ctx, tab);
@@ -291,7 +310,7 @@ public static class ExtensionHost
             case "reply":
             {
                 var key = Arg(0).GetString() ?? "";
-                if (!Replies.TryGetValue(key, out var pr) || pr.Done) break;
+                if (!Replies.TryGetValue(key, out var pr) || pr.Done || !pr.Targets.Any(t => t.Same(me))) break;
                 bool none = Arg(2).ValueKind == JsonValueKind.True;
                 pr.Remaining--;
                 if (!none || pr.Remaining <= 0)
@@ -307,8 +326,9 @@ public static class ExtensionHost
             {
                 var portId = Arg(0).GetString() ?? "";
                 var name = Arg(1).GetString() ?? "";
+                if (portId == "" || Ports.ContainsKey(portId)) break;
                 Endpoint? other = null;
-                if (Arg(2).ValueKind == JsonValueKind.Number)
+                if (Arg(2).ValueKind == JsonValueKind.Number && ctx != "content")
                 {
                     var t = _main?.ExtFindTab(Arg(2).GetInt32());
                     if (t?.Browser != null) other = new Endpoint(t.Browser, null, extId, "content", t);
@@ -322,7 +342,7 @@ public static class ExtensionHost
             case "port.post":
             {
                 var portId = Arg(0).GetString() ?? "";
-                if (!Ports.TryGetValue(portId, out var pair)) break;
+                if (!Ports.TryGetValue(portId, out var pair) || pair.A.Ext != extId || !(pair.A.Same(me) || pair.B?.Same(me) == true)) break;
                 var to = pair.A.Same(me) ? pair.B : pair.A;
                 to?.Send(new { k = "port.msg", ext = extId, port = portId, msg = Arg(1) });
                 break;
@@ -330,6 +350,7 @@ public static class ExtensionHost
             case "port.close":
             {
                 var portId = Arg(0).GetString() ?? "";
+                if (!Ports.TryGetValue(portId, out var owned) || !(owned.A.Same(me) || owned.B?.Same(me) == true)) break;
                 if (!Ports.Remove(portId, out var pair)) break;
                 var to = pair.A.Same(me) ? pair.B : pair.A;
                 to?.Send(new { k = "port.close", ext = extId, port = portId });
@@ -446,8 +467,7 @@ public static class ExtensionHost
         if (url.StartsWith("chrome-extension://")) url = Regex.Replace(url, "^chrome-extension://[^/]+/", "");
         // Page de l'extension : avec son API
         var path = url.Split('?', '#')[0];
-        if (path.EndsWith(".html", StringComparison.OrdinalIgnoreCase)) return WrapPage(ext, path, "page") + url[path.Length..];
-        return BaseUrl(ext) + url.TrimStart('/');
+        return PageUrl(ext, url) ?? BaseUrl(ext) + url.TrimStart('/');
     }
 
     static async Task CreateTabAsync(string? url, bool active, Action<object?> ok)
@@ -481,7 +501,7 @@ public static class ExtensionHost
     static void Ask(Endpoint asker, long cb, Endpoint[] targets, JsonElement msg, object sender)
     {
         var key = "r" + Interlocked.Increment(ref _seq);
-        Replies[key] = new PendingReply { Asker = asker, Callback = cb, Remaining = targets.Length };
+        Replies[key] = new PendingReply { Asker = asker, Callback = cb, Targets = targets, Remaining = targets.Length };
         foreach (var t in targets) t.Send(new { k = "msg", ext = t.Ext, msg, sender, reply = key });
         // Personne ne répond jamais (page fermée…) : on libère l'attente au bout de 5 minutes
         _ = Task.Delay(TimeSpan.FromMinutes(5)).ContinueWith(_ => Engine.OnUi(() =>
@@ -691,7 +711,11 @@ public static class ExtensionHost
             var areaArgs = new object[] { JsonSerializer.Deserialize<JsonElement>(json) };
             // Toutes les parties de l'extension l'apprennent : pages, popup, onglets
             var targets = ExtensionPages(ext).Select(p => p.Browser).ToList();
-            if (_main != null) targets.AddRange(_main.ExtTabs().Where(t => t.Browser != null).Select(t => t.Browser!));
+            // … et les onglets où ses scripts tournent (pas les autres sites)
+            var extInfo = ChromeExtensions.Installed.FirstOrDefault(e => e.Id == ext);
+            if (_main != null && extInfo != null)
+                targets.AddRange(_main.ExtTabs().Where(t => t.Browser != null && (ChromeExtensions.MatchesContent(extInfo, t.Url) ||
+                    t.Url.StartsWith(ChromeExtensions.BaseUrl(extInfo), StringComparison.OrdinalIgnoreCase))).Select(t => t.Browser!));
             foreach (var b in targets.Distinct())
             {
                 var ep = new Endpoint(b, null, ext, "", null);

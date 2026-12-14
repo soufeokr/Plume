@@ -100,9 +100,13 @@ var __plx = (function(){
   function op(name, map) { return function () { var a = plain(arguments); return wrap(call(ID, CTX, name, map ? map(a) : a), arguments); }; }
   function res(v) { return function () { return wrap(P.resolve(typeof v === 'function' ? v.apply(null, arguments) : v), arguments); }; }
   function ev(name) { return evt(ID, name); }
+  // Noms que lisent les outils (webpack, JSON, Promise…) pour reconnaître un objet : jamais une fonction muette.
+  // Sinon `import browser from 'webextension-polyfill'` (webpack : m.__esModule ? m.default : m) recevait un faux
+  // chrome où storage.session.get(), runtime.connect()… ne font rien et renvoient undefined (Proton Pass).
+  function probe(k) { return typeof k === 'symbol' || k === 'then' || k === 'default' || k === '__esModule' || k === 'toJSON' || k === 'constructor' || k === 'prototype'; }
   function stub(path) {
    return new Proxy(function () {}, {
-    get: function (t, k) { if (k === 'then' || typeof k === 'symbol') return undefined; if (/^on[A-Z]/.test(k)) return ev(path + '.' + k); return stub(path + '.' + k); },
+    get: function (t, k) { if (probe(k)) return undefined; if (/^on[A-Z]/.test(k)) return ev(path + '.' + k); return stub(path + '.' + k); },
     apply: function (t, self, args) { var cb = last(args); if (cb) setTimeout(function () { cb(); }, 0); return P.resolve(); }
    });
   }
@@ -137,7 +141,9 @@ var __plx = (function(){
    storage: { local: area('local'), sync: area('sync'), session: area('session'), managed: { get: res({}), onChanged: ev('storage.managed.onChanged') }, onChanged: ev('storage.onChanged') },
    i18n: { getMessage: function (k, s) { var m = MSGS[k] || MSGS[String(k).toLowerCase()] || ''; if (s != null) [].concat(s).forEach(function (v, i) { m = m.split('$' + (i + 1)).join(v); }); return m; },
     getUILanguage: function () { return navigator.language; }, getAcceptLanguages: res([navigator.language]), detectLanguage: res({ isReliable: false, languages: [] }) },
-   tabs: { query: op('tabs.query', function (x) { return [x[0] || {}]; }), get: op('tabs.get'), getCurrent: op('tabs.current'), create: op('tabs.create', function (x) { return [x[0] || {}]; }),
+   tabs: { query: op('tabs.query', function (x) { return [x[0] || {}]; }), get: op('tabs.get'),
+    // Hors d'un onglet (popup, arrière-plan), Chrome renvoie undefined, pas null (Proton Pass s'y fie pour savoir s'il est dans la popup)
+    getCurrent: function () { return wrap(call(ID, CTX, 'tabs.current', []).then(function (v) { return v == null ? undefined : v; }), arguments); }, create: op('tabs.create', function (x) { return [x[0] || {}]; }),
     update: op('tabs.update', function (x) { return typeof x[0] === 'number' ? [x[0], x[1] || {}] : [null, x[0] || {}]; }), remove: op('tabs.remove'), reload: op('tabs.reload'),
     sendMessage: tabMsg, connect: function (tabId, info) { var id = CTX + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2); var p = makePort(ID, CTX, id, info && info.name, {}); call(ID, CTX, 'port.open', [id, info && info.name || '', tabId]); return p; },
     executeScript: exec2, insertCSS: css2, removeCSS: res(undefined), captureVisibleTab: res(''), detectLanguage: res('und'), setZoom: res(undefined), getZoom: res(1),
@@ -172,7 +178,7 @@ var __plx = (function(){
    sidePanel: { setOptions: res(undefined), setPanelBehavior: res(undefined), open: res(undefined), getOptions: res({}) },
    identity: { getRedirectURL: function (p) { return 'https://' + ID + '.chromiumapp.org/' + (p || ''); }, launchWebAuthFlow: function () { return wrap(P.reject(new Error('Connexion par extension non prise en charge')), arguments); }, getAuthToken: function () { return wrap(P.reject(new Error('Non pris en charge')), arguments); } }
   };
-  var full = new Proxy(api, { get: function (t, k) { if (k in t) return t[k]; if (typeof k === 'symbol' || k === 'then') return undefined; return stub(String(k)); } });
+  var full = new Proxy(api, { get: function (t, k) { if (k in t) return t[k]; if (probe(k)) return undefined; return stub(String(k)); } });
   // Service worker lu comme un script de page : importScripts, self.clients, skipWaiting…
   if (CTX === 'bg') {
    var swBase = OPT && OPT.sw ? new URL(OPT.sw, BASE).href : location.href;

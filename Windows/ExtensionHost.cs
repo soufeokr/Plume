@@ -45,14 +45,28 @@ public static class ExtensionHost
     {
         if (browser == null || !PageBrowsers.TryGetValue(browser.Identifier, out var owner)) return null;
         var baseUrl = BaseUrl(owner.Ext);
-        if (!url.StartsWith(baseUrl, StringComparison.OrdinalIgnoreCase)) return null;
-        var rel = url[baseUrl.Length..];
+        var rootUrl = $"https://{BrowserTab.StartHost}/";
+        string rel;
+        bool fromRoot = false;
+        if (url.StartsWith(baseUrl, StringComparison.OrdinalIgnoreCase)) rel = url[baseUrl.Length..];
+        // Chemin absolu (« /assets/x.svg », webpack publicPath "/") : dans Chrome, la racine est celle de l'extension
+        // (chrome-extension://id/). Ici il viserait https://plume.local/ : on le sert depuis le dossier de l'extension.
+        else if (url.StartsWith(rootUrl, StringComparison.OrdinalIgnoreCase) && !url[rootUrl.Length..].StartsWith("ext/", StringComparison.OrdinalIgnoreCase))
+        {
+            rel = url[rootUrl.Length..];
+            fromRoot = true;
+        }
+        else return null;
         int q = rel.IndexOfAny(new[] { '?', '#' });
         if (q >= 0) rel = rel[..q];
         rel = Uri.UnescapeDataString(rel);
-        if (!rel.EndsWith(".html", StringComparison.OrdinalIgnoreCase) && !rel.EndsWith(".htm", StringComparison.OrdinalIgnoreCase)) return null;
+        bool isHtml = rel.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || rel.EndsWith(".htm", StringComparison.OrdinalIgnoreCase);
+        // WebAssembly : toujours avec son vrai type (sinon WebAssembly.instantiateStreaming refuse le fichier)
+        bool isWasm = rel.EndsWith(".wasm", StringComparison.OrdinalIgnoreCase);
+        if (rel.Length == 0 || (isHtml && fromRoot) || (!isHtml && !isWasm && !fromRoot)) return null;
         var full = Path.GetFullPath(Path.Combine(owner.Ext.Folder, rel));
         if (!full.StartsWith(Path.GetFullPath(owner.Ext.Folder), StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return null;
+        if (!isHtml) return ResourceHandler.FromByteArray(File.ReadAllBytes(full), MimeOf(full));
         var html = File.ReadAllText(full);
         var api = Regex.Replace(ApiScript(owner.Ext, owner.Ctx), "</(script)", "<\\/$1", RegexOptions.IgnoreCase);
         var inject = "<meta charset=\"utf-8\"><script>" + api + "</script>";
@@ -62,6 +76,29 @@ public static class ExtensionHost
         var page = doctype.Success ? html[..doctype.Length] + inject + html[doctype.Length..] : inject + html;
         return ResourceHandler.FromByteArray(Encoding.UTF8.GetBytes(page), "text/html");
     }
+
+    /// <summary>Type d'un fichier de l'extension servi par PageHandler.</summary>
+    static string MimeOf(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".js" or ".mjs" => "text/javascript",
+        ".css" => "text/css",
+        ".json" => "application/json",
+        ".wasm" => "application/wasm",
+        ".svg" => "image/svg+xml",
+        ".png" => "image/png",
+        ".jpg" or ".jpeg" => "image/jpeg",
+        ".gif" => "image/gif",
+        ".webp" => "image/webp",
+        ".ico" => "image/x-icon",
+        ".woff" => "font/woff",
+        ".woff2" => "font/woff2",
+        ".ttf" => "font/ttf",
+        ".otf" => "font/otf",
+        ".csv" => "text/csv",
+        ".txt" => "text/plain",
+        _ => "application/octet-stream",
+    };
+
     static readonly Dictionary<ChromiumWebBrowser, string> PageOwners = new(); // popups et pages d'options ouvertes hors onglet
     static readonly Dictionary<string, Dictionary<string, string>> ActionState = new();
 

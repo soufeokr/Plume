@@ -314,9 +314,14 @@ public static class ExtensionHost
     static Popup? _popup;
 
     /// <summary>Clic sur l'extension (barre d'outils) : sa fenêtre, ou action.onClicked pour son arrière-plan.</summary>
-    public static void OpenAction(ChromeExtension ext, UIElement anchor)
+    public static void OpenAction(ChromeExtension ext, UIElement anchor, bool panel = false)
     {
-        var popupPage = ActionState.TryGetValue(ext.Id, out var st) && st.TryGetValue("popup", out var p) && p != "" ? p : ext.Popup;
+        ActionState.TryGetValue(ext.Id, out var st);
+        var sidePanel = st != null && st.TryGetValue("sidepanel", out var sp) && sp != "" ? sp : ext.SidePanel;
+        var popupPage = panel ? sidePanel : st != null && st.TryGetValue("popup", out var p) && p != "" ? p : ext.Popup;
+        // Pas de fenêtre d'action, mais un panneau latéral (Chrome side_panel, barre latérale d'Opera) : on l'ouvre
+        bool isPanel = panel || (popupPage == null && sidePanel != null);
+        if (popupPage == null && sidePanel != null) popupPage = sidePanel;
         if (popupPage == null)
         {
             if (Backgrounds.TryGetValue(ext.Id, out var b) && _main?.ExtActiveTab() is { } tab)
@@ -327,8 +332,8 @@ public static class ExtensionHost
         if (url == null) return;
         _popup?.SetValue(Popup.IsOpenProperty, false);
         var view = CreateExtensionBrowser(ext, "popup", url);
-        view.Width = 360;
-        view.Height = 480;
+        view.Width = isPanel ? 400 : 360;
+        view.Height = isPanel ? 640 : 480;
         var bg = Theme.Parse(ThemeManager.Current.BgPanel);
         view.BrowserSettings = new BrowserSettings { BackgroundColor = Cef.ColorSetARGB(255, bg.R, bg.G, bg.B) };
         view.LifeSpanHandler = new PlumeLifeSpanHandler { Popup = (target, background, gesture) => Engine.OnUi(() => _ = _main?.GxOpenUrlTab(target)) };
@@ -620,6 +625,14 @@ public static class ExtensionHost
                 Ok(ActionState.TryGetValue(extId, out var st2) && st2.TryGetValue(Arg(0).GetString() ?? "", out var v2) ? v2 : "");
                 break;
             case "action.open": Ok(null); if (_main?.ExtToolbarButton is { } anchor) OpenAction(ext, anchor); break;
+            case "sidePanel.set":
+            {
+                Ok(null);
+                if (!ActionState.TryGetValue(extId, out var sps)) ActionState[extId] = sps = new();
+                sps["sidepanel"] = Arg(0).ValueKind == JsonValueKind.String ? Arg(0).GetString() ?? "" : "";
+                break;
+            }
+            case "sidePanel.open": Ok(null); if (_main?.ExtToolbarButton is { } panelAnchor) OpenAction(ext, panelAnchor, panel: true); break;
 
             case "runtime.options": Ok(null); OpenOptions(ext); break;
             case "runtime.reload": Ok(null); if (Backgrounds.Remove(extId, out var old)) { _layer?.Children.Remove(old); try { old.Dispose(); } catch { } RestartBackgrounds(); } break;

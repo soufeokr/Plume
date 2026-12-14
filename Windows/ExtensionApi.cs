@@ -220,8 +220,15 @@ var __plx = (function(){
     getCapturedTabs: op('tabCapture.list'), onStatusChanged: capEv
    };
   })();
+  // Manifeste traduit (« __MSG_nom__ » → texte), comme celui que renvoie Chrome
+  var LMAN = (function loc(v) {
+   if (typeof v === 'string') { var mm = /^__MSG_(.+)__$/.exec(v); return mm ? (MSGS[mm[1]] || MSGS[mm[1].toLowerCase()] || v) : v; }
+   if (Array.isArray(v)) return v.map(loc);
+   if (v && typeof v === 'object') { var o = {}; for (var k in v) o[k] = loc(v[k]); return o; }
+   return v;
+  })(MAN);
   api = {
-   runtime: { id: ID, getURL: url, getManifest: function () { return MAN; },
+   runtime: { id: ID, getURL: url, getManifest: function () { return parse(stringify(LMAN)); },
     sendMessage: function () { var a = plain(arguments); if (a.length > 1 && typeof a[0] === 'string' && /^[a-z0-9_-]{6,}$/i.test(a[0]) && a[0] !== ID) a.shift(); else if (a.length > 1 && a[0] === ID) a.shift(); return wrap(call(ID, CTX, 'runtime.sendMessage', [a[0]]), arguments); },
     connect: function () { var a = plain(arguments), info = a.find ? a.find(function (x) { return x && typeof x === 'object'; }) : null; var id = CTX + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2); var p = makePort(ID, CTX, id, info && info.name, { id: ID }); call(ID, CTX, 'port.open', [id, info && info.name || '', null]); return p; },
     onMessage: ev('runtime.onMessage'), onConnect: ev('runtime.onConnect'), onInstalled: ev('runtime.onInstalled'), onStartup: ev('runtime.onStartup'),
@@ -277,7 +284,14 @@ var __plx = (function(){
    offscreen: { createDocument: function (o) { return wrap(call(ID, CTX, 'offscreen.create', [String((o && o.url) || '')]), arguments); }, closeDocument: function () { return wrap(call(ID, CTX, 'offscreen.close', []), arguments); },
     hasDocument: function () { return wrap(call(ID, CTX, 'offscreen.has', []), arguments); },
     Reason: { TESTING: 'TESTING', AUDIO_PLAYBACK: 'AUDIO_PLAYBACK', IFRAME_SCRIPTING: 'IFRAME_SCRIPTING', DOM_SCRAPING: 'DOM_SCRAPING', BLOBS: 'BLOBS', DOM_PARSER: 'DOM_PARSER', USER_MEDIA: 'USER_MEDIA', DISPLAY_MEDIA: 'DISPLAY_MEDIA', WEB_RTC: 'WEB_RTC', CLIPBOARD: 'CLIPBOARD', LOCAL_STORAGE: 'LOCAL_STORAGE', WORKERS: 'WORKERS', BATTERY_STATUS: 'BATTERY_STATUS', MATCH_MEDIA: 'MATCH_MEDIA', GEOLOCATION: 'GEOLOCATION' } },
-   sidePanel: { setOptions: res(undefined), setPanelBehavior: res(undefined), open: res(undefined), getOptions: res({}) },
+   sidePanel: { setOptions: function (o) { return wrap(call(ID, CTX, 'sidePanel.set', [o && o.path || null]), arguments); }, setPanelBehavior: res(undefined),
+    open: function () { return wrap(call(ID, CTX, 'sidePanel.open', []), arguments); }, getOptions: res({}), getPanelBehavior: res({ openPanelOnActionClick: false }) },
+   // Barre latérale d'Opera (opr.sidebarAction)
+   sidebarAction: { setPanel: function (o) { return wrap(call(ID, CTX, 'sidePanel.set', [o && o.panel || null]), arguments); }, getPanel: res(''),
+    setTitle: function (o) { return wrap(call(ID, CTX, 'action.set', ['title', { title: (o && o.title) || '' }]), arguments); }, getTitle: res(''),
+    setIcon: res(undefined), setBadgeText: function (o) { return wrap(call(ID, CTX, 'action.set', ['badge', { text: (o && o.text) || '' }]), arguments); }, getBadgeText: res(''),
+    setBadgeBackgroundColor: res(undefined), open: function () { return wrap(call(ID, CTX, 'sidePanel.open', []), arguments); }, close: res(undefined),
+    onFocus: ev('sidebarAction.onFocus'), onBlur: ev('sidebarAction.onBlur') },
    identity: { getRedirectURL: function (p) { return 'https://' + ID + '.chromiumapp.org/' + (p || ''); }, launchWebAuthFlow: function () { return wrap(P.reject(new Error('Connexion par extension non prise en charge')), arguments); }, getAuthToken: function () { return wrap(P.reject(new Error('Non pris en charge')), arguments); } }
   };
   var full = new Proxy(api, { get: function (t, k) { if (k in t) return t[k]; if (probe(k)) return undefined; return stub(String(k)); } });
@@ -299,6 +313,8 @@ var __plx = (function(){
    var send = function () { var d = document.documentElement, b = document.body; if (!b) return; call(ID, CTX, 'popup.size', [Math.max(d.scrollWidth, b.scrollWidth), Math.max(d.scrollHeight, b.scrollHeight)]); };
    addEventListener('load', function () { send(); try { new ResizeObserver(send).observe(document.body); } catch (e) {} });
   }
+  // API propre à Opera : opr.sidebarAction, opr.addons
+  try { if (!window.opr || !window.opr.sidebarAction) window.opr = { sidebarAction: api.sidebarAction, addons: api.management }; } catch (e) {}
   // Script de contenu dans son monde isolé : il se présente, pour recevoir messages et évènements
   if (CTX === 'content' && IP) { try { call(ID, CTX, 'content.hello', [window === window.top, location.href]).catch(function () {}); } catch (e) {} }
   return full;

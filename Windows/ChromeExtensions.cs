@@ -22,6 +22,8 @@ public sealed class ChromeExtension
     public BackgroundInfo? Background { get; init; }
     /// <summary>Fenêtre d'action (popup) et page d'options, relatives à la racine de l'extension.</summary>
     public string? Popup { get; init; }
+    /// <summary>Panneau latéral : side_panel.default_path (Chrome) ou sidebar_action.default_panel (Opera).</summary>
+    public string? SidePanel { get; init; }
     public string? Options { get; init; }
     /// <summary>manifest.json tel quel (rendu par chrome.runtime.getManifest()).</summary>
     public string ManifestJson { get; init; } = "{}";
@@ -185,6 +187,8 @@ public static class ChromeExtensions
         foreach (var key in new[] { "action", "browser_action", "page_action" })
             if (popup == null && m.TryGetProperty(key, out var act) && act.ValueKind == JsonValueKind.Object &&
                 act.TryGetProperty("default_popup", out var dp) && dp.GetString() is { Length: > 0 } pp) popup = pp;
+        string? sidePanel = m.TryGetProperty("side_panel", out var spn) && spn.ValueKind == JsonValueKind.Object && spn.TryGetProperty("default_path", out var spp) ? spp.GetString()
+                          : m.TryGetProperty("sidebar_action", out var sba) && sba.ValueKind == JsonValueKind.Object && sba.TryGetProperty("default_panel", out var sbp) ? sbp.GetString() : null;
         string? options = m.TryGetProperty("options_ui", out var ou) && ou.ValueKind == JsonValueKind.Object && ou.TryGetProperty("page", out var op) ? op.GetString()
                         : m.TryGetProperty("options_page", out var opg) ? opg.GetString() : null;
         var perms = new List<string>();
@@ -195,6 +199,7 @@ public static class ChromeExtensions
         {
             Background = background,
             Popup = popup,
+            SidePanel = sidePanel,
             Options = options,
             ManifestJson = m.GetRawText(),
             NeedsNetworkBlocking = perms.Contains("webRequestBlocking"),
@@ -317,7 +322,7 @@ public static class ChromeExtensions
         if (opera.Success)
         {
             var slug = opera.Groups[1].Value.ToLowerInvariant();
-            return ($"https://addons.opera.com/extensions/download/{slug}/", "opera-" + Slug(slug));
+            return ($"https://addons.opera.com/extensions/download/{slug}/", ChromeStyleId("opera:" + slug));
         }
         return null;
     }
@@ -499,6 +504,15 @@ public static class ChromeExtensions
             catch (Exception ex) { Log($"Scripts de {ext.Id} illisibles : {ex.Message}"); }
         }
         return list;
+    }
+
+    /// <summary>Identifiant au format de Chrome (32 lettres a→p), dérivé d'un texte : certaines extensions le vérifient.</summary>
+    public static string ChromeStyleId(string seed)
+    {
+        var hash = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(seed));
+        var sb = new StringBuilder(32);
+        for (int i = 0; i < 16; i++) { sb.Append((char)('a' + (hash[i] >> 4))); sb.Append((char)('a' + (hash[i] & 15))); }
+        return sb.ToString();
     }
 
     public static string BaseUrl(ChromeExtension ext) => $"https://{BrowserTab.StartHost}/ext/{Uri.EscapeDataString(Path.GetFileName(ext.Folder))}/";

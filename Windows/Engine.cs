@@ -373,11 +373,37 @@ public sealed class PlumeDownloadHandler : DownloadHandler
 
     protected override bool CanDownload(IWebBrowser chromiumWebBrowser, IBrowser browser, string url, string requestMethod) => true;
 
+    // Téléchargements silencieux de Plume (paquets d'extensions) : par le réseau de Chromium, sans fenêtre ni liste
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Path, TaskCompletionSource<string> Done)> Silent = new();
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<int, string> SilentIds = new();
+
+    /// <summary>Télécharge un fichier avec le moteur (mêmes réseau, proxy et cookies que les pages) vers un fichier temporaire.</summary>
+    public static async Task<string> DownloadAsync(IBrowserHost host, string url, TimeSpan timeout)
+    {
+        var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "plume-dl-" + Guid.NewGuid().ToString("N")[..10]);
+        var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Silent[url] = (path, done);
+        try
+        {
+            host.StartDownload(url);
+            var finished = await Task.WhenAny(done.Task, Task.Delay(timeout));
+            if (finished != done.Task) throw new TimeoutException("Le téléchargement a pris trop de temps.");
+            return await done.Task;
+        }
+        finally { Silent.TryRemove(url, out _); }
+    }
+
     protected override bool OnBeforeDownload(IWebBrowser chromiumWebBrowser, IBrowser browser, CefSharp.DownloadItem item, IBeforeDownloadCallback callback)
     {
         if (callback.IsDisposed) return false;
         int id = item.Id;
         string url = item.OriginalUrl ?? item.Url ?? "";
+        if (Silent.TryGetValue(url, out var silent))
+        {
+            SilentIds[id] = url;
+            using (callback) callback.Continue(silent.Path, showDialog: false);
+            return true;
+        }
         string name = item.SuggestedFileName ?? "telechargement";
         long total = item.TotalBytes;
         var app = Application.Current;
@@ -399,6 +425,13 @@ public sealed class PlumeDownloadHandler : DownloadHandler
 
     protected override void OnDownloadUpdated(IWebBrowser chromiumWebBrowser, IBrowser browser, CefSharp.DownloadItem item, IDownloadItemCallback callback)
     {
+        if (SilentIds.TryGetValue(item.Id, out var silentUrl))
+        {
+            if (!Silent.TryGetValue(silentUrl, out var s)) { SilentIds.TryRemove(item.Id, out _); return; }
+            if (item.IsComplete) { SilentIds.TryRemove(item.Id, out _); s.Done.TrySetResult(item.FullPath ?? s.Path); }
+            else if (item.IsCancelled || item.IsInterrupted) { SilentIds.TryRemove(item.Id, out _); s.Done.TrySetException(new InvalidOperationException("Le téléchargement a échoué.")); }
+            return;
+        }
         Updated?.Invoke(item.Id, item.ReceivedBytes, item.TotalBytes, item.CurrentSpeed, item.IsComplete,
             item.IsCancelled || item.IsInterrupted, item.FullPath ?? "", callback);
     }

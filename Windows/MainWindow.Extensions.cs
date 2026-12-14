@@ -26,6 +26,12 @@ public partial class MainWindow
     /// <summary>Appelé une fois la fenêtre prête : pages d'arrière-plan des extensions et bouton de la barre.</summary>
     void InitExtensions()
     {
+        ChromeExtensions.DownloadHost = () =>
+        {
+            CefSharp.IBrowserHost? host = null;
+            Engine.OnUiSync(() => host = (_active?.Browser ?? _tabs.FirstOrDefault(t => t.Browser != null)?.Browser)?.GetBrowserHost());
+            return host;
+        };
         // Les pages d'arrière-plan vivent dans un coin invisible de la fenêtre (le moteur a besoin de les afficher)
         if (RootBorder.Child is Grid root && !root.Children.Contains(_extLayer))
         {

@@ -66,6 +66,9 @@ public static class ChromeExtensions
 
     static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(2) };
 
+    /// <summary>Page dont le moteur sert à télécharger les paquets (fournie par la fenêtre).</summary>
+    public static Func<CefSharp.IBrowserHost?>? DownloadHost;
+
     public static void Load()
     {
         _cacheValid = false;
@@ -258,14 +261,20 @@ public static class ChromeExtensions
     {
         var target = StoreDownload(url) ?? throw new InvalidOperationException("Ce n'est pas l'adresse d'une extension du Chrome Web Store ni d'Opera addons.");
         progress?.Report("Téléchargement…");
-        using var request = new HttpRequestMessage(HttpMethod.Get, target.Download);
-        request.Headers.UserAgent.ParseAdd($"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{CefSharp.Cef.ChromiumVersion} Safari/537.36");
-        using var response = await Http.SendAsync(request);
-        response.EnsureSuccessStatusCode();
-        var bytes = await response.Content.ReadAsByteArrayAsync();
-        if (bytes.Length < 100) throw new InvalidOperationException("Le magasin n'a pas fourni l'extension (elle n'existe plus, ou n'est pas disponible).");
-        var file = Path.Combine(Path.GetTempPath(), "plume-" + target.Id + ".crx");
-        await File.WriteAllBytesAsync(file, bytes);
+        string file;
+        // Par le moteur Chromium (même réseau que les pages, rapide et fiable) quand une page est ouverte
+        if (DownloadHost?.Invoke() is { } host)
+            file = await PlumeDownloadHandler.DownloadAsync(host, target.Download, TimeSpan.FromMinutes(4));
+        else
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, target.Download);
+            request.Headers.UserAgent.ParseAdd($"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{CefSharp.Cef.ChromiumVersion} Safari/537.36");
+            using var response = await Http.SendAsync(request);
+            response.EnsureSuccessStatusCode();
+            file = Path.Combine(Path.GetTempPath(), "plume-" + target.Id + ".crx");
+            await File.WriteAllBytesAsync(file, await response.Content.ReadAsByteArrayAsync());
+        }
+        if (new FileInfo(file).Length < 100) throw new InvalidOperationException("Le magasin n'a pas fourni l'extension (elle n'existe plus, ou n'est pas disponible).");
         progress?.Report("Installation…");
         try { return await Task.Run(() => Install(file, target.Id)); }
         finally { try { File.Delete(file); } catch { } }

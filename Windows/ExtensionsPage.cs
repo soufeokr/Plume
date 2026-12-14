@@ -64,7 +64,7 @@ public sealed class ExtensionsPage : Border
         sep.SetResourceReference(Border.BackgroundProperty, "Border");
         nav.Children.Add(sep);
         nav.Children.Add(NavItem("more", "\uE774", "Obtenir plus d'extensions", true,
-            () => _ = _main.GxOpenUrlTab("https://github.com/opera-gaming/gxmods/tree/main/mods")));
+            () => _ = _main.GxOpenUrlTab("https://chromewebstore.google.com/category/extensions")));
         var navCard = new Border
         {
             Width = 300, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
@@ -78,6 +78,13 @@ public sealed class ExtensionsPage : Border
         SizeChanged += (_, _) => _column.Margin = new Thickness(Math.Max((ActualWidth - 790) / 2, 108 + 300 + 40), 0, 0, 40);
         Child = root;
         GxMods.Changed += () => Dispatcher.BeginInvoke(new Action(Build));
+        ChromeExtensions.Changed += () => Dispatcher.BeginInvoke(new Action(Build));
+        // Glisser un fichier .crx / .zip (ou un dossier d'extension) sur la page l'installe
+        AllowDrop = true;
+        Drop += (_, e) =>
+        {
+            if (e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } files) _ = InstallAsync(() => ChromeExtensions.Install(files[0]));
+        };
         Show("extensions");
     }
 
@@ -148,6 +155,14 @@ public sealed class ExtensionsPage : Border
     {
         var s = App.Settings;
         void Save() => s.Save();
+        foreach (var ext in ChromeExtensions.Installed)
+        {
+            var e = ext;
+            var desc = (e.Description != "" ? e.Description + "\n" : "") + e.Support;
+            yield return new Card("I_Puzzle", e.Name, desc, () => e.Enabled, on => ChromeExtensions.SetEnabled(e, on),
+                () => { if (MessageBox.Show($"Supprimer l'extension « {e.Name} » ?", "Plume", MessageBoxButton.YesNo) == MessageBoxResult.Yes) ChromeExtensions.Remove(e); },
+                e.IconPath, e.Version);
+        }
         yield return new Card("I_Shield", "Bloqueur de pubs", "Listes EasyList, EasyPrivacy et Liste FR, filtres d'adresse et d'apparence (comme uBlock Origin).",
             () => s.AdBlock, on => { s.AdBlock = on; Save(); _ = _main.RefreshYouTubeAdBlock(); });
         yield return new Card("I_Play", "Bloqueur de pubs YouTube", "Retire les pubs vidéo et les bannières de YouTube. Suit le bloqueur de pubs.",
@@ -196,7 +211,19 @@ public sealed class ExtensionsPage : Border
                 filters.Children.Add(bar);
             }
         }
-        _cards.Children.Add(filters);
+        // « MODE DÉVELOPPEUR » à droite des filtres, comme Opera GX
+        var dev = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        var devText = new TextBlock { Text = "MODE DÉVELOPPEUR", FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+        devText.SetResourceReference(TextBlock.ForegroundProperty, "TextMain");
+        dev.Children.Add(devText);
+        dev.Children.Add(Gx.Toggle(_devMode, on => { _devMode = on; Build(); }));
+        var filterRow = new Grid { Margin = new Thickness(0, 0, 0, 16) };
+        filters.Margin = new Thickness(0);
+        filterRow.Children.Add(filters);
+        filterRow.Children.Add(dev);
+        _cards.Children.Add(filterRow);
+        if (_devMode) _cards.Children.Add(DevBar());
+        _cards.Children.Add(InstallCard());
 
         var q = _search.Text.Trim();
         int shown = 0;
@@ -216,16 +243,93 @@ public sealed class ExtensionsPage : Border
             none.Margin = new Thickness(4, 10, 0, 0);
             _cards.Children.Add(none);
         }
-        var info = Gx.Label("Le moteur Chromium embarqué de Plume ne fait pas tourner les extensions du Chrome Web Store ni d'Opera addons : " +
-                            "leurs fonctions principales sont intégrées ci-dessus, avec tes GX Mods.", 12.5, "TextDim", bold: false);
+        var info = Gx.Label("Plume fait tourner les scripts et styles de page des extensions Chrome et Opera (la plupart des extensions qui modifient les sites). " +
+                            "Leurs fenêtres d'action et leurs parties d'arrière-plan ne fonctionnent pas encore : chaque carte indique ce qui marche.", 12.5, "TextDim", bold: false);
         info.Margin = new Thickness(4, 18, 0, 0);
         _cards.Children.Add(info);
-        var more = Ui.TextButton("Installer un GX Mod…", "AccentButton", (_, _) => _main.GxOpenEasySetup());
-        more.Height = 34;
-        more.Margin = new Thickness(0, 14, 0, 0);
-        more.Padding = new Thickness(16, 0, 16, 0);
-        more.HorizontalAlignment = HorizontalAlignment.Left;
-        _cards.Children.Add(more);
+
+    }
+
+    bool _devMode;
+    TextBlock? _installStatus;
+
+    /// <summary>
+    /// « Ajouter une extension » : adresse d'une page du Chrome Web Store ou d'Opera addons, ou un fichier.
+    /// (Sur une page d'extension du Chrome Web Store, le bouton « Ajouter à Plume » de la barre d'adresse fait pareil.)
+    /// </summary>
+    FrameworkElement InstallCard()
+    {
+        var box = new TextBox { FontSize = 13.5, VerticalContentAlignment = VerticalAlignment.Center };
+        box.SetResourceReference(StyleProperty, "BareTextBox");
+        var hint = Ui.Text("Adresse d'une extension du Chrome Web Store ou d'Opera addons", 13.5, "TextDim");
+        hint.IsHitTestVisible = false;
+        hint.VerticalAlignment = VerticalAlignment.Center;
+        box.TextChanged += (_, _) => hint.Visibility = box.Text == "" ? Visibility.Visible : Visibility.Collapsed;
+        var field = new Grid { Margin = new Thickness(10, 0, 10, 0) };
+        field.Children.Add(hint);
+        field.Children.Add(box);
+        var fieldFrame = new Border { Child = field, Height = 36, CornerRadius = new CornerRadius(2) };
+        fieldFrame.SetResourceReference(Border.BackgroundProperty, "BgInput");
+        void Go() { var url = box.Text.Trim(); if (url != "") _ = InstallAsync(() => ChromeExtensions.InstallFromStoreAsync(url).GetAwaiter().GetResult()); }
+        box.KeyDown += (_, e) => { if (e.Key == Key.Enter) Go(); };
+        var add = Ui.TextButton("Ajouter", "AccentButton", (_, _) => Go());
+        add.Height = 36; add.Padding = new Thickness(18, 0, 18, 0); add.Margin = new Thickness(10, 0, 0, 0);
+        var file = Ui.TextButton("Depuis un fichier…", "OutlineButton", (_, _) =>
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Installer une extension ou un GX Mod", Filter = "Extensions et GX Mods (*.crx, *.zip)|*.crx;*.zip|Tous les fichiers|*.*" };
+            if (dialog.ShowDialog(Window.GetWindow(this)) == true) _ = InstallAsync(() => ChromeExtensions.Install(dialog.FileName));
+        });
+        file.Height = 36; file.Padding = new Thickness(14, 0, 14, 0); file.Margin = new Thickness(10, 0, 0, 0);
+        var row = new DockPanel();
+        DockPanel.SetDock(file, Dock.Right);
+        DockPanel.SetDock(add, Dock.Right);
+        row.Children.Add(file);
+        row.Children.Add(add);
+        row.Children.Add(fieldFrame);
+        _installStatus = Ui.Text("Ouvre « Obtenir plus d'extensions », choisis une extension, puis « Ajouter à Plume » dans la barre d'adresse — ou colle son adresse ici. " +
+                                 "Un fichier .crx ou .zip (extension ou GX Mod) peut aussi être glissé sur cette page.", 12.5, "TextDim");
+        _installStatus.TextWrapping = TextWrapping.Wrap;
+        _installStatus.Margin = new Thickness(0, 10, 0, 0);
+        var stack = new StackPanel();
+        stack.Children.Add(Ui.Text("Ajouter une extension", 16, "TextMain", weight: FontWeights.Bold));
+        stack.Children.Add(new Border { Height = 12 });
+        stack.Children.Add(row);
+        stack.Children.Add(_installStatus);
+        var card = new Border { Child = stack, Margin = new Thickness(0, 0, 0, 14), Padding = new Thickness(24, 20, 24, 20), CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1) };
+        card.SetResourceReference(Border.BackgroundProperty, "GxCard");
+        card.SetResourceReference(Border.BorderBrushProperty, "Border");
+        return card;
+    }
+
+    /// <summary>Mode développeur : charger une extension non empaquetée (dossier contenant manifest.json).</summary>
+    FrameworkElement DevBar()
+    {
+        var load = Ui.TextButton("Charger l'extension non empaquetée", "OutlineButton", (_, _) =>
+        {
+            var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Dossier de l'extension (avec manifest.json)" };
+            if (dialog.ShowDialog(Window.GetWindow(this)) == true) _ = InstallAsync(() => ChromeExtensions.Install(dialog.FolderName));
+        });
+        load.Height = 34; load.Padding = new Thickness(14, 0, 14, 0); load.HorizontalAlignment = HorizontalAlignment.Left; load.Margin = new Thickness(0, 0, 0, 14);
+        return load;
+    }
+
+    /// <summary>Installe en arrière-plan et affiche le résultat sous le champ.</summary>
+    async Task InstallAsync(Func<string> install)
+    {
+        if (_installStatus != null) _installStatus.Text = "Installation…";
+        try
+        {
+            var name = await Task.Run(install);
+            GxSounds.Reset();
+            GxSounds.Play("LEVEL_UPGRADE");
+            _main.ShowToast($"« {name} » est installée. Actualise les pages déjà ouvertes pour qu'elle s'y applique.");
+        }
+        catch (Exception ex)
+        {
+            var msg = ex is AggregateException { InnerException: { } inner } ? inner.Message : ex.Message;
+            if (_installStatus != null) _installStatus.Text = "Impossible d'installer : " + msg;
+            else MessageBox.Show("Impossible d'installer : " + msg, "Plume");
+        }
     }
 
     /// <summary>Raccourcis clavier de Plume, dans une carte (rubrique « Raccourcis clavier »).</summary>

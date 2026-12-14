@@ -132,6 +132,8 @@ public class Settings
     public bool HardwareAcceleration { get; set; } = true;
     /// <summary>Politique WebRTC de Chromium ("" = selon WebRtcProtection).</summary>
     public string WebRtcPolicy { get; set; } = "";
+    /// <summary>Extensions Chrome installées mais coupées (identifiants).</summary>
+    public List<string> DisabledExtensions { get; set; } = new();
     /// <summary>Tab Traces : les derniers onglets consultés sont marqués d'un point.</summary>
     public bool TabTraces { get; set; } = true;
     /// <summary>Historique de navigation de Plume (panneau Historique, Ctrl+H).</summary>

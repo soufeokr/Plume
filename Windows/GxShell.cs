@@ -16,7 +16,20 @@ namespace Plume;
 public static class GxShell
 {
     // Couleurs relevées sur une capture d'Opera GX (thème sombre)
-    public static readonly Color PageBg = Color.FromRgb(0x11, 0x14, 0x13);
+    public static readonly Color PageBg = Color.FromRgb(0x13, 0x16, 0x15);
+    /// <summary>Le centre des pages d'Opera GX est plus sombre que les bords.</summary>
+    public static readonly Color PageCenter = Color.FromRgb(0x09, 0x0B, 0x0B);
+
+    /// <summary>
+    /// Fond des cartes d'Opera GX : dégradé vertical (plus clair en haut), relevé sur captures —
+    /// #1C2120 en haut, #0F1211 en bas, les bords un peu plus clairs que le milieu.
+    /// </summary>
+    public static Brush CardGradient(Color top, Color bottom)
+    {
+        var g = new LinearGradientBrush(top, bottom, 90);
+        g.Freeze();
+        return g;
+    }
     public static readonly Color NavCard = Color.FromRgb(0x1A, 0x1E, 0x1E);
     public static readonly Color NavSelected = Color.FromRgb(0x26, 0x2C, 0x2A);
     public static readonly Color CardBg = Color.FromRgb(0x19, 0x1D, 0x1C);
@@ -50,14 +63,14 @@ public static class GxShell
         }
         Set("BgDeep", PageBg);
         Set("BgPanel", CardBg);
-        Set("BgHover", InnerBg);
+        root.Resources["BgHover"] = CardGradient(Color.FromRgb(0x1D, 0x22, 0x21), Color.FromRgb(0x11, 0x14, 0x13));
         Set("BgInput", InputBg);
         Set("Border", Line);
         Set("TextMain", Text);
         Set("TextDim", Dim);
-        Set("GxNavCard", NavCard);
+        root.Resources["GxNavCard"] = CardGradient(Color.FromRgb(0x1C, 0x21, 0x20), Color.FromRgb(0x15, 0x19, 0x19));
         Set("GxNavSelected", NavSelected);
-        Set("GxCard", CardBg);
+        root.Resources["GxCard"] = CardGradient(Color.FromRgb(0x1B, 0x20, 0x1F), Color.FromRgb(0x11, 0x13, 0x13));
         Set("GxInner", InnerBg);
         Set("GxTrack", Track);
         Set("GxNavText", NavText);
@@ -73,7 +86,8 @@ public static class GxShell
         if (ThemeManager.Current.IsLight) return;
         void Set(string key, Color c) => root.Resources[key] = new SolidColorBrush(c);
         Set("BgPanel", Color.FromRgb(0x09, 0x0B, 0x0B));
-        Set("BgHover", Color.FromRgb(0x1A, 0x1E, 0x1D));
+        // Cartes des panneaux (Configuration facile, GX Control, GX Cleaner) : dégradé #1C2120 → #0E1110
+        root.Resources["BgHover"] = CardGradient(Color.FromRgb(0x1C, 0x21, 0x20), Color.FromRgb(0x0E, 0x11, 0x10));
         Set("BgInput", Color.FromRgb(0x13, 0x17, 0x17));
         Set("BgDeep", Color.FromRgb(0x09, 0x0B, 0x0B));
         Set("Border", Color.FromRgb(0x26, 0x2C, 0x2B));
@@ -225,6 +239,14 @@ public sealed class GxBackdrop : FrameworkElement
         dc.DrawRectangle(bg, null, new Rect(0, 0, w, h));
         if (w <= 0 || h <= 0) return;
         bool light = ThemeManager.Current.IsLight;
+        if (!light)
+        {
+            // Centre plus sombre (#090B0B) qui remonte vers #131615 sur les bords, comme les pages d'Opera GX
+            var centre = new Point(w * 0.5, h * 0.62);
+            var dark = new RadialGradientBrush(GxShell.PageCenter, Color.FromArgb(0, GxShell.PageCenter.R, GxShell.PageCenter.G, GxShell.PageCenter.B))
+            { Center = centre, GradientOrigin = centre, RadiusX = w * 0.55, RadiusY = h * 0.6, MappingMode = BrushMappingMode.Absolute };
+            dc.DrawRectangle(dark, null, new Rect(0, 0, w, h));
+        }
         var pen = new Pen(new SolidColorBrush(light ? Color.FromArgb(16, 0, 0, 0) : Color.FromArgb(14, 255, 255, 255)), 1);
         pen.Freeze();
         // Grille en tunnel comme sur les pages d'Opera GX : sol et plafond qui fuient vers le centre de la page
@@ -242,7 +264,7 @@ public sealed class GxBackdrop : FrameworkElement
             if (c.Y - yCeil > 8) dc.DrawLine(pen, new Point(0, yCeil), new Point(w, yCeil));
         }
         // Le centre s'assombrit : la grille disparaît au loin
-        var fade = new RadialGradientBrush((bg as SolidColorBrush)?.Color ?? GxShell.PageBg, Colors.Transparent) { Center = c, GradientOrigin = c, RadiusX = w * 0.45, RadiusY = h * 0.42, MappingMode = BrushMappingMode.Absolute };
+        var fade = new RadialGradientBrush(light ? ((bg as SolidColorBrush)?.Color ?? GxShell.PageBg) : GxShell.PageCenter, Colors.Transparent) { Center = c, GradientOrigin = c, RadiusX = w * 0.45, RadiusY = h * 0.42, MappingMode = BrushMappingMode.Absolute };
         fade.GradientStops[0].Offset = 0.25;
         dc.DrawRectangle(fade, null, new Rect(0, 0, w, h));
     }

@@ -22,7 +22,18 @@ public partial class MainWindow
     void InitGxPlus()
     {
         StartPage.Prepare();
-        BrowserTab.ExtraScripts = _ => App.Settings.VideoPopout ? new[] { GxPage.VideoPopoutScript } : Array.Empty<string>();
+        BrowserTab.ExtraScripts = _ =>
+        {
+            var list = new List<string>();
+            if (App.Settings.VideoPopout) list.Add(GxPage.VideoPopoutScript);
+            // Scripts et styles des extensions Chrome installées
+            if (ChromeExtensions.Script() is { } ext) list.Add(ext);
+            return list;
+        };
+        ChromeExtensions.Changed += () => Dispatcher.BeginInvoke(new Action(async () =>
+        {
+            foreach (var tab in _tabs.ToList()) { try { await tab.RefreshExtraScriptsAsync(); } catch { } }
+        }));
         BrowserTab.PageReady += ApplyPageStyles;
         BrowserTab.PageReady += OnPageReadyHistory;
 
@@ -145,6 +156,28 @@ public partial class MainWindow
             parent.Children.Insert(parent.Children.IndexOf(_easySetupButton), dl);
         }
 
+        // « Ajouter à Plume » sur une page d'extension du Chrome Web Store ou d'Opera addons
+        _storeButton = Ui.TextButton("Ajouter à Plume", "AccentButton", async (_, _) =>
+        {
+            var url = _active?.Url ?? "";
+            _storeButton!.IsEnabled = false;
+            _storeButton.Content = "Installation…";
+            try
+            {
+                var name = await Task.Run(() => ChromeExtensions.InstallFromStoreAsync(url));
+                GxSounds.Reset();
+                GxSounds.Play("LEVEL_UPGRADE");
+                ShowToast($"« {name} » est installée dans Plume. Actualise la page où tu veux l'utiliser.");
+            }
+            catch (Exception ex) { ShowToast("Impossible d'installer : " + ex.Message, 6000); }
+            finally { _storeButton.IsEnabled = true; _storeButton.Content = "Ajouter à Plume"; }
+        });
+        _storeButton.Height = 28;
+        _storeButton.Padding = new Thickness(12, 0, 12, 0);
+        _storeButton.Margin = new Thickness(4, 0, 6, 0);
+        _storeButton.Visibility = Visibility.Collapsed;
+        parent.Children.Insert(parent.Children.IndexOf(_easySetupButton), _storeButton);
+
         var snapshot = new Button { Content = Ui.Icon("I_Camera"), ToolTip = "Capture de la page (Ctrl+Maj+S)" };
         snapshot.SetResourceReference(StyleProperty, "ToolButton");
         snapshot.Click += (_, _) => _ = TakeSnapshot();
@@ -172,6 +205,16 @@ public partial class MainWindow
 
     internal void GxToggleFavoritesBar() => ToggleFavoritesBar();
     internal void GxToggleFlyout(string key) => ToggleFlyout(key);
+
+    Button? _storeButton;
+    string? _pendingSettingsPage;
+
+    /// <summary>Le bouton « Ajouter à Plume » n'apparaît que sur la page d'une extension d'un magasin.</summary>
+    void UpdateStoreButton(string url)
+    {
+        if (_storeButton == null) return;
+        _storeButton.Visibility = ChromeExtensions.StoreDownload(url) != null && !url.StartsWith("https://clients2") ? Visibility.Visible : Visibility.Collapsed;
+    }
     internal void FocusActivePage() { if (_active != null) _active.FocusPage(); else Focus(); }
     internal Task GxOpenUrlTab(string url) => NewTab(url);
 
@@ -195,9 +238,10 @@ public partial class MainWindow
     /// </summary>
     internal void ApplyWindowFrame()
     {
-        bool max = WindowState == WindowState.Maximized || _fullscreen;
         var frame = App.Settings.WindowFrame;
-        RootBorder.BorderThickness = frame == "outer" && !max ? new Thickness(1) : new Thickness(0);
+        // Le cadre « Extérieur » d'Opera GX est dessiné par-dessus (dégradé, coin coupé), y compris fenêtre agrandie
+        RootBorder.BorderThickness = new Thickness(0);
+        UpdateGxFrame();
         if (_innerFrame == null && WebHost.Parent is Grid host)
         {
             _innerFrame = new Border { BorderThickness = new Thickness(1), IsHitTestVisible = false };
@@ -216,8 +260,10 @@ public partial class MainWindow
     /// <summary>Ouvre l'onglet Paramètres, éventuellement sur une rubrique (« fonctionnalites », « confidentialite »…).</summary>
     internal void GxOpenSettingsPage(string? page = null)
     {
+        // Onglet déjà ouvert : on change de rubrique ; sinon la rubrique est choisie à la création de la page
+        if (page != null && _tabs.Any(t => t.InternalUrl == "plume://parametres")) _settingsWindow?.ShowPage(page);
+        else _pendingSettingsPage = page;
         OpenSettings();
-        if (page != null) Dispatcher.BeginInvoke(new Action(() => _settingsWindow?.ShowPage(page)));
     }
     internal void GxOpenEasySetup() => ShowFlyout("easysetup");
 

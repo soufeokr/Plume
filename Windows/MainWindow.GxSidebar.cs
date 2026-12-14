@@ -239,34 +239,60 @@ public partial class MainWindow
     }
 
     System.Windows.Shapes.Path? _cornerLine;
+    System.Windows.Shapes.Rectangle? _frameTop, _frameLeft;
+    const double FrameCut = 11;
 
-    /// <summary>Coin supérieur gauche de la fenêtre coupé en biais, liseré d'accent compris (comme Opera GX).</summary>
+    /// <summary>
+    /// Cadre de la fenêtre d'Opera GX, relevé au pixel sur les captures : un liseré à la couleur d'accent en haut et
+    /// à gauche, vif dans le coin puis qui s'efface (vers la droite et vers le bas), et le coin supérieur gauche
+    /// coupé en biais. Il reste affiché fenêtre agrandie ; il disparaît en plein écran (vidéo).
+    /// </summary>
     void ApplyChamferedCorner()
     {
-        if (RootBorder.Child is not Grid root) return;
-        const double cut = 11;
-        if (_cornerLine == null)
+        if (RootBorder.Child is not Grid root || _cornerLine != null) { UpdateGxFrame(); return; }
+        _cornerLine = new System.Windows.Shapes.Path { Data = Geometry.Parse($"M0,{FrameCut} L{FrameCut},0"), StrokeThickness = 1.5, IsHitTestVisible = false,
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+        _frameTop = new System.Windows.Shapes.Rectangle { Height = 1, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(FrameCut, 0, 0, 0), IsHitTestVisible = false };
+        _frameLeft = new System.Windows.Shapes.Rectangle { Width = 1, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, FrameCut, 0, 0), IsHitTestVisible = false };
+        foreach (FrameworkElement e in new FrameworkElement[] { _cornerLine, _frameTop, _frameLeft })
         {
-            _cornerLine = new System.Windows.Shapes.Path { Data = Geometry.Parse($"M0,{cut} L{cut},0"), StrokeThickness = 1.4, IsHitTestVisible = false,
-                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(-1, -1, 0, 0) };
-            _cornerLine.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "Accent");
-            Grid.SetRowSpan(_cornerLine, 99);
-            Grid.SetColumnSpan(_cornerLine, 99);
-            Panel.SetZIndex(_cornerLine, 200);
-            root.Children.Add(_cornerLine);
-            SizeChanged += (_, _) => UpdateCornerClip();
-            StateChanged += (_, _) => UpdateCornerClip();
+            Grid.SetRowSpan(e, 99);
+            Grid.SetColumnSpan(e, 99);
+            Panel.SetZIndex(e, 200);
+            root.Children.Add(e);
         }
+        SizeChanged += (_, _) => UpdateCornerClip();
+        StateChanged += (_, _) => UpdateGxFrame();
+        ThemeManager.Changed += UpdateGxFrame;
+        UpdateGxFrame();
+    }
+
+    void UpdateGxFrame()
+    {
+        if (_cornerLine == null || _frameTop == null || _frameLeft == null) return;
+        bool on = !_fullscreen && App.Settings.WindowFrame == "outer";
+        var vis = on ? Visibility.Visible : Visibility.Collapsed;
+        _cornerLine.Visibility = _frameTop.Visibility = _frameLeft.Visibility = vis;
+        var a = ThemeManager.Accent;
+        Color A(double alpha) => Color.FromArgb((byte)(alpha * 255), a.R, a.G, a.B);
+        _cornerLine.Stroke = new SolidColorBrush(A(0.8));
+        // Haut : vif jusqu'aux deux tiers, éteint vers 80 % de la largeur. Gauche : s'éteint vers 70 % de la hauteur.
+        _frameTop.Fill = new LinearGradientBrush(new GradientStopCollection
+        {
+            new(A(0.78), 0), new(A(0.74), 0.5), new(A(0.25), 0.72), new(A(0), 0.82),
+        }, new Point(0, 0), new Point(1, 0));
+        _frameLeft.Fill = new LinearGradientBrush(new GradientStopCollection
+        {
+            new(A(0.78), 0), new(A(0.72), 0.3), new(A(0.15), 0.55), new(A(0), 0.75),
+        }, new Point(0, 0), new Point(0, 1));
         UpdateCornerClip();
     }
 
     void UpdateCornerClip()
     {
-        const double cut = 11;
-        bool on = WindowState != WindowState.Maximized && !_fullscreen && App.Settings.WindowFrame == "outer";
-        if (_cornerLine != null) _cornerLine.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        bool on = !_fullscreen && App.Settings.WindowFrame == "outer";
         if (!on) { RootBorder.Clip = null; return; }
-        double w = RootBorder.ActualWidth, h = RootBorder.ActualHeight;
+        double w = RootBorder.ActualWidth, h = RootBorder.ActualHeight, cut = FrameCut;
         RootBorder.Clip = new PathGeometry(new[] { new PathFigure(new Point(cut, 0), new PathSegment[]
         {
             new LineSegment(new Point(w, 0), false), new LineSegment(new Point(w, h), false),

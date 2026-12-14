@@ -200,7 +200,7 @@ public static class GxMods
     }
 
     /// <summary>Paquet CRX (en-tête « Cr24 » version 2 ou 3) : renvoie l'archive zip qui suit l'en-tête.</summary>
-    static byte[] ZipPart(byte[] b)
+    internal static byte[] ZipPart(byte[] b)
     {
         if (b.Length < 16 || b[0] != 'C' || b[1] != 'r' || b[2] != '2' || b[3] != '4') return b;
         int version = BitConverter.ToInt32(b, 4);

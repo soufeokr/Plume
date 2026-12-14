@@ -387,6 +387,7 @@ public partial class BrowserTab
     /// <summary>Recharge la page (ou la charge, si l'onglet a été déchargé).</summary>
     public void Reload()
     {
+        if (IsInternalView) return; // page de Plume (Paramètres, Extensions…) : rien à recharger
         if (Browser != null) Browser.Reload();
         else if (_active) _ = EnsureLoadedAsync();
     }
@@ -542,6 +543,22 @@ public partial class BrowserTab
     }
 
     int _blockedPending, _blockedPosted;
+    List<string> _extraScriptIds = new();
+
+    /// <summary>
+    /// Les scripts de la fenêtre ont changé (extension installée, activée ou coupée ; Video Popout) :
+    /// ils sont remplacés pour les prochaines pages de cet onglet.
+    /// </summary>
+    public async Task RefreshExtraScriptsAsync()
+    {
+        var client = DevTools();
+        if (client == null || ExtraScripts == null) return;
+        foreach (var id in _extraScriptIds) await Engine.RemoveDocumentScriptAsync(client, id);
+        var ids = new List<string>();
+        foreach (var script in ExtraScripts(this))
+            if (await Engine.AddDocumentScriptAsync(client, script) is { } id) ids.Add(id);
+        _extraScriptIds = ids;
+    }
 
     /// <summary>
     /// Ressource bloquée (fil du moteur). On compte sans déranger l'interface, et on la met à jour au plus
@@ -657,8 +674,9 @@ public partial class BrowserTab
             Task<string?>? youTube = null;
             if (YouTubeAdBlock.Script() is { Length: > 0 } yt) pending.Add(youTube = Engine.AddDocumentScriptAsync(client, yt));
             if (App.Settings.GlobalPrivacyControl) pending.Add(Engine.AddDocumentScriptAsync(client, Privacy.GpcScript));
+            var extra = new List<Task<string?>>();
             if (ExtraScripts != null)
-                foreach (var script in ExtraScripts(this)) pending.Add(Engine.AddDocumentScriptAsync(client, script));
+                foreach (var script in ExtraScripts(this)) { var t = Engine.AddDocumentScriptAsync(client, script); extra.Add(t); pending.Add(t); }
             // Thème sombre demandé aux sites (prefers-color-scheme)
             pending.Add(DevToolsAsync("Emulation.setEmulatedMedia", new()
             {
@@ -666,6 +684,7 @@ public partial class BrowserTab
             }));
             try { await Task.WhenAll(pending); } catch { }
             if (youTube is { IsCompletedSuccessfully: true }) _youTubeScriptId = youTube.Result;
+            _extraScriptIds = extra.Where(t => t.IsCompletedSuccessfully && t.Result != null).Select(t => t.Result!).ToList();
         }
         if (Browser != b) return;
         try { b.GetBrowserHost()?.SetAudioMuted(_muted); } catch { }

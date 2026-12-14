@@ -72,6 +72,7 @@ public partial class MainWindow : Window
         InitTopTabs();
         InitGxPlus();
         ApplyWindowFrame();
+        ApplyChamferedCorner();
         InitTabs();
         PreviewKeyUp += CyclerKeyUp;
         Deactivated += (_, _) => CloseCycler(false);
@@ -271,6 +272,7 @@ public partial class MainWindow : Window
         var tab = _active;
         if (tab == null || _panic) return;
         if (!AddressBar.IsKeyboardFocused) AddressBar.Text = tab.Url;
+        UpdateStoreButton(tab.Url);
         BackButton.IsEnabled = tab.CanGoBack;
         ForwardButton.IsEnabled = tab.CanGoForward;
         ReloadIcon.SetResourceReference(System.Windows.Shapes.Path.DataProperty, tab.IsLoading ? "I_Close" : "I_Reload");
@@ -312,6 +314,7 @@ public partial class MainWindow : Window
         {
             var text = AddressBar.Text.Trim();
             if (text.Length == 0) return;
+            if (OpenInternalAddress(text)) return;
             _active.Navigate(ToUrl(text));
             _active.FocusPage();
         }
@@ -341,6 +344,27 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Transforme le texte tapé en adresse, ou en recherche.</summary>
+    /// <summary>
+    /// Adresses des pages du navigateur, comme dans Opera GX et Chrome (« opera://settings », « chrome://extensions »,
+    /// « plume://historique »…) : elles ouvrent les pages de Plume au lieu d'une page d'erreur.
+    /// </summary>
+    bool OpenInternalAddress(string text)
+    {
+        var m = Regex.Match(text.Trim().ToLowerInvariant(), @"^(plume|opera|chrome|about|edge|brave)://([a-z_-]+)");
+        if (!m.Success) return false;
+        switch (m.Groups[2].Value)
+        {
+            case "settings": case "parametres": case "paramètres": OpenSettings(); return true;
+            case "extensions": case "mods": OpenExtensionsPage(); return true;
+            case "history": case "historique": ToggleFlyout("history"); return true;
+            case "downloads": case "telechargements": ToggleFlyout("downloads"); return true;
+            case "bookmarks": case "favoris": ToggleFlyout("bookmarks"); return true;
+            case "update": case "about": case "help": OpenUpdatePage(); return true;
+            case "newtab": case "startpage": _active?.Navigate(HomeUrl()); return true;
+        }
+        return false;
+    }
+
     static string ToUrl(string text)
     {
         // Pas de code tapé ou collé dans la barre d'adresse (technique d'arnaque courante) : on le cherche
@@ -529,6 +553,7 @@ public partial class MainWindow : Window
     void OpenSettings() => _ = OpenInternalTab("plume://parametres", "Paramètres", "\uE713", () =>
     {
         _settingsWindow = new SettingsWindow(this);
+        if (_pendingSettingsPage != null) { _settingsWindow.ShowPage(_pendingSettingsPage); _pendingSettingsPage = null; }
         return _settingsWindow;
     });
 
@@ -558,6 +583,7 @@ public partial class MainWindow : Window
         // Une fenêtre sans bordure "déborde" de l'écran quand elle est agrandie : on compense
         // Pas de bordure quand la fenêtre occupe tout l'écran
         ApplyWindowFrame();
+        ApplyChamferedCorner();
         MaxIcon.SetResourceReference(System.Windows.Shapes.Path.DataProperty, WindowState == WindowState.Maximized ? "I_Restore" : "I_Max");
     }
 

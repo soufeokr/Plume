@@ -91,7 +91,8 @@ public partial class MainWindow
     void UpdateMusicIndicator()
     {
         bool playing = _player?.IsPlaying == true;
-        MusicIcon.SetResourceReference(TextBlock.ForegroundProperty, _musicOpen || playing ? "TextMain" : "Accent");
+        // Comme Opera GX : l'icône du lecteur devient pleine quand il est ouvert ou joue
+        MarkActive(MusicIcon, _musicOpen || playing);
         MusicLabel.Text = playing ? "Music Player · en cours" : "Music Player";
         MusicButton.ToolTip = null; // les commandes apparaissent au survol
     }

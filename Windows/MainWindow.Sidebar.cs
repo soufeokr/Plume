@@ -61,6 +61,7 @@ public partial class MainWindow
     {
         var tool = _extraTools.FirstOrDefault(t => t.Key == "shaders");
         if (tool.Button != null) tool.Button.Visibility = App.Settings.ShadersEnabled ? Visibility.Visible : Visibility.Collapsed;
+        ArrangeGxSidebar();
     }
 
     /// <summary>Repli / déploiement de la barre : mêmes règles que le bouton Music Player.</summary>
@@ -82,7 +83,7 @@ public partial class MainWindow
         foreach (var tool in _extraTools)
             if (tool.Key == key)
             {
-                tool.Icon.SetResourceReference(TextElement.ForegroundProperty, visible ? "TextMain" : "IconAccent");
+                MarkActive(tool.Icon, visible);
                 return true;
             }
         return false;

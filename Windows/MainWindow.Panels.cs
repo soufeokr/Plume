@@ -79,6 +79,7 @@ public partial class MainWindow
             _sitePanels.Remove(key);
             if (_flyouts.Remove("panel:" + key, out var fly)) fly.Close();
         }
+        ArrangeGxSidebar();
     }
 
     /// <summary>Repli de la barre latérale : les messageries suivent la disposition du bouton Music Player.</summary>

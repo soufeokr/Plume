@@ -633,16 +633,21 @@ public partial class BrowserTab
         var client = DevTools();
         if (client != null)
         {
-            // Pubs YouTube, Global Privacy Control, puis les scripts de la fenêtre (Video Popout…)
-            if (YouTubeAdBlock.Script() is { Length: > 0 } yt) _youTubeScriptId = await Engine.AddDocumentScriptAsync(client, yt);
-            if (App.Settings.GlobalPrivacyControl) await Engine.AddDocumentScriptAsync(client, Privacy.GpcScript);
+            // Tout est envoyé d'un coup au moteur, puis attendu ensemble : la première page s'ouvre plus tôt
+            // (avant, chaque réglage attendait la réponse du précédent).
+            var pending = new List<Task>();
+            Task<string?>? youTube = null;
+            if (YouTubeAdBlock.Script() is { Length: > 0 } yt) pending.Add(youTube = Engine.AddDocumentScriptAsync(client, yt));
+            if (App.Settings.GlobalPrivacyControl) pending.Add(Engine.AddDocumentScriptAsync(client, Privacy.GpcScript));
             if (ExtraScripts != null)
-                foreach (var script in ExtraScripts(this)) await Engine.AddDocumentScriptAsync(client, script);
+                foreach (var script in ExtraScripts(this)) pending.Add(Engine.AddDocumentScriptAsync(client, script));
             // Thème sombre demandé aux sites (prefers-color-scheme)
-            await DevToolsAsync("Emulation.setEmulatedMedia", new()
+            pending.Add(DevToolsAsync("Emulation.setEmulatedMedia", new()
             {
                 ["features"] = new object[] { new Dictionary<string, object> { ["name"] = "prefers-color-scheme", ["value"] = App.Settings.DarkSites ? "dark" : "light" } },
-            });
+            }));
+            try { await Task.WhenAll(pending); } catch { }
+            if (youTube is { IsCompletedSuccessfully: true }) _youTubeScriptId = youTube.Result;
         }
         if (Browser != b) return;
         try { b.GetBrowserHost()?.SetAudioMuted(_muted); } catch { }

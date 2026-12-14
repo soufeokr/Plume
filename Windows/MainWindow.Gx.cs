@@ -11,6 +11,9 @@ namespace Plume;
 public partial class MainWindow
 {
     readonly Dictionary<string, FlyoutWindow> _flyouts = new();
+
+    /// <summary>Couche où s'affichent les panneaux (Music Player, GX Control…), par-dessus la page.</summary>
+    internal readonly Canvas FlyoutLayer = new() { ClipToBounds = true };
     readonly DownloadManager _downloads = new();
     GxEngine? _gx;
     bool _cacheCleanedOnExit;
@@ -23,6 +26,20 @@ public partial class MainWindow
         _downloads.Started += _ => PeekFlyout("downloads");
         LocationChanged += (_, _) => FollowPinnedFlyouts();
         SizeChanged += (_, _) => FollowPinnedFlyouts();
+        // Couche des panneaux, au-dessus de toute la fenêtre : les panneaux ne sont plus des fenêtres à part
+        if (RootBorder.Child is Grid rootGrid)
+        {
+            Grid.SetRowSpan(FlyoutLayer, 99);
+            Grid.SetColumnSpan(FlyoutLayer, 99);
+            Panel.SetZIndex(FlyoutLayer, 100);
+            rootGrid.Children.Add(FlyoutLayer);
+        }
+        // Clic ailleurs (page, barres…) : les panneaux non épinglés se rangent, comme dans Opera GX
+        PreviewMouseDown += (_, e) =>
+        {
+            foreach (var fly in _flyouts.Values.ToList())
+                if (fly.IsVisible && !fly.IsPinned && !fly.Contains(e.OriginalSource as DependencyObject)) fly.Hide();
+        };
         Action layout = () => Dispatcher.BeginInvoke(new Action(UpdateDockedPanels), System.Windows.Threading.DispatcherPriority.Background);
         FlyoutWindow.LayoutChanged += layout;
         Closed += (_, _) => FlyoutWindow.LayoutChanged -= layout;
@@ -112,7 +129,7 @@ public partial class MainWindow
             if (LightExtraTool(key, visible)) return;
             if (key == "easysetup") { _easySetupButton?.SetResourceReference(ForegroundProperty, visible ? "Accent" : "TextMain"); return; }
             var icon = key switch { "downloads" => DownloadsIcon, "cleaner" => CleanerIcon, _ => ControlIcon };
-            icon.SetResourceReference(TextBlock.ForegroundProperty, visible ? "TextMain" : "IconAccent");
+            MarkActive(icon, visible);
         };
         _flyouts[key] = fly;
         return fly;
@@ -184,7 +201,7 @@ public partial class MainWindow
         bool active = _downloads.ActiveCount > 0;
         DownloadsLabel.Text = active ? $"Téléchargements ({_downloads.OverallProgress:P0})" : "Téléchargements";
         if (!(_flyouts.TryGetValue("downloads", out var fly) && fly.IsVisible))
-            DownloadsIcon.SetResourceReference(TextBlock.ForegroundProperty, active ? "TextMain" : "IconAccent");
+            MarkActive(DownloadsIcon, active);
     }
 
     // ───────── Mémoire des onglets ─────────

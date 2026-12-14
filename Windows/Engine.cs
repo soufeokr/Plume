@@ -72,7 +72,9 @@ public static class Engine
             cef.CefCommandLineArgs["disable-gpu"] = "1";
             cef.CefCommandLineArgs["disable-gpu-compositing"] = "1";
         }
-        var features = "ParallelDownloading";
+        // Retour / suivant instantanés (page gardée en mémoire), défilement doux comme Chrome
+        var features = "ParallelDownloading,BackForwardCache";
+        cef.CefCommandLineArgs["enable-smooth-scrolling"] = "1";
         if (s.ForceDarkAllSites) features += ",WebContentsForceDark";
         cef.CefCommandLineArgs["enable-features"] = features;
         return Cef.Initialize(cef, performDependencyCheck: true, browserProcessHandler: new PlumeProcessHandler());

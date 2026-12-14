@@ -75,6 +75,7 @@ public partial class MainWindow
         MoveTabPanel(TabAreaHost);
         SetTabsCompact(!pinned);
         Dispatcher.BeginInvoke(() => _active?.Header.BringIntoView(), DispatcherPriority.Loaded);
+        ArrangeGxSidebar();
     }
 
     void PinTabsButton_Click(object sender, RoutedEventArgs e)

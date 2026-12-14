@@ -24,8 +24,8 @@ favoris, téléchargements…) s'ouvre dans un **panneau** collé à la barre.
 | Échap ferme le panneau (demande fréquente des utilisateurs) | | ✅ |
 | Barre des messageries : retour, actualiser, ouvrir dans un onglet | On navigue dans WhatsApp/Discord sans quitter le panneau | ✅ (nouveau, + couper le son) |
 | Les messageries restent connectées, badge de messages non lus | | ✅ |
-| Zoom du panneau bloqué à 100 % (Opera 132+) | | ✅ (même comportement) |
-| Raccourci pour afficher/masquer la barre latérale | | ◐ (option « Afficher la barre latérale ») |
+| Afficher/masquer la barre latérale | | ✅ (option ; masquée, ses outils et messageries passent dans le menu Plume) |
+| Panneaux à angles droits, collés à la barre | | ✅ |
 
 ## 2. Configuration facile (Easy Setup)
 

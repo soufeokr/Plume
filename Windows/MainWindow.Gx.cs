@@ -23,8 +23,9 @@ public partial class MainWindow
         _downloads.Started += _ => PeekFlyout("downloads");
         LocationChanged += (_, _) => FollowPinnedFlyouts();
         SizeChanged += (_, _) => FollowPinnedFlyouts();
-        FlyoutWindow.LayoutChanged += () => Dispatcher.BeginInvoke(new Action(UpdateDockedPanels),
-            System.Windows.Threading.DispatcherPriority.Background);
+        Action layout = () => Dispatcher.BeginInvoke(new Action(UpdateDockedPanels), System.Windows.Threading.DispatcherPriority.Background);
+        FlyoutWindow.LayoutChanged += layout;
+        Closed += (_, _) => FlyoutWindow.LayoutChanged -= layout;
     }
 
     /// <summary>

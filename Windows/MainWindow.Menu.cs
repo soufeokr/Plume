@@ -45,9 +45,17 @@ public partial class MainWindow
         menu.Items.Add(MenuEntry("", "Effacer les données de navigation…", "Ctrl+Maj+Suppr", ShowClearDataMenu));
         menu.Items.Add(MenuEntry("", "Plume sur Android…", "", OpenAndroidPopup));
         menu.Items.Add(new Separator());
+        menu.Items.Add(GxEntry("I_Music", "Music Player", "Ctrl+Maj+M", () => _ = ToggleMusicPanel()));
         menu.Items.Add(GxEntry("I_Download", "Téléchargements", "Ctrl+J", () => ToggleFlyout("downloads")));
         menu.Items.Add(GxEntry("I_Broom", "GX Cleaner", "Ctrl+Maj+K", () => ToggleFlyout("cleaner")));
         menu.Items.Add(GxEntry("I_Gauge", "GX Control", "Ctrl+Maj+G", () => ToggleFlyout("control")));
+        // Barre latérale masquée : ses messageries restent accessibles ici
+        if (BrowserTab.Horizontal && !App.Settings.ShowSidebar)
+            foreach (var p in SitePanels.Where(p => App.Settings.SidebarPanels.Contains(p.Key)))
+            {
+                var key = p.Key;
+                menu.Items.Add(GxEntry("I_Chat", p.Name, "", () => ToggleSitePanel(key)));
+            }
         menu.Items.Add(GxEntry("I_Puzzle", "Extensions", "Ctrl+Maj+E", OpenExtensionsPage));
         menu.Items.Add(GxEntry("I_Search", "Rechercher dans les onglets", "Ctrl+Espace", OpenTabSearch));
         menu.Items.Add(GxEntry("I_Camera", "Capture de la page", "Ctrl+Maj+S", () => _ = TakeSnapshot()));

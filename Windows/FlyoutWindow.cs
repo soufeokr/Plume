@@ -144,7 +144,7 @@ public class FlyoutWindow : Window
         frame.SetResourceReference(Border.BorderBrushProperty, "Border");
         Content = frame;
 
-        SourceInitialized += (_, _) => Native.RoundCorners(this);
+        // Panneaux à angles droits, comme ceux d'Opera GX (collés à la barre latérale ou à la page)
         Deactivated += (_, _) =>
         {
             if (_pinned || !IsVisible) return;

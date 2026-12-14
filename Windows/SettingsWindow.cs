@@ -212,13 +212,13 @@ public class SettingsWindow : Border
                     Switch(s.DarkSites, on => { s.DarkSites = on; s.Save(); _main.ApplyAllProfiles(); _main.UpdateDarkButton(); })),
                 Row("Assombrir tous les sites", "Même ceux qui n'ont pas de version sombre. S'applique au prochain démarrage de Plume.",
                     Switch(s.ForceDarkAllSites, on => { s.ForceDarkAllSites = on; s.Save(); _main.ForceDarkItem.IsChecked = on; })),
-                Row("Zoom des pages", "Taille par défaut des pages. Ctrl+molette, Ctrl++ et Ctrl+− changent le zoom d'un onglet ; Ctrl+0 revient à cette valeur.",
+                Row("Zoom des pages", "Taille par défaut des pages. Ctrl++ et Ctrl+− changent le zoom d'un onglet ; Ctrl+0 revient à cette valeur.",
                     Chips(new[] { ("75", "75 %"), ("90", "90 %"), ("100", "100 %"), ("110", "110 %"), ("125", "125 %"), ("150", "150 %") },
                         s.DefaultZoom.ToString(), key => { s.DefaultZoom = int.Parse(key); s.Save(); _main.UpdateToolbar(); }), stacked: true)));
 
         // ───────── Page de démarrage (comme Opera GX : Paramètres → Page de démarrage) ─────────
         void Start() { s.Save(); StartPage.WriteConfig(); _main.RefreshStartPages(); }
-        Section("", "Page de démarrage",
+        Section("", "Page de démarrage",
             Card(
                 Row("Fond d'écran", "Fond animé « Vagues GX », d'autres fonds, ou ton image : Configuration facile → Fonds d'écran.",
                     Switch(s.ShowWallpaper, on => { s.ShowWallpaper = on; Start(); })),
@@ -242,14 +242,14 @@ public class SettingsWindow : Border
             s.Save();
             return null;
         });
-        Section("", "Opera GX",
+        Section("", "Opera GX",
             Card(
                 Row("Panic Button", "Une touche coupe le son, met les vidéos en pause et cache tous les onglets derrière un site sage. La même touche ramène tout.",
                     Switch(s.PanicButton, on => { s.PanicButton = on; s.Save(); })),
                 Row("Touche du Panic Button", null, Chips(new[] { ("F12", "F12"), ("F9", "F9"), ("F10", "F10"), ("Pause", "Pause"), ("Scroll", "Arrêt défil") },
                     s.PanicKey, key => { s.PanicKey = key; s.Save(); }), stacked: true),
                 Row("Site du Panic Button", null, panicInput, stacked: true),
-                Row("Fake My History", "Après 14 jours sans ouvrir Plume, l'historique est remplacé par des recherches sages. Le bouton « Racheter mon âme » de l'historique le fait tout de suite.",
+                Row("Fake My History", "Après 14 jours sans ouvrir Plume, l'historique est remplacé par des recherches sages. Le bouton « Redeem my soul » de l'historique (Ctrl+H) le fait tout de suite.",
                     Switch(s.FakeHistoryAuto, on => { s.FakeHistoryAuto = on; s.Save(); })),
                 Row("Video Popout", "Un bouton sur les vidéos les détache dans une fenêtre flottante, toujours au-dessus.",
                     Switch(s.VideoPopout, on => { s.VideoPopout = on; s.Save(); })),
@@ -286,7 +286,7 @@ public class SettingsWindow : Border
         }
         volumes.Add(Row("Musique d'ambiance", "Une musique calme qui s'intensifie quand tu cliques et tapes (Configuration facile → Sons et musique).",
             Switch(s.BackgroundMusic, on => { s.BackgroundMusic = on; s.Save(); BackgroundMusic.Apply(); })));
-        Section("", "Sons du navigateur", Card(volumes.ToArray()));
+        Section("", "Sons du navigateur", Card(volumes.ToArray()));
 
         // ───────── Téléchargements ─────────
         var folderText = Dim(s.DownloadFolder == "" ? "Dossier Téléchargements de Windows" : s.DownloadFolder);
@@ -303,7 +303,7 @@ public class SettingsWindow : Border
         var folderButtons = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
         folderButtons.Children.Add(change);
         folderButtons.Children.Add(reset);
-        Section("", "Téléchargements",
+        Section("", "Téléchargements",
             Card(
                 Row("Emplacement", null, Stack(folderText, folderButtons), stacked: true),
                 Row("Demander où enregistrer chaque fichier", null, Switch(s.AskWhereToSave, on => { s.AskWhereToSave = on; s.Save(); }))));
@@ -374,7 +374,7 @@ public class SettingsWindow : Border
             };
             messengers.Children.Add(box);
         }
-        Section("", "Barre latérale",
+        Section("", "Barre latérale",
             Card(
                 Row("Service du Music Player", "Icône ♪ de la barre latérale (Ctrl+Maj+M). Survole-la pour les commandes rapides. Les touches multimédia du clavier le pilotent aussi.",
                     Chips(services, s.PlayerService, key => _main.SwitchMusicService(key)), stacked: true),
@@ -436,7 +436,7 @@ public class SettingsWindow : Border
             Updater.SetToken(text);
             return null;
         });
-        Section("", "Mises à jour",
+        Section("", "Mises à jour",
             Card(
                 Row("Mettre à jour Plume", null, Stack(updateStatus, updateButton!), stacked: true),
                 Row("Jeton GitHub (facultatif)",

@@ -44,10 +44,11 @@ public partial class MainWindow
         _cyclerTabs = _cyclerOrder.Where(shown.Contains).Concat(shown.Where(t => !_cyclerOrder.Contains(t))).ToList();
         _cyclerTabs.Remove(_active);
         _cyclerTabs.Insert(0, _active);
+        if (_cyclerTabs.Count > 12) _cyclerTabs = _cyclerTabs.Take(12).ToList(); // une seule rangée de cartes
         _cyclerIndex = direction > 0 ? 1 : _cyclerTabs.Count - 1;
 
         _cyclerRow = new StackPanel { Orientation = Orientation.Horizontal };
-        foreach (var tab in _cyclerTabs.Take(12))
+        foreach (var tab in _cyclerTabs)
         {
             var t = tab;
             var icon = new Border { Width = 48, Height = 48, CornerRadius = new CornerRadius(10), Margin = new Thickness(0, 14, 0, 10) };

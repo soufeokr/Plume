@@ -22,6 +22,8 @@ public partial class MainWindow
     void InitGxPlus()
     {
         StartPage.Prepare();
+        BrowserTab.IsolatedBindings = ChromeExtensions.Bindings;
+        BrowserTab.IsolatedScripts = ChromeExtensions.IsolatedScripts;
         BrowserTab.ExtraScripts = _ =>
         {
             var list = new List<string>();

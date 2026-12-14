@@ -103,12 +103,18 @@ public static class ExtensionHost
     static readonly Dictionary<string, Dictionary<string, string>> ActionState = new();
 
     /// <summary>Un endroit où envoyer une réponse : une page (et si possible le cadre qui a parlé).</summary>
-    sealed record Endpoint(ChromiumWebBrowser Browser, IFrame? Frame, string Ext, string Ctx, BrowserTab? Tab)
+    sealed record Endpoint(ChromiumWebBrowser Browser, IFrame? Frame, string Ext, string Ctx, BrowserTab? Tab, int Context = 0)
     {
         public void Send(object payload)
         {
             var json = JsonSerializer.Serialize(payload);
             var script = $"window.__pxd_{DispatchName}&&window.__pxd_{DispatchName}({JsonSerializer.Serialize(json)})";
+            // Script de contenu dans son monde isolé : on lui répond dans ce monde-là, jamais dans la page
+            if (Context != 0 && Tab != null)
+            {
+                _ = Tab.EvaluateInContextAsync(Context, script).ContinueWith(t => { try { t.Result?.Dispose(); } catch { } });
+                return;
+            }
             try
             {
                 if (Frame is { IsValid: true }) { Frame.ExecuteJavaScriptAsync(script); return; }
@@ -116,7 +122,7 @@ public static class ExtensionHost
             catch { /* cadre fermé : on répond à la page */ }
             Engine.Run(Browser, script);
         }
-        public bool Same(Endpoint o) => o.Browser == Browser;
+        public bool Same(Endpoint o) => o.Browser == Browser && o.Context == Context;
     }
 
     sealed class PendingReply
@@ -357,6 +363,65 @@ public static class ExtensionHost
     // ───────── Pont : messages reçus des pages ─────────
 
     /// <summary>Message d'une page (onglet, arrière-plan, popup). Appelé sur le fil du moteur.</summary>
+    // ───────── Mondes isolés des scripts de contenu ─────────
+
+    /// <summary>Contextes (mondes isolés) où tournent les scripts d'une extension, par onglet.</summary>
+    static readonly Dictionary<(int Tab, string Ext), HashSet<int>> IsoContexts = new();
+
+    /// <summary>Un script de contenu parle par la liaison secrète de son monde isolé (fil du moteur).</summary>
+    public static void ReceiveIsolated(BrowserTab tab, string bindingName, string payload, int contextId)
+    {
+        if (string.IsNullOrEmpty(payload) || !payload.Contains(Token)) return;
+        Engine.OnUi(() =>
+        {
+            try
+            {
+                var ext = ChromeExtensions.Installed.FirstOrDefault(e => e.Enabled && ChromeExtensions.BindingName(e) == bindingName);
+                if (ext == null || tab.Browser == null) return;
+                var key = (tab.ExtId, ext.Id);
+                if (!IsoContexts.TryGetValue(key, out var set)) IsoContexts[key] = set = new HashSet<int>();
+                set.Add(contextId);
+                Handle(tab.Browser, null, payload, tab, null, tab.Url, true, contextId, ext.Id);
+            }
+            catch { }
+        });
+    }
+
+    public static void ContextGone(BrowserTab tab, int contextId)
+    {
+        foreach (var (key, set) in IsoContexts) if (key.Tab == tab.ExtId) set.Remove(contextId);
+        DropDeadPorts(tab);
+    }
+
+    public static void ContextsCleared(BrowserTab tab)
+    {
+        foreach (var key in IsoContexts.Keys.Where(k => k.Tab == tab.ExtId).ToList()) IsoContexts.Remove(key);
+        DropDeadPorts(tab);
+    }
+
+    /// <summary>Ports ouverts avec un monde isolé qui n'existe plus : l'autre côté apprend la fermeture.</summary>
+    static void DropDeadPorts(BrowserTab tab)
+    {
+        foreach (var (id, pair) in Ports.ToList())
+        {
+            bool Dead(Endpoint? e) => e != null && e.Context != 0 && e.Tab == tab &&
+                !(IsoContexts.TryGetValue((tab.ExtId, e.Ext), out var s) && s.Contains(e.Context));
+            if (!Dead(pair.A) && !Dead(pair.B)) continue;
+            Ports.Remove(id);
+            var alive = Dead(pair.A) ? pair.B : pair.A;
+            alive?.Send(new { k = "port.close", ext = pair.A.Ext, port = id });
+        }
+    }
+
+    /// <summary>Scripts de contenu d'une extension dans un onglet : ses mondes isolés, sinon la page (ancien mode).</summary>
+    static Endpoint[] ContentEndpoints(BrowserTab tab, string extId)
+    {
+        if (tab.Browser == null) return Array.Empty<Endpoint>();
+        if (IsoContexts.TryGetValue((tab.ExtId, extId), out var set) && set.Count > 0)
+            return set.Select(c => new Endpoint(tab.Browser, null, extId, "content", tab, c)).ToArray();
+        return new[] { new Endpoint(tab.Browser, null, extId, "content", tab) };
+    }
+
     public static void Receive(ChromiumWebBrowser source, IFrame? frame, object? message, BrowserTab? tab, string? ownerExt = null)
     {
         if (message is not string text || !text.Contains(Token)) return;
@@ -374,10 +439,11 @@ public static class ExtensionHost
     /// <summary>Ce qu'un script de page a le droit de demander (comme dans Chrome).</summary>
     static readonly HashSet<string> ContentOps = new()
     {
-        "storage.get", "storage.set", "storage.remove", "storage.clear", "runtime.sendMessage", "port.open", "port.post", "port.close", "reply",
+        "storage.get", "storage.set", "storage.remove", "storage.clear", "runtime.sendMessage", "port.open", "port.post", "port.close", "reply", "content.hello",
     };
 
-    static void Handle(ChromiumWebBrowser source, IFrame? frame, string text, BrowserTab? tab, string? ownerExt, string frameUrl, bool isMain)
+    static void Handle(ChromiumWebBrowser source, IFrame? frame, string text, BrowserTab? tab, string? ownerExt, string frameUrl, bool isMain,
+        int isoContext = 0, string? isoExt = null)
     {
         using var doc = JsonDocument.Parse(text);
         var m = doc.RootElement;
@@ -389,17 +455,18 @@ public static class ExtensionHost
         // Une page d'extension ne parle qu'au nom de son extension
         if (ownerExt != null && ownerExt != extId) return;
         // Qui parle ? Jamais d'après le message lui-même, toujours d'après la page qui l'envoie.
-        if (Backgrounds.TryGetValue(extId, out var bgb) && bgb == source) ctx = "bg";
+        if (isoExt != null) { if (isoExt != extId || tab == null) return; ctx = "content"; }
+        else if (Backgrounds.TryGetValue(extId, out var bgb) && bgb == source) ctx = "bg";
         else if (PageOwners.TryGetValue(source, out var owner) && owner == extId) ctx = "popup";
         else if (tab != null && isMain && frameUrl.StartsWith(ChromeExtensions.BaseUrl(ext), StringComparison.OrdinalIgnoreCase)) ctx = "page";
         else if (tab != null && !frameUrl.Contains("://" + BrowserTab.StartHost + "/", StringComparison.OrdinalIgnoreCase) &&
                  (ChromeExtensions.MatchesContent(ext, frameUrl) || WasInjected(extId, tab))) ctx = "content";
         else return;
         var op = m.GetProperty("op").GetString() ?? "";
-        if (ctx == "content" && !ContentOps.Contains(op)) { if (m.TryGetProperty("cb", out var dc) && dc.TryGetInt64(out var dcv)) new Endpoint(source, frame, extId, ctx, tab).Send(new { k = "res", cb = dcv, error = "Non disponible depuis un script de page." }); return; }
+        if (ctx == "content" && !ContentOps.Contains(op)) { if (m.TryGetProperty("cb", out var dc) && dc.TryGetInt64(out var dcv)) new Endpoint(source, frame, extId, ctx, tab, isoContext).Send(new { k = "res", cb = dcv, error = "Non disponible depuis un script de page." }); return; }
         var args = m.TryGetProperty("a", out var a) && a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().Select(x => x.Clone()).ToArray() : Array.Empty<JsonElement>();
         long cb = m.TryGetProperty("cb", out var c) && c.TryGetInt64(out var cv) ? cv : 0;
-        var me = new Endpoint(source, frame, extId, ctx, tab);
+        var me = new Endpoint(source, frame, extId, ctx, tab, isoContext);
 
         void Ok(object? value) => me.Send(new { k = "res", cb, value });
         void Err(string error) => me.Send(new { k = "res", cb, error });
@@ -407,6 +474,7 @@ public static class ExtensionHost
 
         switch (op)
         {
+            case "content.hello": Ok(null); break;
             case "storage.get": Ok(Storage.Get(extId, Arg(0).GetString() ?? "local", Arg(1))); break;
             case "storage.set": Ok(null); Storage.Set(extId, Arg(0).GetString() ?? "local", Arg(1)); break;
             case "storage.remove": Ok(null); Storage.Remove(extId, Arg(0).GetString() ?? "local", Arg(1)); break;
@@ -417,8 +485,7 @@ public static class ExtensionHost
             {
                 var target = Arg(0).ValueKind == JsonValueKind.Number ? _main?.ExtFindTab(Arg(0).GetInt32()) : null;
                 if (target?.Browser == null) { Err("Could not establish connection. Receiving end does not exist."); break; }
-                var targetEp = new Endpoint(target.Browser, null, extId, "content", target);
-                Ask(me, cb, new[] { targetEp }, Arg(1), SenderOf(me, ext));
+                Ask(me, cb, ContentEndpoints(target, extId), Arg(1), SenderOf(me, ext));
                 break;
             }
             case "reply":
@@ -445,7 +512,7 @@ public static class ExtensionHost
                 if (Arg(2).ValueKind == JsonValueKind.Number && ctx != "content")
                 {
                     var t = _main?.ExtFindTab(Arg(2).GetInt32());
-                    if (t?.Browser != null) other = new Endpoint(t.Browser, null, extId, "content", t);
+                    if (t?.Browser != null) other = ContentEndpoints(t, extId).FirstOrDefault();
                 }
                 else other = ExtensionPages(extId).FirstOrDefault(p => !p.Same(me));
                 Ports[portId] = (me, other);
@@ -509,7 +576,7 @@ public static class ExtensionHost
                 break;
             }
 
-            case "scripting.exec": _ = ExecuteAsync(ext, Arg(0), Arg(1), Arg(2), Arg(3), Ok, Err, tab); break;
+            case "scripting.exec": _ = ExecuteAsync(ext, Arg(0), Arg(1), Arg(2), Arg(3), Ok, Err, tab, Arg(5).ValueKind == JsonValueKind.String && Arg(5).GetString() == "MAIN"); break;
             case "scripting.css":
             {
                 var t = Arg(0).ValueKind == JsonValueKind.Number ? _main?.ExtFindTab(Arg(0).GetInt32()) : tab ?? _main?.ExtActiveTab();
@@ -685,12 +752,12 @@ public static class ExtensionHost
     }
 
     static async Task ExecuteAsync(ChromeExtension ext, JsonElement tabId, JsonElement func, JsonElement args, JsonElement files,
-        Action<object?> ok, Action<string> err, BrowserTab? fromTab)
+        Action<object?> ok, Action<string> err, BrowserTab? fromTab, bool mainWorld = false)
     {
         var tab = tabId.ValueKind == JsonValueKind.Number ? _main?.ExtFindTab(tabId.GetInt32()) : fromTab ?? _main?.ExtActiveTab();
         if (tab?.Browser == null || !tab.Browser.IsBrowserInitialized) { err("Cannot access contents of the page."); return; }
-        // Le code injecté peut parler à l'extension depuis cet onglet (messages, ports), comme un script de page déclaré
-        lock (Injected) Injected.Add((ext.Id, tab.ExtId));
+        if (!mainWorld) { await ExecuteIsolatedAsync(ext, tab, func, args, files, ok, err); return; }
+        // Monde de la page (« MAIN ») : comme dans Chrome, sans chrome.* ni pont
         try
         {
             var results = new List<object>();
@@ -698,9 +765,7 @@ public static class ExtensionHost
                 foreach (var f in files.EnumerateArray())
                     if (ReadExtFile(ext, f.GetString()) is { } code)
                     {
-                        // Comme un script de page de l'extension : avec son chrome.*
-                        var wrapped = ChromeExtensions.WrapForPage(ext, code);
-                        var r = await tab.Browser.EvaluateScriptAsync(wrapped, TimeSpan.FromSeconds(20));
+                        var r = await tab.Browser.EvaluateScriptAsync("(function(){\n" + code + "\n})()", TimeSpan.FromSeconds(20));
                         results.Add(new { frameId = 0, result = r.Success ? r.Result : null });
                     }
             if (func.ValueKind == JsonValueKind.String)
@@ -715,6 +780,56 @@ public static class ExtensionHost
             ok(results);
         }
         catch (Exception ex) { err(ex.Message); }
+    }
+
+    /// <summary>
+    /// scripting.executeScript par défaut (monde « ISOLATED ») : dans le monde isolé de l'extension,
+    /// avec son chrome.*, invisible pour la page.
+    /// </summary>
+    static async Task ExecuteIsolatedAsync(ChromeExtension ext, BrowserTab tab, JsonElement func, JsonElement args, JsonElement files,
+        Action<object?> ok, Action<string> err)
+    {
+        try
+        {
+            using var tree = await tab.DevToolsAsync("Page.getFrameTree");
+            var frameId = tree?.RootElement.GetProperty("frameTree").GetProperty("frame").GetProperty("id").GetString();
+            if (frameId == null) { err("Cannot access contents of the page."); return; }
+            using var world = await tab.DevToolsAsync("Page.createIsolatedWorld", new() { ["frameId"] = frameId, ["worldName"] = ChromeExtensions.WorldName(ext) });
+            if (world == null || !world.RootElement.TryGetProperty("executionContextId", out var cid)) { err("Cannot access contents of the page."); return; }
+            int context = cid.GetInt32();
+            // L'API de l'extension dans ce monde (déjà là si ses scripts de contenu y tournent)
+            (await tab.EvaluateInContextAsync(context, ChromeExtensions.IsolatedBootstrap(ext)))?.Dispose();
+            var results = new List<object>();
+            if (files.ValueKind == JsonValueKind.Array)
+                foreach (var f in files.EnumerateArray())
+                    if (ReadExtFile(ext, f.GetString()) is { } code)
+                    {
+                        using var r = await tab.EvaluateInContextAsync(context, code);
+                        results.Add(new { frameId = 0, result = ResultOf(r) });
+                    }
+            if (func.ValueKind == JsonValueKind.String)
+            {
+                var argList = args.ValueKind == JsonValueKind.Array ? args.GetRawText() : "[]";
+                var expr = $"(async function(){{try{{var r=await ({func.GetString()}).apply(null,{argList});return JSON.stringify(r===undefined?null:r);}}catch(e){{return JSON.stringify(null);}}}})()";
+                using var r = await tab.EvaluateInContextAsync(context, expr, awaitPromise: true);
+                object? value = null;
+                if (ResultOf(r) is JsonElement { ValueKind: JsonValueKind.String } s) { try { value = JsonSerializer.Deserialize<JsonElement>(s.GetString()!); } catch { } }
+                results.Add(new { frameId = 0, result = value });
+            }
+            ok(results);
+        }
+        catch (Exception ex) { err(ex.Message); }
+    }
+
+    /// <summary>Valeur renvoyée par Runtime.evaluate (returnByValue), ou null.</summary>
+    static object? ResultOf(JsonDocument? r)
+    {
+        try
+        {
+            if (r != null && r.RootElement.TryGetProperty("result", out var res) && res.TryGetProperty("value", out var v)) return v.Clone();
+        }
+        catch { }
+        return null;
     }
 
     static string? ReadExtFile(ChromeExtension ext, string? relative)
@@ -747,6 +862,7 @@ public static class ExtensionHost
     public static void TabRemoved(BrowserTab tab)
     {
         lock (Injected) Injected.RemoveWhere(x => x.Tab == tab.ExtId);
+        foreach (var key in IsoContexts.Keys.Where(k => k.Tab == tab.ExtId).ToList()) IsoContexts.Remove(key);
         foreach (var capKey in Captures.Where(cap => cap.Value.Tab == tab).Select(cap => cap.Key).ToList()) Captures.Remove(capKey);
         foreach (var (id, b) in Backgrounds) Fire(id, "tabs.onRemoved", new object[] { tab.ExtId, new { windowId = 1, isWindowClosing = false } }, b);
     }
@@ -1006,15 +1122,18 @@ public static class ExtensionHost
             var payloadArgs = new object[] { JsonSerializer.Deserialize<JsonElement>(json), area };
             var areaArgs = new object[] { JsonSerializer.Deserialize<JsonElement>(json) };
             // Toutes les parties de l'extension l'apprennent : pages, popup, onglets
-            var targets = ExtensionPages(ext).Select(p => p.Browser).ToList();
-            // … et les onglets où ses scripts tournent (pas les autres sites)
+            var endpoints = ExtensionPages(ext).Select(p => p.Browser).Distinct().Select(b => new Endpoint(b, null, ext, "", null)).ToList();
+            // … et les onglets où ses scripts tournent (leurs mondes isolés), ou ses pages ouvertes dans un onglet
             var extInfo = ChromeExtensions.Installed.FirstOrDefault(e => e.Id == ext);
             if (_main != null && extInfo != null)
-                targets.AddRange(_main.ExtTabs().Where(t => t.Browser != null && (ChromeExtensions.MatchesContent(extInfo, t.Url) ||
-                    t.Url.StartsWith(ChromeExtensions.BaseUrl(extInfo), StringComparison.OrdinalIgnoreCase))).Select(t => t.Browser!));
-            foreach (var b in targets.Distinct())
+                foreach (var t in _main.ExtTabs().Where(t => t.Browser != null))
+                {
+                    if (t.Url.StartsWith(ChromeExtensions.BaseUrl(extInfo), StringComparison.OrdinalIgnoreCase)) endpoints.Add(new Endpoint(t.Browser!, null, ext, "", t));
+                    else if (IsoContexts.TryGetValue((t.ExtId, ext), out var set))
+                        endpoints.AddRange(set.Select(c => new Endpoint(t.Browser!, null, ext, "content", t, c)));
+                }
+            foreach (var ep in endpoints)
             {
-                var ep = new Endpoint(b, null, ext, "", null);
                 ep.Send(new { k = "event", ext, name = "storage.onChanged", args = payloadArgs });
                 ep.Send(new { k = "event", ext, name = "storage." + area + ".onChanged", args = areaArgs });
             }

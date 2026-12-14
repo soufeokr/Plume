@@ -22,7 +22,9 @@ public static class ExtensionApi
 var __plx = (function(){
  var TOKEN = "__TOKEN__", DNAME = '__pxd___DISPATCH__';
  var CS = window.CefSharp || window.cefSharp;
- var post = CS && (CS.PostMessage || CS.postMessage) ? (CS.PostMessage || CS.postMessage).bind(CS) : null;
+ // Monde isolé (scripts de contenu) : liaison secrète du moteur, invisible pour la page ; sinon le pont de CefSharp
+ var IP = typeof __plxIsoPost === 'function' ? __plxIsoPost : null;
+ var post = IP ? function (s) { IP(s); } : (CS && (CS.PostMessage || CS.postMessage) ? (CS.PostMessage || CS.postMessage).bind(CS) : null);
  var stringify = JSON.stringify, parse = JSON.parse, P = Promise;
  var reg = {}, pending = {}, seq = Math.floor(Math.random() * 1e9);
  function call(ext, ctx, op, args) {
@@ -119,7 +121,7 @@ var __plx = (function(){
   }
   var url = function (p) { return BASE + String(p || '').replace(/^\//, ''); };
   var tabMsg = function () { var a = plain(arguments); return wrap(call(ID, CTX, 'tabs.sendMessage', [a[0], a[1]]), arguments); };
-  var exec = function () { var a = plain(arguments), d = a[0] || {}; return wrap(call(ID, CTX, 'scripting.exec', [d.target && d.target.tabId, d.func ? String(d.func) : null, d.args || [], d.files || [], !!(d.target && d.target.allFrames)]), arguments); };
+  var exec = function () { var a = plain(arguments), d = a[0] || {}; return wrap(call(ID, CTX, 'scripting.exec', [d.target && d.target.tabId, d.func ? String(d.func) : null, d.args || [], d.files || [], !!(d.target && d.target.allFrames), d.world === 'MAIN' ? 'MAIN' : 'ISOLATED']), arguments); };
   var exec2 = function () { var a = plain(arguments), id = typeof a[0] === 'number' ? a[0] : null, d = (id === null ? a[0] : a[1]) || {}; return wrap(call(ID, CTX, 'scripting.exec', [id, d.code ? '()=>{' + d.code + '\n}' : null, [], d.file ? [d.file] : [], !!d.allFrames]).then(function (x) { return (x || []).map(function (y) { return y.result; }); }), arguments); };
   var css = function () { var a = plain(arguments), d = a[0] || {}; return wrap(call(ID, CTX, 'scripting.css', [d.target && d.target.tabId, d.css || null, d.files || []]), arguments); };
   var css2 = function () { var a = plain(arguments), id = typeof a[0] === 'number' ? a[0] : null, d = (id === null ? a[0] : a[1]) || {}; return wrap(call(ID, CTX, 'scripting.css', [id, d.code || null, d.file ? [d.file] : []]), arguments); };
@@ -271,6 +273,8 @@ var __plx = (function(){
    var send = function () { var d = document.documentElement, b = document.body; if (!b) return; call(ID, CTX, 'popup.size', [Math.max(d.scrollWidth, b.scrollWidth), Math.max(d.scrollHeight, b.scrollHeight)]); };
    addEventListener('load', function () { send(); try { new ResizeObserver(send).observe(document.body); } catch (e) {} });
   }
+  // Script de contenu dans son monde isolé : il se présente, pour recevoir messages et évènements
+  if (CTX === 'content' && IP) { try { call(ID, CTX, 'content.hello', [window === window.top, location.href]).catch(function () {}); } catch (e) {} }
   return full;
  }
  return { api: api };

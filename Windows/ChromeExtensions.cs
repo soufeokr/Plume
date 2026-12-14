@@ -42,7 +42,7 @@ public sealed class ChromeExtension
 
 public sealed record BackgroundInfo(string? Page, string? ServiceWorker, bool Module, string[] Scripts);
 
-public sealed record ContentScript(string[] Matches, string[] Excludes, string[] Js, string[] Css, string RunAt, bool AllFrames);
+public sealed record ContentScript(string[] Matches, string[] Excludes, string[] Js, string[] Css, string RunAt, bool AllFrames, string World = "ISOLATED");
 
 /// <summary>
 /// Extensions Chrome (Chrome Web Store, Opera addons, fichier .crx / .zip, ou dossier non empaqueté).
@@ -63,7 +63,7 @@ public static class ChromeExtensions
     /// <summary>Une extension a été installée, retirée, activée ou coupée.</summary>
     public static event Action? Changed { add => ChangedInner += value; remove => ChangedInner -= value; }
 
-    static void RaiseChanged() { _cacheValid = false; ChangedInner?.Invoke(); }
+    static void RaiseChanged() { _cacheValid = false; _isoCache = null; ChangedInner?.Invoke(); }
 
     // Client dédié : IPv4 d'abord, puis IPv6 (sans « happy eyeballs », un IPv6 en panne fait attendre ~20 s par essai),
     // décompression automatique ; pas de délai global (on suit l'avancement nous-mêmes)
@@ -129,7 +129,7 @@ public static class ChromeExtensions
 
     public static void Load()
     {
-        _cacheValid = false;
+        _cacheValid = false; _isoCache = null;
         Installed.Clear();
         if (!Directory.Exists(Folder)) return;
         foreach (var dir in Directory.EnumerateDirectories(Folder))
@@ -158,10 +158,11 @@ public static class ChromeExtensions
             {
                 string[] Arr(string key) => s.TryGetProperty(key, out var a) && a.ValueKind == JsonValueKind.Array
                     ? a.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToArray() : Array.Empty<string>();
-                // Les scripts « MAIN » et « ISOLATED » tournent ici dans la page : on les garde tous
+                // « ISOLATED » (par défaut) : monde à part, avec chrome.* ; « MAIN » : dans la page, sans API (comme Chrome)
                 scripts.Add(new ContentScript(Arr("matches"), Arr("exclude_matches"), Arr("js"), Arr("css"),
                     s.TryGetProperty("run_at", out var r) ? r.GetString() ?? "document_idle" : "document_idle",
-                    s.TryGetProperty("all_frames", out var f) && f.ValueKind == JsonValueKind.True));
+                    s.TryGetProperty("all_frames", out var f) && f.ValueKind == JsonValueKind.True,
+                    s.TryGetProperty("world", out var w) && w.ValueKind == JsonValueKind.String && w.GetString() == "MAIN" ? "MAIN" : "ISOLATED"));
             }
 
         string? icon = null;
@@ -434,20 +435,65 @@ public static class ChromeExtensions
         sb.Append(string.Join(',', enabled.Select(e => Json(e.Id) + ":[" + JsonSerializer.Serialize(e.Messages) + "," + e.ManifestJson + "]")));
         sb.Append("};var c=__plx.api(hit[0],'page',hit[1],info[hit[0]][0],info[hit[0]][1]);");
         sb.Append("try{Object.defineProperty(window,'chrome',{value:c,configurable:true,writable:true});}catch(e){window.chrome=c;}window.browser=c;return;}");
-        var active = enabled.Where(e => AllScripts(e).Any()).ToList();
+        // Dans la page elle-même : seulement les scripts « MAIN », sans API ni pont (la page ne voit jamais chrome.* des extensions)
+        var active = enabled.Where(e => AllScripts(e).Any(s => s.World == "MAIN")).ToList();
         if (active.Count > 0)
         {
             sb.Append(Runtime);
-            sb.Append(ExtensionApi.For());
             foreach (var ext in active)
             {
                 var mark = sb.Length;
-                try { AppendExtension(sb, ext); }
+                try { AppendExtension(sb, ext, mainWorld: true); }
                 catch { sb.Length = mark; } // une extension mal formée est ignorée, les autres tournent
             }
         }
         sb.Append("})();");
         return sb.ToString();
+    }
+
+    // ───────── Monde isolé des scripts de contenu (comme Chrome) ─────────
+
+    /// <summary>Nom du monde isolé d'une extension dans les pages.</summary>
+    public static string WorldName(ChromeExtension ext) => "plume_" + Regex.Replace(ext.Id, "[^A-Za-z0-9_-]", "_");
+
+    /// <summary>Nom (secret pour la session) de la liaison du moteur par laquelle ce monde parle à Plume.</summary>
+    public static string BindingName(ChromeExtension ext) =>
+        "__plxb_" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(ExtensionHost.Token + "|" + ext.Id)))[..16].ToLowerInvariant();
+
+    /// <summary>Installe l'API chrome.* de l'extension dans son monde isolé (une seule fois par monde).</summary>
+    public static string IsolatedBootstrap(ChromeExtension ext) =>
+        "var __plxIsoPost=globalThis[" + Json(BindingName(ext)) + "];if(!globalThis.__plxC&&typeof __plxIsoPost==='function'){" + ExtensionApi.For() +
+        "globalThis.__plxC=__plx.api(" + Json(ext.Id) + ",'content'," + Json(BaseUrl(ext)) + "," + JsonSerializer.Serialize(ext.Messages) + "," + ext.ManifestJson + ");" +
+        "try{Object.defineProperty(globalThis,'chrome',{value:globalThis.__plxC,configurable:true,writable:true});}catch(e){globalThis.chrome=globalThis.__plxC;}globalThis.browser=globalThis.__plxC;}";
+
+    /// <summary>Liaisons à créer dans chaque onglet (une par extension active) : nom de la liaison, nom du monde.</summary>
+    public static List<(string Binding, string World)> Bindings() =>
+        Installed.Where(e => e.Enabled).Select(e => (BindingName(e), WorldName(e))).ToList();
+
+    /// <summary>Scripts de contenu de chaque extension, à lancer dans son monde isolé : monde, source.</summary>
+    static List<(string World, string Source)>? _isoCache;
+
+    public static List<(string World, string Source)> IsolatedScripts() => _isoCache ??= BuildIsolatedScripts();
+
+    static List<(string World, string Source)> BuildIsolatedScripts()
+    {
+        var list = new List<(string, string)>();
+        foreach (var ext in Installed.Where(e => e.Enabled && AllScripts(e).Any(s => s.World != "MAIN")))
+        {
+            try
+            {
+                var sb = new StringBuilder();
+                sb.Append("(function(){if(globalThis.__plumeIsoRan)return;globalThis.__plumeIsoRan=1;var top=window===window.top,href=location.href;");
+                sb.Append("if(location.host===").Append(Json(BrowserTab.StartHost)).Append(")return;");
+                sb.Append(Runtime);
+                sb.Append(IsolatedBootstrap(ext));
+                AppendExtension(sb, ext, mainWorld: false);
+                sb.Append("})();");
+                list.Add((WorldName(ext), sb.ToString()));
+            }
+            catch (Exception ex) { Log($"Scripts de {ext.Id} illisibles : {ex.Message}"); }
+        }
+        return list;
     }
 
     public static string BaseUrl(ChromeExtension ext) => $"https://{BrowserTab.StartHost}/ext/{Uri.EscapeDataString(Path.GetFileName(ext.Folder))}/";
@@ -463,13 +509,11 @@ public static class ChromeExtensions
         return false;
     }
 
-    static void AppendExtension(StringBuilder sb, ChromeExtension ext)
+    static void AppendExtension(StringBuilder sb, ChromeExtension ext, bool mainWorld)
     {
         {
-            var baseUrl = $"https://{BrowserTab.StartHost}/ext/{Uri.EscapeDataString(Path.GetFileName(ext.Folder))}/";
-            sb.Append("(function(){var c=__plx.api(").Append(Json(ext.Id)).Append(",'content',").Append(Json(baseUrl)).Append(',')
-              .Append(JsonSerializer.Serialize(ext.Messages)).Append(',').Append(ext.ManifestJson).Append(");");
-            foreach (var s in AllScripts(ext))
+            sb.Append(mainWorld ? "(function(){var c=undefined;" : "(function(){var c=globalThis.__plxC;");
+            foreach (var s in AllScripts(ext).Where(x => (x.World == "MAIN") == mainWorld))
             {
                 var match = s.Matches.Select(PatternToRegex).Where(r => r != null).ToArray();
                 if (match.Length == 0) continue;
@@ -484,7 +528,7 @@ public static class ChromeExtensions
                     foreach (var js in s.Js)
                         if (ReadFile(ext.Folder, js) is { } code)
                             // Chaque fichier dans sa propre fonction : « chrome » et « browser » désignent l'API de Plume
-                            sb.Append("try{(function(chrome,browser){\n").Append(code).Append("\n}).call(window,c,c);}catch(e){console.warn('[Plume] extension ")
+                            sb.Append(mainWorld ? "try{(function(){\n" : "try{(function(chrome,browser){\n").Append(code).Append(mainWorld ? "\n}).call(window);}catch(e){console.warn('[Plume] extension " : "\n}).call(window,c,c);}catch(e){console.warn('[Plume] extension ")
                               .Append(Json(ext.Name)[1..^1].Replace("'", "")).Append(" :',e);}");
                     sb.Append("});");
                 }
@@ -595,7 +639,8 @@ function __plumeRun(at,f){if(at==='document_start')return f();if(at==='document_
         var runAt = e.TryGetProperty("runAt", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() ?? "document_idle" : "document_idle";
         var allFrames = e.TryGetProperty("allFrames", out var f) && f.ValueKind == JsonValueKind.True;
         var persist = !(e.TryGetProperty("persistAcrossSessions", out var p) && p.ValueKind == JsonValueKind.False);
-        return new DynamicScript(id, new ContentScript(Arr("matches"), Arr("excludeMatches"), Arr("js"), Arr("css"), runAt, allFrames), e.Clone(), persist);
+        var world = e.TryGetProperty("world", out var wd) && wd.ValueKind == JsonValueKind.String && wd.GetString() == "MAIN" ? "MAIN" : "ISOLATED";
+        return new DynamicScript(id, new ContentScript(Arr("matches"), Arr("excludeMatches"), Arr("js"), Arr("css"), runAt, allFrames, world), e.Clone(), persist);
     }
 
     /// <summary>Les champs donnés à updateContentScripts remplacent ceux de la déclaration existante.</summary>
@@ -675,7 +720,7 @@ function __plumeRun(at,f){if(at==='document_start')return f();if(at==='document_
 
     static void DynamicChanged()
     {
-        _cacheValid = false;
+        _cacheValid = false; _isoCache = null;
         ScriptsChanged?.Invoke();
     }
 

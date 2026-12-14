@@ -187,12 +187,13 @@ public static class Engine
     }
 
     /// <summary>Ajoute un script exécuté au tout début de chaque page (avant les scripts du site). Renvoie son identifiant.</summary>
-    public static async Task<string?> AddDocumentScriptAsync(CefSharp.DevTools.DevToolsClient client, string source)
+    public static async Task<string?> AddDocumentScriptAsync(CefSharp.DevTools.DevToolsClient client, string source, string? worldName = null)
     {
         try
         {
-            var r = await client.ExecuteDevToolsMethodAsync("Page.addScriptToEvaluateOnNewDocument",
-                new Dictionary<string, object> { ["source"] = source });
+            var p = new Dictionary<string, object> { ["source"] = source };
+            if (worldName != null) p["worldName"] = worldName;
+            var r = await client.ExecuteDevToolsMethodAsync("Page.addScriptToEvaluateOnNewDocument", p);
             if (!r.Success) return null;
             using var doc = System.Text.Json.JsonDocument.Parse(r.ResponseAsJsonString);
             return doc.RootElement.TryGetProperty("identifier", out var id) ? id.GetString() : null;

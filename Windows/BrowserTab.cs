@@ -588,8 +588,53 @@ public partial class BrowserTab
         var ids = new List<string>();
         foreach (var script in ExtraScripts(this))
             if (await Engine.AddDocumentScriptAsync(client, script) is { } id) ids.Add(id);
+        foreach (var t in IsolatedSetup(client)) if (await t is { } id) ids.Add(id);
         _extraScriptIds = ids;
     }
+
+    // ───────── Monde isolé des extensions ─────────
+    // Les scripts de contenu tournent dans un monde à part (comme Chrome) : la page ne voit ni leur chrome.* ni le pont.
+    // Ils parlent à Plume par une liaison du moteur (Runtime.addBinding) qui n'existe que dans ce monde.
+
+    /// <summary>Liaisons (nom, monde) et scripts (monde, source) des extensions actives.</summary>
+    public static Func<List<(string Binding, string World)>>? IsolatedBindings;
+    public static Func<List<(string World, string Source)>>? IsolatedScripts;
+    DevToolsClient? _isoClient;
+    readonly HashSet<string> _isoBindings = new();
+
+    List<Task<string?>> IsolatedSetup(DevToolsClient client)
+    {
+        var tasks = new List<Task<string?>>();
+        try
+        {
+            if (!ReferenceEquals(_isoClient, client))
+            {
+                _isoClient = client;
+                _isoBindings.Clear();
+                client.Runtime.BindingCalled += (_, e) => ExtensionHost.ReceiveIsolated(this, e.Name, e.Payload, e.ExecutionContextId);
+                client.Runtime.ExecutionContextDestroyed += (_, e) => Engine.OnUi(() => ExtensionHost.ContextGone(this, e.ExecutionContextId));
+                client.Runtime.ExecutionContextsCleared += (_, _) => Engine.OnUi(() => ExtensionHost.ContextsCleared(this));
+                tasks.Add(Ignore(client.ExecuteDevToolsMethodAsync("Runtime.enable")));
+            }
+            foreach (var (binding, world) in IsolatedBindings?.Invoke() ?? new())
+                if (_isoBindings.Add(binding))
+                    tasks.Add(Ignore(client.ExecuteDevToolsMethodAsync("Runtime.addBinding",
+                        new Dictionary<string, object> { ["name"] = binding, ["executionContextName"] = world })));
+            foreach (var (world, source) in IsolatedScripts?.Invoke() ?? new())
+                tasks.Add(Engine.AddDocumentScriptAsync(client, source, world));
+        }
+        catch (Exception ex) { ChromeExtensions.Log("Monde isolé : " + ex.Message); }
+        return tasks;
+    }
+
+    static async Task<string?> Ignore(Task t) { try { await t; } catch { } return null; }
+
+    /// <summary>Exécute du code dans un contexte précis (monde isolé d'une extension) ; renvoie la réponse DevTools.</summary>
+    public Task<System.Text.Json.JsonDocument?> EvaluateInContextAsync(int contextId, string expression, bool awaitPromise = false) =>
+        DevToolsAsync("Runtime.evaluate", new()
+        {
+            ["expression"] = expression, ["contextId"] = contextId, ["returnByValue"] = true, ["awaitPromise"] = awaitPromise,
+        });
 
     /// <summary>
     /// Ressource bloquée (fil du moteur). On compte sans déranger l'interface, et on la met à jour au plus
@@ -711,6 +756,7 @@ public partial class BrowserTab
             var extra = new List<Task<string?>>();
             if (ExtraScripts != null)
                 foreach (var script in ExtraScripts(this)) { var t = Engine.AddDocumentScriptAsync(client, script); extra.Add(t); pending.Add(t); }
+            foreach (var t in IsolatedSetup(client)) { extra.Add(t); pending.Add(t); }
             // Thème sombre demandé aux sites (prefers-color-scheme)
             pending.Add(DevToolsAsync("Emulation.setEmulatedMedia", new()
             {

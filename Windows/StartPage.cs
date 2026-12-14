@@ -34,6 +34,7 @@ public static class StartPage
             if (Directory.Exists(source))
                 foreach (var file in Directory.EnumerateFiles(source))
                     File.Copy(file, Path.Combine(Folder, Path.GetFileName(file)), true);
+            GxAssets.CopyFontsForPages(Folder);
             WriteConfig();
         }
         catch { }

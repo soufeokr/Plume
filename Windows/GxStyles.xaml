@@ -429,11 +429,15 @@
     </Style>
 
     <!-- Cadre d'une section, comme les cartes d'Opera GX -->
+    <!-- Valeurs par défaut (les pages et panneaux GX les redéfinissent avec leurs dégradés) -->
+    <SolidColorBrush x:Key="GxOutline" Color="#2F3736"/>
+    <SolidColorBrush x:Key="GxListHover" Color="#2F3736"/>
+    <!-- Cartes des panneaux GX : dégradé radial (BgHover) et liseré en dégradé, rayon gx-radius-m (4) -->
     <Style x:Key="GxCard" TargetType="Border">
-        <Setter Property="Background" Value="{DynamicResource BgPanel}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
+        <Setter Property="Background" Value="{DynamicResource BgHover}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource GxOutline}"/>
         <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="CornerRadius" Value="8"/>
+        <Setter Property="CornerRadius" Value="4"/>
         <Setter Property="Padding" Value="18,16"/>
         <Setter Property="Margin" Value="0,0,0,14"/>
     </Style>

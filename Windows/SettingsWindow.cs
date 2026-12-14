@@ -125,7 +125,7 @@ public class SettingsWindow : Border
             Child = new ScrollViewer { Content = _nav, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false },
         };
         navCard.SetResourceReference(Border.BackgroundProperty, "GxNavCard");
-        navCard.SetResourceReference(Border.BorderBrushProperty, "Border");
+        navCard.SetResourceReference(Border.BorderBrushProperty, "GxOutline");
         Grid.SetRow(navCard, 1);
         grid.Children.Add(navCard);
 
@@ -164,7 +164,7 @@ public class SettingsWindow : Border
         inner.SetResourceReference(Border.BackgroundProperty, "BgInput");
         var outer = new Border { Child = inner, Padding = new Thickness(7), CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 14) };
         outer.SetResourceReference(Border.BackgroundProperty, "GxCard");
-        outer.SetResourceReference(Border.BorderBrushProperty, "Border");
+        outer.SetResourceReference(Border.BorderBrushProperty, "GxOutline");
         return outer;
     }
 
@@ -811,7 +811,7 @@ public class SettingsWindow : Border
         foreach (var row in rows.Where(r => r != null)) stack.Children.Add(row!);
         var card = new Border { CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1), Child = stack };
         card.SetResourceReference(Border.BackgroundProperty, "GxCard");
-        card.SetResourceReference(Border.BorderBrushProperty, "Border");
+        card.SetResourceReference(Border.BorderBrushProperty, "GxOutline");
         return card;
     }
 

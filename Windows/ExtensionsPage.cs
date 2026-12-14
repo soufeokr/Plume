@@ -71,7 +71,7 @@ public sealed class ExtensionsPage : Border
             Margin = new Thickness(108, 0, 0, 16), CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1), Child = nav,
         };
         navCard.SetResourceReference(Border.BackgroundProperty, "GxNavCard");
-        navCard.SetResourceReference(Border.BorderBrushProperty, "Border");
+        navCard.SetResourceReference(Border.BorderBrushProperty, "GxOutline");
         Grid.SetRow(navCard, 1);
         grid.Children.Add(navCard);
 
@@ -111,7 +111,7 @@ public sealed class ExtensionsPage : Border
         inner.SetResourceReference(Border.BackgroundProperty, "BgInput");
         var outer = new Border { Child = inner, Padding = new Thickness(7), CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 40) };
         outer.SetResourceReference(Border.BackgroundProperty, "GxCard");
-        outer.SetResourceReference(Border.BorderBrushProperty, "Border");
+        outer.SetResourceReference(Border.BorderBrushProperty, "GxOutline");
         return outer;
     }
 
@@ -297,7 +297,7 @@ public sealed class ExtensionsPage : Border
         stack.Children.Add(_installStatus);
         var card = new Border { Child = stack, Margin = new Thickness(0, 0, 0, 14), Padding = new Thickness(24, 20, 24, 20), CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1) };
         card.SetResourceReference(Border.BackgroundProperty, "GxCard");
-        card.SetResourceReference(Border.BorderBrushProperty, "Border");
+        card.SetResourceReference(Border.BorderBrushProperty, "GxOutline");
         return card;
     }
 
@@ -361,7 +361,7 @@ public sealed class ExtensionsPage : Border
         }
         var card = new Border { Child = list, CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1) };
         card.SetResourceReference(Border.BackgroundProperty, "GxCard");
-        card.SetResourceReference(Border.BorderBrushProperty, "Border");
+        card.SetResourceReference(Border.BorderBrushProperty, "GxOutline");
         _cards.Children.Add(card);
     }
 
@@ -425,7 +425,7 @@ public sealed class ExtensionsPage : Border
             BorderThickness = new Thickness(1), Child = dock,
         };
         card.SetResourceReference(Border.BackgroundProperty, "GxCard");
-        card.SetResourceReference(Border.BorderBrushProperty, "Border");
+        card.SetResourceReference(Border.BorderBrushProperty, "GxOutline");
         return card;
     }
 }

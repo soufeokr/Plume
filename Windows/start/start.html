@@ -6,13 +6,19 @@
 <meta name="color-scheme" content="dark light">
 <title>Nouvel onglet</title>
 <style>
+  /* Polices d'Opera GX, copiées depuis son installation sur cet ordinateur (absentes sinon : polices de secours) */
+  @font-face { font-family: "GX Inter"; src: url(gxfonts/Inter-Regular.ttf); font-weight: 400; }
+  @font-face { font-family: "GX Inter"; src: url(gxfonts/Inter-Medium.ttf); font-weight: 500; }
+  @font-face { font-family: "GX Inter"; src: url(gxfonts/Inter-SemiBold.ttf); font-weight: 600; }
+  @font-face { font-family: "GX Inter"; src: url(gxfonts/Inter-Bold.ttf); font-weight: 700; }
+  @font-face { font-family: "Underwave"; src: url(gxfonts/Underwave-Bold.ttf); }
   :root { --accent: #FA1E4E; --bg: #0E0C15; --input: #0A0910; --border: #2A2537; --text: #EDEAF5; --dim: #8D869E;
           --wall-text: #fff; --wall-shadow: rgba(0,0,0,.55); }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; overflow: hidden; }
   body {
     background: var(--bg); color: var(--text);
-    font-family: "Bahnschrift", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+    font-family: "GX Inter", "Bahnschrift", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   }
 
   /* ───── Fond d'écran ───── */

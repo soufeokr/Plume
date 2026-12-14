@@ -21,12 +21,52 @@ public static class GxShell
     public static readonly Color PageCenter = Color.FromRgb(0x09, 0x0B, 0x0B);
 
     /// <summary>
-    /// Fond des cartes d'Opera GX : dégradé vertical (plus clair en haut), relevé sur captures —
-    /// #1C2120 en haut, #0F1211 en bas, les bords un peu plus clairs que le milieu.
+    /// Teinte « secondaire » d'Opera GX à une luminosité donnée (en %). Toute l'interface GX est faite de ces tons
+    /// (secondary-04, -08, -12, -16…) : même teinte gris-vert, seule la luminosité change.
     /// </summary>
-    public static Brush CardGradient(Color top, Color bottom)
+    public static Color Secondary(double lightness, byte alpha = 255)
     {
-        var g = new LinearGradientBrush(top, bottom, 90);
+        var (r, g, b) = Hsl(168, 0.085, lightness / 100);
+        return Color.FromArgb(alpha, r, g, b);
+    }
+
+    static (byte, byte, byte) Hsl(double h, double s, double l)
+    {
+        double c = (1 - Math.Abs(2 * l - 1)) * s, x = c * (1 - Math.Abs(h / 60 % 2 - 1)), m = l - c / 2;
+        var (r, g, b) = h < 60 ? (c, x, 0d) : h < 120 ? (x, c, 0d) : h < 180 ? (0d, c, x) : h < 240 ? (0d, x, c) : h < 300 ? (x, 0d, c) : (c, 0d, x);
+        return ((byte)Math.Round((r + m) * 255), (byte)Math.Round((g + m) * 255), (byte)Math.Round((b + m) * 255));
+    }
+
+    /// <summary>
+    /// Fond des cartes d'Opera GX, comme le dessine GX : dégradé radial en ellipse qui part du milieu du bord haut
+    /// (couleur « from ») et s'assombrit vers les coins du bas (couleur « to »), l'ellipse épousant les proportions
+    /// de la carte.
+    /// </summary>
+    public static Brush CardGradient(Color top, Color bottom, double centerY = 0)
+    {
+        var g = new RadialGradientBrush(top, bottom)
+        {
+            Center = new Point(0.5, centerY), GradientOrigin = new Point(0.5, centerY), RadiusX = 1, RadiusY = 1,
+        };
+        g.Freeze();
+        return g;
+    }
+
+    /// <summary>
+    /// Survol d'une ligne de liste dans GX : lueur qui part du bord gauche (secondary-20) et s'efface vers la droite.
+    /// </summary>
+    public static Brush ListHover()
+    {
+        var g = new RadialGradientBrush(Secondary(20), Secondary(12, 61))
+        { Center = new Point(0, 0.51), GradientOrigin = new Point(0, 0.51), RadiusX = 1.2164, RadiusY = 1 };
+        g.Freeze();
+        return g;
+    }
+
+    /// <summary>Liseré des cartes GX : dégradé vertical, plus clair sur le premier tiers puis qui s'éteint en bas.</summary>
+    public static Brush OutlineGradient(Color top, Color bottom)
+    {
+        var g = new LinearGradientBrush(new GradientStopCollection { new(top, 0), new(top, 0.32), new(bottom, 1) }, 90);
         g.Freeze();
         return g;
     }
@@ -59,6 +99,8 @@ public static class GxShell
             root.Resources["GxInner"] = root.TryFindResource("BgHover");
             root.Resources["GxTrack"] = root.TryFindResource("Border");
             root.Resources["GxNavText"] = root.TryFindResource("TextDim");
+            root.Resources["GxOutline"] = root.TryFindResource("Border");
+            root.Resources["GxListHover"] = root.TryFindResource("BgHover");
             return;
         }
         Set("BgDeep", PageBg);
@@ -68,9 +110,11 @@ public static class GxShell
         Set("Border", Line);
         Set("TextMain", Text);
         Set("TextDim", Dim);
-        root.Resources["GxNavCard"] = CardGradient(Color.FromRgb(0x1C, 0x21, 0x20), Color.FromRgb(0x15, 0x19, 0x19));
-        Set("GxNavSelected", NavSelected);
-        root.Resources["GxCard"] = CardGradient(Color.FromRgb(0x1B, 0x20, 0x1F), Color.FromRgb(0x11, 0x13, 0x13));
+        root.Resources["GxNavCard"] = CardGradient(Secondary(12), Secondary(8.5));
+        Set("GxNavSelected", Secondary(16)); // sélection du menu : secondary-16, comme dans GX
+        root.Resources["GxCard"] = CardGradient(Secondary(12), Secondary(6.5));
+        root.Resources["GxOutline"] = OutlineGradient(Secondary(20), Secondary(12, 160));
+        root.Resources["GxListHover"] = ListHover();
         Set("GxInner", InnerBg);
         Set("GxTrack", Track);
         Set("GxNavText", NavText);
@@ -82,12 +126,21 @@ public static class GxShell
     /// </summary>
     public static void ApplyPanelPalette(FrameworkElement root)
     {
-        foreach (var key in new[] { "BgPanel", "BgHover", "BgInput", "BgDeep", "Border", "TextMain", "TextDim" }) root.Resources.Remove(key);
-        if (ThemeManager.Current.IsLight) return;
+        foreach (var key in new[] { "BgPanel", "BgHover", "BgInput", "BgDeep", "Border", "TextMain", "TextDim", "GxOutline" }) root.Resources.Remove(key);
+        root.Resources.Remove("GxListHover");
+        if (ThemeManager.Current.IsLight)
+        {
+            root.Resources["GxOutline"] = root.TryFindResource("Border");
+            root.Resources["GxListHover"] = root.TryFindResource("BgHover");
+            return;
+        }
+        root.Resources["GxListHover"] = ListHover();
         void Set(string key, Color c) => root.Resources[key] = new SolidColorBrush(c);
         Set("BgPanel", Color.FromRgb(0x09, 0x0B, 0x0B));
         // Cartes des panneaux (Configuration facile, GX Control, GX Cleaner) : dégradé #1C2120 → #0E1110
-        root.Resources["BgHover"] = CardGradient(Color.FromRgb(0x1C, 0x21, 0x20), Color.FromRgb(0x0E, 0x11, 0x10));
+        root.Resources["BgHover"] = CardGradient(Secondary(12), Secondary(6));
+        root.Resources["GxOutline"] = OutlineGradient(Secondary(20), Secondary(12, 160));
+        root.Resources["GxListHover"] = ListHover();
         Set("BgInput", Color.FromRgb(0x13, 0x17, 0x17));
         Set("BgDeep", Color.FromRgb(0x09, 0x0B, 0x0B));
         Set("Border", Color.FromRgb(0x26, 0x2C, 0x2B));

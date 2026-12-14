@@ -292,7 +292,7 @@ public class ControlPanel : DockPanel
             actions.Children.Add(freeButton);
             actions.Children.Add(Ui.IconButton("I_Close", "Fermer l'onglet", (_, _) => { _close(tab); _lastKey = ""; }, 26));
 
-            row.MouseEnter += (_, _) => { actions.Visibility = Visibility.Visible; row.SetResourceReference(Panel.BackgroundProperty, "BgHover"); };
+            row.MouseEnter += (_, _) => { actions.Visibility = Visibility.Visible; row.SetResourceReference(Panel.BackgroundProperty, "GxListHover"); };
             row.MouseLeave += (_, _) => { actions.Visibility = Visibility.Collapsed; row.Background = Brushes.Transparent; };
 
             Grid.SetColumn(name, 1);

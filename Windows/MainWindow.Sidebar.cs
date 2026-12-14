@@ -298,7 +298,7 @@ public class HistoryPanel : DockPanel
         Grid.SetColumn(del, 2);
         grid.Children.Add(del);
         var row = new Border { Child = grid, Padding = new Thickness(6, 4, 4, 4), CornerRadius = new CornerRadius(4), Cursor = Cursors.Hand, ToolTip = e.Url, Background = Brushes.Transparent };
-        row.MouseEnter += (_, _) => row.SetResourceReference(Border.BackgroundProperty, "BgHover");
+        row.MouseEnter += (_, _) => row.SetResourceReference(Border.BackgroundProperty, "GxListHover");
         row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
         row.MouseLeftButtonUp += (_, ev) => { if (ev.OriginalSource is not FrameworkElement { TemplatedParent: Button }) _open(e.Url); };
         return row;
@@ -376,7 +376,7 @@ public class BookmarksPanel : DockPanel
             grid.Children.Add(text);
             grid.Children.Add(del);
             var row = new Border { Child = grid, Padding = new Thickness(6, 5, 4, 5), CornerRadius = new CornerRadius(4), Cursor = Cursors.Hand, ToolTip = f.Url, Background = Brushes.Transparent };
-            row.MouseEnter += (_, _) => row.SetResourceReference(Border.BackgroundProperty, "BgHover");
+            row.MouseEnter += (_, _) => row.SetResourceReference(Border.BackgroundProperty, "GxListHover");
             row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
             row.MouseLeftButtonUp += (_, ev) => { if (ev.OriginalSource is not FrameworkElement { TemplatedParent: Button }) _open(fav); };
             _list.Children.Add(row);

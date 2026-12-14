@@ -44,6 +44,7 @@ public partial class App : Application
         ChromeExtensions.Load(); // un GX Mod activé peut changer les couleurs
         if (Settings.ThemeMode == "auto") Settings.Theme = ThemeForMode();
         ThemeManager.Apply(Theme.Find(Settings.Theme));
+        GxAssets.ApplyFonts(Resources); // polices d'Opera GX, lues dans son installation si elle existe
 
         // Moteur Chromium : démarré avant la fenêtre (la page de démarrage doit être prête avant lui)
         StartPage.Prepare();

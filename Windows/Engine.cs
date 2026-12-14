@@ -64,7 +64,14 @@ public static class Engine
             SchemeHandlerFactory = StartPageFactory(),
         });
         // Vie privée : pas d'adresse IP locale révélée par WebRTC (les appels vidéo marchent toujours)
-        if (s.WebRtcProtection) cef.CefCommandLineArgs["force-webrtc-ip-handling-policy"] = "default_public_interface_only";
+        var webrtc = s.WebRtcPolicy != "" ? s.WebRtcPolicy : (s.WebRtcProtection ? "default_public_interface_only" : "default");
+        if (webrtc != "default") cef.CefCommandLineArgs["force-webrtc-ip-handling-policy"] = webrtc;
+        // « Utiliser l'accélération graphique si disponible » (Paramètres → Système)
+        if (!s.HardwareAcceleration)
+        {
+            cef.CefCommandLineArgs["disable-gpu"] = "1";
+            cef.CefCommandLineArgs["disable-gpu-compositing"] = "1";
+        }
         var features = "ParallelDownloading";
         if (s.ForceDarkAllSites) features += ",WebContentsForceDark";
         cef.CefCommandLineArgs["enable-features"] = features;

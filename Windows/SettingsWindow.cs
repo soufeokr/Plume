@@ -213,7 +213,14 @@ public class SettingsWindow : Border
             var target = id;
             item.MouseEnter += (_, _) => { if (_current != target) item.SetResourceReference(Border.BackgroundProperty, "GxNavSelected"); item.Opacity = _current == target ? 1 : 0.85; };
             item.MouseLeave += (_, _) => { item.Opacity = 1; if (_current != target) item.Background = Brushes.Transparent; };
-            item.MouseLeftButtonUp += (_, _) => { GxSounds.Play("CLICK"); _search.Text = ""; ShowPage(target); };
+            item.MouseLeftButtonUp += (_, _) =>
+            {
+                GxSounds.Play("CLICK");
+                _search.Text = "";
+                // « Mise à jour et récupération ↗ » et « À propos ↗ » ouvrent la page à part, comme dans Opera GX
+                if (external) { _main.OpenUpdatePage(); return; }
+                ShowPage(target);
+            };
             _navItems[id] = item;
             _nav.Children.Add(item);
         }
@@ -225,9 +232,10 @@ public class SettingsWindow : Border
         if (!_pages.ContainsKey(id)) return;
         _current = id;
         foreach (var (key, page) in _pages) page.Visibility = key == id ? Visibility.Visible : Visibility.Collapsed;
+        var navId = _parentOf.TryGetValue(id, out var parent) ? parent : id;
         foreach (var (key, item) in _navItems)
         {
-            if (key == id) item.SetResourceReference(Border.BackgroundProperty, "GxNavSelected");
+            if (key == navId) item.SetResourceReference(Border.BackgroundProperty, "GxNavSelected");
             else item.Background = Brushes.Transparent;
         }
         _scroll.ScrollToVerticalOffset(0);
@@ -279,196 +287,302 @@ public class SettingsWindow : Border
         return sb.ToString();
     }
 
+    readonly Dictionary<string, string> _parentOf = new();
+
+    StackPanel NewPage(string id)
+    {
+        var page = new StackPanel();
+        _pages[id] = page;
+        _page.Children.Add(page);
+        return page;
+    }
+
+    /// <summary>
+    /// Sous-page (comme opera://settings/browser_sounds) : ouverte par une ligne « ⟶ », avec un retour en haut.
+    /// Le menu de gauche garde la rubrique parente en surbrillance.
+    /// </summary>
+    void SubPage(string parent, string id, string title, Action build)
+    {
+        var page = NewPage(id);
+        _parentOf[id] = parent;
+        var back = new StackPanel { Orientation = Orientation.Horizontal, Cursor = Cursors.Hand, Margin = new Thickness(0, 22, 0, 4), Background = Brushes.Transparent };
+        var arrow = new System.Windows.Shapes.Path { Data = Geometry.Parse("M28,5 H0 M5,1 L0,5 L5,9"), StrokeThickness = 1.3, Width = 30, Height = 10, Stretch = Stretch.None, VerticalAlignment = VerticalAlignment.Center };
+        arrow.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "TextMain");
+        back.Children.Add(arrow);
+        var t = new TextBlock { Text = title.ToUpperInvariant(), FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        t.SetResourceReference(TextBlock.FontFamilyProperty, "GxFont");
+        back.Children.Add(t);
+        back.MouseLeftButtonUp += (_, _) => { GxSounds.Play("CLICK"); ShowPage(parent); };
+        page.Children.Add(back);
+        build();
+    }
+
+    /// <summary>Ligne qui ouvre une sous-page ou une autre fenêtre : libellé (et explication) à gauche, « ⟶ » à droite.</summary>
+    FrameworkElement ArrowRow(string title, string? description, Action open, string? glyph = null)
+    {
+        var path = new System.Windows.Shapes.Path { Data = Geometry.Parse("M0,5 H28 M23,1 L28,5 L23,9"), StrokeThickness = 1.3, Width = 30, Height = 10, Stretch = Stretch.None };
+        path.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "TextMain");
+        var row = Row(title, description, path);
+        if (glyph != null && row is Grid g && g.Children[0] is StackPanel text)
+        {
+            var icon = Glyph(glyph, 14, "TextMain");
+            icon.Margin = new Thickness(0, 2, 14, 0);
+            icon.VerticalAlignment = VerticalAlignment.Top;
+            var withIcon = new DockPanel();
+            g.Children.Remove(text);
+            DockPanel.SetDock(icon, Dock.Left);
+            withIcon.Children.Add(icon);
+            withIcon.Children.Add(text);
+            g.Children.Insert(0, withIcon);
+        }
+        var host = new Border { Child = row, Background = Brushes.Transparent, Cursor = Cursors.Hand, CornerRadius = new CornerRadius(3) };
+        host.MouseEnter += (_, _) => host.SetResourceReference(Border.BackgroundProperty, "GxNavSelected");
+        host.MouseLeave += (_, _) => host.Background = Brushes.Transparent;
+        host.MouseLeftButtonUp += (_, _) => { GxSounds.Play("CLICK"); open(); };
+        return host;
+    }
+
+    /// <summary>Options qui dépendent de la ligne au-dessus : un panneau plus sombre en retrait (Opera GX).</summary>
+    static FrameworkElement Inset(params UIElement?[] rows)
+    {
+        var stack = new StackPanel { Margin = new Thickness(0, 4, 0, 4) };
+        foreach (var r in rows.Where(r => r != null)) stack.Children.Add(r!);
+        var b = new Border { Child = stack, Margin = new Thickness(12, 2, 12, 8), CornerRadius = new CornerRadius(3) };
+        b.Background = new SolidColorBrush(Color.FromArgb(0x66, 0, 0, 0));
+        return b;
+    }
+
+    /// <summary>Liste déroulante façon Opera GX (fond sombre, chevron).</summary>
+    static ComboBox Combo((string Key, string Text)[] items, string current, Action<string> picked, double width = 250)
+    {
+        var combo = new ComboBox { Width = width, Height = 34, FontSize = 13.5 };
+        combo.SetResourceReference(StyleProperty, "GxCombo");
+        foreach (var (_, text) in items) combo.Items.Add(text);
+        combo.SelectedIndex = Math.Max(0, Array.FindIndex(items, i => i.Key == current));
+        combo.SelectionChanged += (_, _) => { if (combo.SelectedIndex >= 0) { GxSounds.Play("CLICK"); picked(items[combo.SelectedIndex].Key); } };
+        return combo;
+    }
+
+    /// <summary>Choix unique en pastilles rondes, une par ligne (Au démarrage, WebRTC…).</summary>
+    FrameworkElement RadioList((string Key, string Text)[] items, string current, Action<string> picked)
+    {
+        var group = "radio" + _chipGroup++;
+        var stack = new StackPanel { Margin = new Thickness(26, 10, 26, 10) };
+        foreach (var (key, text) in items)
+        {
+            var k = key;
+            var rb = new RadioButton { GroupName = group, IsChecked = key == current, Margin = new Thickness(0, 6, 0, 6), VerticalContentAlignment = VerticalAlignment.Center,
+                Content = new TextBlock { Text = text, FontSize = 14, Margin = new Thickness(8, 0, 0, 0), TextWrapping = TextWrapping.Wrap } };
+            rb.Checked += (_, _) => { GxSounds.Play("SWITCH_TOGGLE"); picked(k); };
+            stack.Children.Add(rb);
+        }
+        return stack;
+    }
+
+    void StartChanged()
+    {
+        App.Settings.Save();
+        StartPage.WriteConfig();
+        _main.RefreshStartPages();
+    }
+
     void Build()
     {
         _page.Children.Clear();
         _pages.Clear();
+        _parentOf.Clear();
         foreach (var (id, _, _, _) in NavItems)
-            if (id != "" && !_pages.ContainsKey(id))
-            {
-                var page = new StackPanel();
-                _pages[id] = page;
-                _page.Children.Add(page);
-            }
+            if (id != "" && !_pages.ContainsKey(id)) NewPage(id);
         var s = App.Settings;
 
-        // ───────── Apparence : Thèmes, Fonds d'écran, Apparence — les mêmes réglages que la Configuration facile ─────────
+        // ═════════ APPARENCE (opera://settings/appearance) ═════════
         _pages["apparence"].Children.Add(new EasySetupPanel(_main, "theme", "wallpaper", "appearance"));
 
-        // ───────── Démarrage ─────────
-        var homeInput = Input(s.HomeUrl, "https://exemple.com", text =>
-        {
-            var url = NormalizeWebUrl(text);
-            if (url == null) return "Adresse invalide : elle doit commencer par https:// ou http://";
-            s.HomeUrl = url;
-            s.Save();
-            return null;
-        });
-        homeInput.Visibility = s.HomeUrl == "" ? Visibility.Collapsed : Visibility.Visible;
-
-        Section("demarrage", "Au démarrage",
+        var groupTabs = s.TabsOnTop ? null : Row("Liste des onglets à gauche", "Réduite aux icônes, elle se déploie quand la souris s'en approche ; ou toujours ouverte.",
+            Combo(new[] { ("hover", "Se déploie au survol"), ("pinned", "Toujours ouverte") }, s.TabsPinned ? "pinned" : "hover",
+                key => { s.TabsPinned = key == "pinned"; s.Save(); _main.ApplyTabLayout(); }));
+        Section("apparence", "Interface utilisateur",
             Card(
-                Row("Au démarrage", null, Chips(new[] { ("restore", "Rouvrir les onglets de la dernière fois"), ("home", "Ouvrir la page d'accueil") },
-                    s.RestoreSession ? "restore" : "home", key => { s.RestoreSession = key == "restore"; s.Save(); }), stacked: true),
-                Row("Page d'accueil et nouvel onglet", "Le bouton Accueil et Ctrl+T ouvrent cette page.",
-                    Stack(Chips(new[] { ("plume", "Page de Plume"), ("custom", "Une adresse de mon choix") },
-                        s.HomeUrl == "" ? "plume" : "custom", key =>
-                        {
-                            homeInput.Visibility = key == "custom" ? Visibility.Visible : Visibility.Collapsed;
-                            if (key == "plume") { s.HomeUrl = ""; s.Save(); }
-                            else ((TextBox)homeInput.Tag).Focus();
-                        }), homeInput), stacked: true)));
+                Row("Position des onglets", "En haut comme Opera GX, ou à gauche. Après redémarrage de Plume.",
+                    Combo(new[] { ("top", "En haut"), ("left", "À gauche") }, s.TabsOnTop ? "top" : "left", key => { s.TabsOnTop = key == "top"; s.Save(); })),
+                groupTabs,
+                Row("Créer automatiquement des îlots d'onglets", "Les onglets ouverts depuis une page restent groupés avec elle, d'une même couleur.",
+                    Switch(s.TabIslands, on => { s.TabIslands = on; s.Save(); })),
+                Row("Afficher les traces des onglets utilisés récemment", "Un point marque les cinq derniers onglets consultés.",
+                    Switch(s.TabTraces, on => { s.TabTraces = on; s.Save(); })),
+                Row("Mettre les onglets inactifs en attente pour économiser de la mémoire", null,
+                    Switch(s.SuspendTabsAfterMinutes > 0, on => { s.SuspendTabsAfterMinutes = on ? 5 : 0; s.Save(); Refresh(); })),
+                s.SuspendTabsAfterMinutes > 0 ? Inset(Row("Mettre en attente après", null,
+                    Combo(new[] { ("1", "1 minute"), ("5", "5 minutes"), ("15", "15 minutes"), ("30", "30 minutes"), ("60", "1 heure") }, s.SuspendTabsAfterMinutes.ToString(),
+                        key => { s.SuspendTabsAfterMinutes = int.Parse(key); s.Save(); }))) : null,
+                Row("Suspendre les onglets inactifs pour libérer la mémoire", "Un onglet caché longtemps est vidé de la mémoire ; il se recharge quand tu l'ouvres.",
+                    Switch(s.UnloadTabsAfterMinutes > 0, on => { s.UnloadTabsAfterMinutes = on ? 15 : 0; s.Save(); Refresh(); })),
+                s.UnloadTabsAfterMinutes > 0 ? Inset(Row("Suspendre après", null,
+                    Combo(new[] { ("5", "5 minutes"), ("15", "15 minutes"), ("30", "30 minutes"), ("60", "1 heure"), ("240", "4 heures") }, s.UnloadTabsAfterMinutes.ToString(),
+                        key => { s.UnloadTabsAfterMinutes = int.Parse(key); s.Save(); }))) : null,
+                Row("Faire défiler les onglets dans l'ordre d'utilisation", "Ctrl+Tab montre les onglets, des derniers vus aux plus anciens.",
+                    Switch(s.TabCycler, on => { s.TabCycler = on; s.Save(); })),
+                Row("Demander aux sites leur thème sombre", null,
+                    Switch(s.DarkSites, on => { s.DarkSites = on; s.Save(); _main.ApplyAllProfiles(); _main.UpdateDarkButton(); }))));
 
-        // ───────── Recherche ─────────
-        bool known = SearchEngines.Any(e => e.Url == s.SearchUrl);
-        var searchInput = Input(known ? "" : s.SearchUrl, "https://exemple.com/search?q=", text =>
-        {
-            var url = NormalizeWebUrl(text);
-            if (url == null) return "Adresse invalide : elle doit commencer par https:// (le texte recherché est ajouté à la fin)";
-            s.SearchUrl = url;
-            s.Save();
-            _main.RefreshStartPages();
-            return null;
-        });
-        searchInput.Visibility = known ? Visibility.Collapsed : Visibility.Visible;
-
-        Section("moteur", "Moteur de recherche",
-            Card(Row("Moteur de recherche", "Utilisé par la barre d'adresse et la page de nouvel onglet.",
-                Stack(Chips(SearchEngines.Select(e => (e.Url, e.Name)).Append(("custom", "Autre…")).ToArray(),
-                    known ? s.SearchUrl : "custom", key =>
-                    {
-                        searchInput.Visibility = key == "custom" ? Visibility.Visible : Visibility.Collapsed;
-                        if (key == "custom") { ((TextBox)searchInput.Tag).Focus(); return; }
-                        s.SearchUrl = key;
-                        s.Save();
-                        _main.RefreshStartPages();
-                    }), searchInput), stacked: true)));
-
-        // ───────── Apparence ─────────
-        Section("apparence", "Onglets et pages",
+        Section("apparence", "Barre latérale",
             Card(
-                Row("Position des onglets", "En haut comme Opera GX (la barre de gauche garde les outils), ou à gauche comme Brave. Après redémarrage de Plume.",
-                    Chips(new[] { ("top", "En haut"), ("left", "À gauche") },
-                        s.TabsOnTop ? "top" : "left", key => { s.TabsOnTop = key == "top"; s.Save(); }), stacked: true),
-                Row("Liste des onglets à gauche", "Quand les onglets sont à gauche : réduite aux icônes, elle se déploie quand la souris s'en approche.",
-                    Chips(new[] { ("hover", "Se déploie au survol"), ("pinned", "Toujours ouverte") },
-                        s.TabsPinned ? "pinned" : "hover", key => { s.TabsPinned = key == "pinned"; s.Save(); _main.ApplyTabLayout(); }), stacked: true),
-                Row("Barre des favoris", "Sous la barre d'adresse (Ctrl+Maj+B). Ajoute un favori avec l'étoile (Ctrl+D).",
-                    Switch(s.ShowFavoritesBar, on => { s.ShowFavoritesBar = on; s.Save(); _main.ApplyFavoritesBar(); })),
-                Row("Thème sombre des sites", "Demande aux sites leur version sombre, quand ils en ont une.",
-                    Switch(s.DarkSites, on => { s.DarkSites = on; s.Save(); _main.ApplyAllProfiles(); _main.UpdateDarkButton(); })),
-                Row("Assombrir tous les sites", "Même ceux qui n'ont pas de version sombre. S'applique au prochain démarrage de Plume.",
-                    Switch(s.ForceDarkAllSites, on => { s.ForceDarkAllSites = on; s.Save(); _main.ForceDarkItem.IsChecked = on; })),
-                Row("Zoom des pages", "Taille par défaut des pages. Ctrl++ et Ctrl+− changent le zoom d'un onglet ; Ctrl+0 revient à cette valeur.",
-                    Chips(new[] { ("75", "75 %"), ("90", "90 %"), ("100", "100 %"), ("110", "110 %"), ("125", "125 %"), ("150", "150 %") },
-                        s.DefaultZoom.ToString(), key => { s.DefaultZoom = int.Parse(key); s.Save(); _main.UpdateToolbar(); }), stacked: true)));
+                Row("Utiliser les icônes GX Messenger", null, Switch(s.GxMessengerIcons, on => { s.GxMessengerIcons = on; s.Save(); _main.RenderSidebarPanels(); })),
+                BrowserTab.Horizontal ? Row("Afficher la barre latérale", null, Switch(s.ShowSidebar, on => { s.ShowSidebar = on; s.Save(); _main.ApplyTabLayout(); })) : null,
+                Row("Colorier les icônes avec une couleur primaire", null, Switch(s.IconsAccent, on => { s.IconsAccent = on; s.Save(); _main.GxApplyLook(); })),
+                Row("Épingler un panneau repousse la page", "La punaise d'un panneau le fixe à côté de la page, qui rétrécit.",
+                    Switch(s.PinnedPanelsPushPage, on => { s.PinnedPanelsPushPage = on; s.Save(); _main.GxUpdateDockedPanels(); })),
+                ArrowRow("Éléments de la barre latérale", null, () => ShowPage("barre-elements"))));
+        SubPage("apparence", "barre-elements", "Éléments de la barre latérale", () =>
+        {
+            var services = GxPlayerPanel.Services.Select(x => (x.Key, x.Name)).ToArray();
+            var rows = new List<UIElement?>();
+            foreach (var panel in MainWindow.SitePanels)
+            {
+                var key = panel.Key;
+                rows.Add(Row(panel.Name, null, Switch(s.SidebarPanels.Contains(key), on =>
+                {
+                    s.SidebarPanels.Remove(key);
+                    if (on) s.SidebarPanels.Add(key);
+                    s.Save();
+                    _main.RenderSidebarPanels();
+                })));
+            }
+            Section("barre-elements", "Messageries", Card(rows.ToArray()));
+            Section("barre-elements", "Lecteur",
+                Card(Row("Service du lecteur", "Icône ♪ de la barre latérale (Ctrl+Maj+M).",
+                    Combo(services, s.PlayerService, key => _main.SwitchMusicService(key)))));
+        });
 
-        // ───────── Page de démarrage (comme Opera GX : Paramètres → Page de démarrage) ─────────
-        void Start() { s.Save(); StartPage.WriteConfig(); _main.RefreshStartPages(); }
         Section("apparence", "Page de démarrage",
             Card(
-                Row("Fond d'écran", "Fond animé « Vagues GX », d'autres fonds, ou ton image : Configuration facile → Fonds d'écran.",
-                    Switch(s.ShowWallpaper, on => { s.ShowWallpaper = on; Start(); })),
-                Row("Taille des tuiles", null, Chips(new[] { ("normal", "Normales"), ("large", "Grandes") }, s.TileSize, key => { s.TileSize = key; Start(); }), stacked: true),
-                Row("Nombre maximal de colonnes", "« Auto » remplit la largeur de la fenêtre.",
-                    Chips(new[] { ("0", "Auto"), ("3", "3"), ("4", "4"), ("5", "5"), ("6", "6"), ("8", "8") }, s.DialColumns.ToString(),
-                        key => { s.DialColumns = int.Parse(key); Start(); }), stacked: true),
-                Row("Suggestions de sites", "Une rangée « Suggestions » avec les sites que tu visites le plus et qui ne sont pas encore des raccourcis.",
-                    Switch(s.ShowSuggestions, on => { s.ShowSuggestions = on; Start(); })),
-                Row("Barre de recherche", "La recherche au-dessus des tuiles.", Switch(s.ShowStartSearch, on => { s.ShowStartSearch = on; Start(); })),
-                Row("Animation des tuiles", "Ce que font les tuiles quand la souris passe dessus.",
-                    Chips(new[] { ("lift", "Soulever"), ("glow", "Lueur"), ("zoom", "Zoom"), ("none", "Aucune") }, s.TileAnimation,
-                        key => { s.TileAnimation = key; Start(); }), stacked: true)));
+                Row("Masquer le champ de recherche", null, Switch(!s.ShowStartSearch, on => { s.ShowStartSearch = !on; StartChanged(); })),
+                Row("Masquer l'Accès rapide", null, Switch(s.FocusMode, on => { s.FocusMode = on; StartChanged(); })),
+                Row("Position d'Accès Rapide", null, Combo(new[] { ("auto", "Auto"), ("top", "Haut"), ("center", "Centre") }, s.QuickAccessPosition,
+                    key => { s.QuickAccessPosition = key; StartChanged(); })),
+                Row("Effet de numérotation rapide", null, Combo(new[] { ("none", "Aucune"), ("lift", "Soulever"), ("glow", "Lueur"), ("zoom", "Zoom") }, s.TileAnimation,
+                    key => { s.TileAnimation = key; StartChanged(); })),
+                Row("Afficher les noms des accès rapides", null, Switch(s.ShowTileNames, on => { s.ShowTileNames = on; StartChanged(); })),
+                Row("Utiliser des tuiles d'accès rapide plus grandes", null, Switch(s.TileSize == "large", on => { s.TileSize = on ? "large" : "normal"; StartChanged(); })),
+                Row("Afficher les suggestions d'Accès rapide", null, Switch(s.ShowSuggestions, on => { s.ShowSuggestions = on; StartChanged(); })),
+                Row("Ajuster automatiquement le nombre maximum de colonnes", null, Switch(s.DialColumns == 0, on => { s.DialColumns = on ? 0 : 5; StartChanged(); Refresh(); })),
+                s.DialColumns > 0 ? Inset(Row("Nombre maximum de colonnes", null, Combo(new[] { ("3", "3"), ("4", "4"), ("5", "5"), ("6", "6"), ("7", "7"), ("8", "8") },
+                    s.DialColumns.ToString(), key => { s.DialColumns = int.Parse(key); StartChanged(); }))) : null));
 
-        // ───────── Fonctions GX ─────────
-        var panicInput = Input(s.PanicUrl, "https://fr.wikipedia.org", text =>
+        // ═════════ FONCTIONNALITÉS (opera://settings/features) ═════════
+        Section("fonctionnalites", "Fonctionnalités GX",
+            Card(
+                ArrowRow("Sons du navigateur", null, () => ShowPage("sons")),
+                ArrowRow("Sons du clavier", null, () => ShowPage("clavier")),
+                ArrowRow("Musique de fond", null, () => ShowPage("musique")),
+                ArrowRow("Shaders", null, () => ShowPage("shaders")),
+                ArrowRow("Web modding", null, () => ShowPage("webmodding")),
+                ArrowRow("Panic button", null, () => ShowPage("panic")),
+                BrowserTab.Horizontal ? Row("Afficher la barre latérale", null, Switch(s.ShowSidebar, on => { s.ShowSidebar = on; s.Save(); _main.ApplyTabLayout(); })) : null,
+                Row("Forcer les pages sombres", "Au prochain démarrage de Plume.", Switch(s.ForceDarkAllSites, on => { s.ForceDarkAllSites = on; if (on) s.DarkSites = true; s.Save(); _main.ForceDarkItem.IsChecked = on; }))));
+
+        SubPage("fonctionnalites", "sons", "Sons du navigateur", () =>
         {
-            var url = NormalizeWebUrl(text);
-            if (url == null) return "Adresse invalide : elle doit commencer par https:// ou http://";
-            s.PanicUrl = url;
-            s.Save();
-            return null;
+            var rows = new List<UIElement?>
+            {
+                Row("Sons du navigateur", "Clics, survols, onglets, interrupteurs… Un GX Mod peut les remplacer.", Switch(s.BrowserSounds, on => { s.BrowserSounds = on; s.Save(); })),
+                Row("Volume principal", null, VolumeSlider(s.SoundVolume, 1, v => s.SoundVolume = v)),
+            };
+            foreach (var (id, name, hint) in GxSounds.Categories.Where(c => c.Id != "typing"))
+            {
+                var cat = id;
+                var current = s.SoundCategoryVolumes.TryGetValue(cat, out var v) ? v : 1;
+                rows.Add(Row(name, hint, VolumeSlider(current, 2, nv => s.SoundCategoryVolumes[cat] = nv)));
+            }
+            Section("sons", "Sons du navigateur", Card(rows.ToArray()));
         });
-        Section("fonctionnalites", "Fonctions GX",
+        SubPage("fonctionnalites", "clavier", "Sons du clavier", () =>
+        {
+            var current = s.SoundCategoryVolumes.TryGetValue("typing", out var v) ? v : 1;
+            Section("clavier", "Sons du clavier",
+                Card(Row("Sons du clavier", "Un son à chaque touche tapée dans Plume.", Switch(s.KeyboardSounds, on => { s.KeyboardSounds = on; s.Save(); _main.UpdateKeyboardHook(); })),
+                    Row("Volume", null, VolumeSlider(current, 2, nv => s.SoundCategoryVolumes["typing"] = nv))));
+        });
+        SubPage("fonctionnalites", "musique", "Musique de fond", () =>
+            Section("musique", "Musique de fond",
+                Card(Row("Musique de fond", "Elle s'intensifie quand tu tapes et cliques, et s'apaise quand tu lis.", Switch(s.BackgroundMusic, on => { s.BackgroundMusic = on; s.Save(); BackgroundMusic.Apply(); })),
+                    Row("Volume", null, VolumeSlider(s.BackgroundMusicVolume, 1, v => { s.BackgroundMusicVolume = v; BackgroundMusic.Apply(); })))));
+        SubPage("fonctionnalites", "shaders", "Shaders", () =>
+            Section("shaders", "Shaders",
+                Card(Row("Activer les shaders", "Filtres visuels sur toutes les pages ; icône Shaders dans la barre latérale.",
+                        Switch(s.ShadersEnabled, on => { s.ShadersEnabled = on; s.Save(); _main.ApplyShadersVisibility(); _main.GxApplyPageStyles(); })),
+                    RadioList(GxPage.Shaders.Select(x => (x.Id, x.Name)).ToArray(), s.Shader, id => _main.GxSetShader(id)))));
+        SubPage("fonctionnalites", "webmodding", "Web modding", () =>
+            Section("webmodding", "Web modding",
+                Card(Row("Web modding", "Les GX Mods installés peuvent changer l'apparence des sites.", Switch(s.WebModding, on => { s.WebModding = on; s.Save(); _main.GxApplyPageStyles(); })),
+                    ArrowRow("Gérer les GX Mods", null, () => _main.OpenExtensionsPage()))));
+        SubPage("fonctionnalites", "panic", "Panic button", () =>
+        {
+            var panicInput = Input(s.PanicUrl, "https://fr.wikipedia.org", text =>
+            {
+                var url = NormalizeWebUrl(text);
+                if (url == null) return "Adresse invalide : elle doit commencer par https:// ou http://";
+                s.PanicUrl = url;
+                s.Save();
+                return null;
+            });
+            Section("panic", "Panic button",
+                Card(Row("Panic button", "Coupe le son, met les vidéos en pause et cache tous les onglets derrière un site sage. La même touche ramène tout.",
+                        Switch(s.PanicButton, on => { s.PanicButton = on; s.Save(); })),
+                    Row("Raccourci", null, Combo(new[] { ("F12", "F12"), ("F9", "F9"), ("F10", "F10"), ("Pause", "Pause"), ("Scroll", "Arrêt défil") }, s.PanicKey,
+                        key => { s.PanicKey = key; s.Save(); })),
+                    Row("Site affiché", null, panicInput, stacked: true)));
+        });
+
+        Section("fonctionnalites", "Économiseur de batterie",
             Card(
-                Row("Panic Button", "Une touche coupe le son, met les vidéos en pause et cache tous les onglets derrière un site sage. La même touche ramène tout.",
-                    Switch(s.PanicButton, on => { s.PanicButton = on; s.Save(); })),
-                Row("Touche du Panic Button", null, Chips(new[] { ("F12", "F12"), ("F9", "F9"), ("F10", "F10"), ("Pause", "Pause"), ("Scroll", "Arrêt défil") },
-                    s.PanicKey, key => { s.PanicKey = key; s.Save(); }), stacked: true),
-                Row("Site du Panic Button", null, panicInput, stacked: true),
-                Row("Fake My History", "Après 14 jours sans ouvrir Plume, l'historique est remplacé par des recherches sages. Le bouton « Redeem my soul » de l'historique (Ctrl+H) le fait tout de suite.",
-                    Switch(s.FakeHistoryAuto, on => { s.FakeHistoryAuto = on; s.Save(); })),
-                Row("Video Popout", "Un bouton sur les vidéos les détache dans une fenêtre flottante, toujours au-dessus.",
-                    Switch(s.VideoPopout, on => { s.VideoPopout = on; s.Save(); })),
-                Row("Tab Islands", "Les onglets ouverts depuis une page restent groupés avec elle, d'une même couleur.",
-                    Switch(s.TabIslands, on => { s.TabIslands = on; s.Save(); })),
-                Row("Tab Traces", "Un point marque les cinq derniers onglets consultés.", Switch(s.TabTraces, on => { s.TabTraces = on; s.Save(); })),
-                Row("Ctrl+Tab avec la liste des onglets", "Tant que Ctrl est tenu, une bande montre les onglets, des derniers vus aux plus anciens. Désactivé : Ctrl+Tab passe directement à l'onglet suivant.",
-                    Switch(s.TabCycler, on => { s.TabCycler = on; s.Save(); })),
-                Row("Écran de démarrage animé", "Le logo animé à l'ouverture de Plume.", Switch(s.SplashScreen, on => { s.SplashScreen = on; s.Save(); })),
-                Row("Économiseur de batterie", "Réduit les animations, met en veille les onglets plus tôt et ralentit les pages cachées.",
-                    Chips(new[] { ("auto", "Sur batterie"), ("on", "Toujours"), ("off", "Jamais") }, s.BatterySaverMode,
-                        key => { s.BatterySaverMode = key; s.Save(); BatterySaver.Update(); }), stacked: true)));
+                Row("Activer l'économiseur de batterie", "Réduit les animations, met les onglets en veille plus tôt et ralentit les pages cachées.",
+                    Switch(s.BatterySaverMode != "off", on => { s.BatterySaverMode = on ? "auto" : "off"; s.Save(); BatterySaver.Update(); Refresh(); })),
+                s.BatterySaverMode != "off" ? Inset(Row("Économiser la batterie automatiquement", "Seulement quand l'ordinateur n'est pas branché (sinon : toujours).",
+                    Switch(s.BatterySaverMode == "auto", on => { s.BatterySaverMode = on ? "auto" : "on"; s.Save(); BatterySaver.Update(); }))) : null));
 
-        // ───────── Sons du navigateur (page « Browser sounds » d'Opera GX) ─────────
-        var volumes = new List<UIElement>
-        {
-            Row("Sons du navigateur", "Clics, survols, onglets, interrupteurs… Un mod GX peut les remplacer.",
-                Switch(s.BrowserSounds, on => { s.BrowserSounds = on; s.Save(); })),
-            Row("Sons du clavier", "Un son à chaque touche tapée dans Plume.", Switch(s.KeyboardSounds, on => { s.KeyboardSounds = on; s.Save(); _main.UpdateKeyboardHook(); })),
-            Row("Volume principal", null, Chips(new[] { ("0.15", "15 %"), ("0.3", "30 %"), ("0.45", "45 %"), ("0.7", "70 %"), ("1", "100 %") },
-                Nearest(s.SoundVolume, 0.15, 0.3, 0.45, 0.7, 1), key => { s.SoundVolume = double.Parse(key, System.Globalization.CultureInfo.InvariantCulture); s.Save(); }), stacked: true),
-        };
-        foreach (var (id, name, hint) in GxSounds.Categories)
-        {
-            var cat = id;
-            var current = s.SoundCategoryVolumes.TryGetValue(cat, out var v) ? v : 1;
-            volumes.Add(Row(name, hint, Chips(new[] { ("0", "Muet"), ("0.5", "50 %"), ("1", "100 %"), ("1.5", "150 %"), ("2", "200 %") },
-                Nearest(current, 0, 0.5, 1, 1.5, 2), key =>
-                {
-                    s.SoundCategoryVolumes[cat] = double.Parse(key, System.Globalization.CultureInfo.InvariantCulture);
-                    s.Save();
-                    GxSounds.Play(cat switch { "hover" => "HOVER", "tabs" => "TAB_INSERT", "switch" => "SWITCH_TOGGLE", "limiter" => "LIMITER_ON", "typing" => "CLICK", _ => "CLICK" });
-                }), stacked: true));
-        }
-        volumes.Add(Row("Musique d'ambiance", "Une musique calme qui s'intensifie quand tu cliques et tapes (Configuration facile → Sons et musique).",
-            Switch(s.BackgroundMusic, on => { s.BackgroundMusic = on; s.Save(); BackgroundMusic.Apply(); })));
-        Section("fonctionnalites", "Sons du navigateur", Card(volumes.ToArray()));
+        Section("fonctionnalites", "Lecteur",
+            Card(Row("Mettre automatiquement la lecture en pause lorsque d'autres fichiers multimédias sont lus", null,
+                Switch(s.PlayerAutoPause, on => { s.PlayerAutoPause = on; s.Save(); }))));
 
-        // ───────── Téléchargements ─────────
-        var folderText = Dim(s.DownloadFolder == "" ? "Dossier Téléchargements de Windows" : s.DownloadFolder);
-        var change = Action("Changer…", () =>
-        {
-            var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Dossier des téléchargements" };
-            if (s.DownloadFolder != "") dialog.InitialDirectory = s.DownloadFolder;
-            if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
-            s.DownloadFolder = dialog.FolderName;
-            s.Save();
-            folderText.Text = s.DownloadFolder;
-        }, right: 6);
-        var reset = Action("Par défaut", () => { s.DownloadFolder = ""; s.Save(); folderText.Text = "Dossier Téléchargements de Windows"; });
-        var folderButtons = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
-        folderButtons.Children.Add(change);
-        folderButtons.Children.Add(reset);
-        Section("telechargements", "Téléchargements",
+        Section("fonctionnalites", "Fake My History",
+            Card(Row("Fake My History automatique", "Après 14 jours sans ouvrir Plume, l'historique est remplacé par des recherches sages. « Redeem my soul » (Historique, Ctrl+H) le fait tout de suite.",
+                Switch(s.FakeHistoryAuto, on => { s.FakeHistoryAuto = on; s.Save(); }))));
+
+        // ═════════ SYNCHRONISATION ═════════
+        Section("synchro", "Synchronisation",
+            Card(Row("Plume sur Android", "Plume n'a pas de compte en ligne : rien n'est envoyé sur un serveur. Installe l'appli Android depuis ton PC.",
+                Action("Se connecter", () => _main.GxOpenAndroid()))));
+
+        // ═════════ EARLY BIRD ═════════
+        Section("earlybird", "Early Bird",
+            Card(Row("Early Bird", "Plume n'a qu'un canal : chaque version est publiée dès qu'elle est prête. « Mise à jour et récupération » l'installe.",
+                Action("Vérifier", () => _main.OpenUpdatePage()))));
+
+        // ═════════ VIDÉO ═════════
+        Section("video", "Détachement de la vidéo",
+            Card(Row("Activer le détachement des vidéos", "Un bouton en haut des vidéos les détache dans une fenêtre flottante, toujours au-dessus.",
+                Switch(s.VideoPopout, on => { s.VideoPopout = on; s.Save(); }))));
+
+        Unavailable("ai", "Services IA", "Les assistants d'Opera (Opera AI, ChatGPT intégré…) passent par les serveurs d'Opera : Plume ne les a pas. Tu peux ajouter ChatGPT en tuile de la page de démarrage.");
+        Unavailable("maison", "Maison connectée", "La prise en charge de MQTT et des objets connectés dépend des services d'Opera : Plume ne l'a pas.");
+        Unavailable("motsdepasse", "Saisie automatique et mots de passe", "Plume n'enregistre pas de mots de passe ni de moyens de paiement. Les sites gardent ta connexion tant que tu ne l'effaces pas. Pour tes mots de passe, utilise un gestionnaire comme Bitwarden.");
+        Unavailable("vpn", "VPN", "Le VPN d'Opera passe par ses serveurs : Plume ne peut pas le proposer. Un VPN installé dans Windows protège aussi Plume.");
+
+        // ═════════ CONFIDENTIALITÉ ET SÉCURITÉ (opera://settings/privacy) ═════════
+        Section("confidentialite", "Protection de confidentialité",
             Card(
-                Row("Emplacement", null, Stack(folderText, folderButtons), stacked: true),
-                Row("Demander où enregistrer chaque fichier", null, Switch(s.AskWhereToSave, on => { s.AskWhereToSave = on; s.Save(); }))));
-
-        // ───────── Confidentialité et sécurité ─────────
+                Row("Bloquer les publicités et surfer sur le Web jusqu'à trois fois plus vite", $"{AdBlocker.Count:N0} filtres (EasyList, EasyPrivacy, Liste FR), y compris les pubs YouTube.",
+                    Switch(s.AdBlock, async on => { s.AdBlock = on; s.Save(); _main.ApplyAllProfiles(); _main.UpdateToolbar(); await _main.RefreshYouTubeAdBlock(); })),
+                Row("Bloquer les traqueurs", "Retire les paramètres de pistage des liens et demande aux sites de ne pas te suivre (GPC).",
+                    Switch(s.StripTrackingParams && s.GlobalPrivacyControl, on => { s.StripTrackingParams = on; s.GlobalPrivacyControl = on; s.Save(); }))));
         var privacy = new List<UIElement?>
         {
-            Row("HTTPS automatique", "Ouvre les sites en HTTPS. S'ils ne le permettent pas, Plume affiche un avertissement avant de passer en HTTP.",
+            ArrowRow("Supprimer données navigation", "Supprimer l'historique et les cookies, vider le cache, etc.", () => _main.ShowClearDataMenu(), ""),
+            Row("Tout effacer à la fermeture de Plume", "Historique, cookies et cache. Les onglets ouverts ne sont pas gardés non plus.",
+                Switch(s.ClearDataOnExit, on => { s.ClearDataOnExit = on; s.Save(); })),
+            Row("HTTPS automatique", "Ouvre les sites en HTTPS ; s'ils ne le permettent pas, Plume prévient avant de passer en HTTP.",
                 Switch(s.HttpsOnly, on => { s.HttpsOnly = on; s.Save(); })),
-            Row("Bloqueur de pubs et de pisteurs", $"{AdBlocker.Count:N0} filtres (EasyList, EasyPrivacy, Liste FR), mis à jour chaque semaine. Bloque les pubs, les pisteurs, les pop-ups publicitaires, masque les emplacements vides, et bloque les pubs YouTube.",
-                Switch(s.AdBlock, async on =>
-                {
-                    s.AdBlock = on;
-                    s.Save();
-                    _main.ApplyAllProfiles();
-                    _main.UpdateToolbar();
-                    await _main.RefreshYouTubeAdBlock();
-                })),
         };
         if (s.AdBlockWhitelist.Count > 0)
         {
@@ -484,120 +598,112 @@ public class SettingsWindow : Border
             }
             privacy.Add(Row("Sites où le bloqueur est désactivé", null, sites, stacked: true));
         }
-        var clear = new WrapPanel();
-        clear.Children.Add(Action("La dernière heure", async () => await _main.ClearBrowsingData(TimeSpan.FromHours(1), "de la dernière heure"), right: 6));
-        clear.Children.Add(Action("Les dernières 24 heures", async () => await _main.ClearBrowsingData(TimeSpan.FromDays(1), "des dernières 24 heures"), right: 6));
-        clear.Children.Add(Action("Tout", async () => await _main.ClearBrowsingData(null, "")));
-        privacy.Add(Row("Effacer les données de navigation", "Historique, cookies et cache (Ctrl+Maj+Suppr). Les favoris et les extensions sont conservés.", clear, stacked: true));
-        privacy.Add(Row("Tout effacer à la fermeture de Plume", "Historique, cookies et cache. Les onglets ouverts ne sont pas gardés non plus.",
-            Switch(s.ClearDataOnExit, on => { s.ClearDataOnExit = on; s.Save(); })));
-
         Section("confidentialite", "Confidentialité et sécurité", Card(privacy.ToArray()));
 
-        // ───────── Performances ─────────
-        Section("systeme", "Performances",
-            Card(Row("Mettre en veille les onglets inactifs", "Un onglet caché depuis ce temps libère la mémoire et le processeur. Il reprend dès que tu l'ouvres.",
-                Chips(new[] { ("0", "Jamais"), ("1", "1 min"), ("5", "5 min"), ("15", "15 min"), ("30", "30 min"), ("60", "1 heure") },
-                    s.SuspendTabsAfterMinutes.ToString(), key => { s.SuspendTabsAfterMinutes = int.Parse(key); s.Save(); }), stacked: true),
-                Row("Décharger les onglets inactifs", "Un onglet caché depuis ce temps est fermé en mémoire : toute sa mémoire est rendue. Il garde son titre et se recharge quand tu l'ouvres (sauf les onglets privés et ceux qui jouent du son).",
-                Chips(new[] { ("0", "Jamais"), ("5", "5 min"), ("15", "15 min"), ("30", "30 min"), ("60", "1 heure"), ("240", "4 heures") },
-                    s.UnloadTabsAfterMinutes.ToString(), key => { s.UnloadTabsAfterMinutes = int.Parse(key); s.Save(); }), stacked: true)));
-
-        // ───────── Music Player et barre latérale ─────────
-        var services = GxPlayerPanel.Services.Select(x => (x.Key, x.Name)).ToArray();
-        var messengers = new WrapPanel();
-        foreach (var panel in MainWindow.SitePanels)
+        // ═════════ MOTEUR DE RECHERCHE ═════════
+        bool known = SearchEngines.Any(e => e.Url == s.SearchUrl);
+        var searchInput = Input(known ? "" : s.SearchUrl, "https://exemple.com/search?q=", text =>
         {
-            var key = panel.Key;
-            var box = new CheckBox { IsChecked = s.SidebarPanels.Contains(key), Margin = new Thickness(0, 4, 18, 4),
-                Content = new TextBlock { Text = panel.Name, Margin = new Thickness(0, 0, 0, 0) } };
-            box.SetResourceReference(StyleProperty, "GxToggle");
-            box.Click += (_, _) =>
-            {
-                s.SidebarPanels.Remove(key);
-                if (box.IsChecked == true) s.SidebarPanels.Add(key);
-                s.Save();
-                _main.RenderSidebarPanels();
-            };
-            messengers.Children.Add(box);
-        }
-        Section("apparence", "Barre latérale",
-            Card(
-                Row("Service du Music Player", "Icône ♪ de la barre latérale (Ctrl+Maj+M). Survole-la pour les commandes rapides. Les touches multimédia du clavier le pilotent aussi.",
-                    Chips(services, s.PlayerService, key => _main.SwitchMusicService(key)), stacked: true),
-                Row("Pause automatique", "Le Music Player se met en pause quand une vidéo ou un son joue dans un onglet, puis reprend.",
-                    Switch(s.PlayerAutoPause, on => { s.PlayerAutoPause = on; s.Save(); })),
-                Row("Messageries", "Chacune s'ouvre au-dessus de la page, reste connectée et affiche les messages non lus. Rien n'est partagé avec Plume.",
-                    messengers, stacked: true),
-                Row("Afficher la barre latérale", "Avec les onglets en haut seulement. Masquée, ses outils restent dans le menu Plume.",
-                    Switch(s.ShowSidebar, on => { s.ShowSidebar = on; s.Save(); _main.ApplyTabLayout(); })),
-                Row("Épingler un panneau repousse la page", "Comme Opera GX : la punaise d'un panneau le fixe à côté de la page, qui rétrécit. Détaché, il flotte au-dessus et se range quand on clique ailleurs.",
-                    Switch(s.PinnedPanelsPushPage, on => { s.PinnedPanelsPushPage = on; s.Save(); _main.GxUpdateDockedPanels(); }))));
-
-        // ───────── Mises à jour ─────────
-        var updateStatus = Dim(Updater.CannotUpdateReason() ?? $"Version installée : {Updater.Current}. Plume récupère lui-même la dernière version publiée, sans ouvrir GitHub.");
-        Button? updateButton = null;
-        UpdateInfo? pending = null;
-        bool updateBusy = false;
-        updateButton = Action("Rechercher une mise à jour", async () =>
-        {
-            if (updateBusy) return;
-            if (Updater.CannotUpdateReason() is { } reason) { updateStatus.Text = reason; return; }
-            updateBusy = true;
-            updateButton!.IsEnabled = false;
-            try
-            {
-                if (pending == null)
-                {
-                    updateStatus.Text = "Recherche…";
-                    var latest = await Updater.LatestAsync(CancellationToken.None);
-                    if (latest == null) updateStatus.Text = "Aucune version publiée pour l'instant.";
-                    else if (latest.Version <= Updater.Current) updateStatus.Text = $"Plume est à jour (version {Updater.Current}).";
-                    else
-                    {
-                        pending = latest;
-                        updateStatus.Text = $"La version {latest.Version} est disponible (tu as la {Updater.Current}).";
-                        updateButton.Content = $"Installer la {latest.Version}";
-                    }
-                }
-                else
-                {
-                    var progress = new Progress<double>(p => updateStatus.Text = $"Téléchargement… {p:P0}");
-                    updateStatus.Text = "Téléchargement…";
-                    var staging = await Task.Run(() => Updater.DownloadAsync(pending, progress, CancellationToken.None));
-                    updateStatus.Text = "Installation…";
-                    await Task.Run(() => Updater.Install(staging));
-                    updateStatus.Text = "Mise à jour installée : Plume redémarre…";
-                    Updater.Restart();
-                    _main.Close(); // enregistre les onglets, puis ferme
-                    return;
-                }
-            }
-            catch (Exception ex) { updateStatus.Text = ex is UnauthorizedAccessException
-                ? "Plume ne peut pas écrire dans son dossier (protégé par Windows). Déplace Plume dans un dossier à toi, par exemple Documents, puis réessaie."
-                : ex.Message; }
-            finally { updateBusy = false; updateButton!.IsEnabled = true; }
-        });
-        var tokenInput = Input("", Updater.HasToken ? "Jeton enregistré. Colle-en un autre pour le remplacer" : "github_pat_…", text =>
-        {
-            Updater.SetToken(text);
+            var url = NormalizeWebUrl(text);
+            if (url == null) return "Adresse invalide : elle doit commencer par https:// (le texte recherché est ajouté à la fin)";
+            s.SearchUrl = url;
+            s.Save();
+            _main.RefreshStartPages();
             return null;
         });
-        Section("maj", "Mise à jour",
-            Card(
-                Row("Mettre à jour Plume", null, Stack(updateStatus, updateButton!), stacked: true),
-                Row("Jeton GitHub (facultatif)",
-                    "Inutile tant que le dépôt de Plume est public. S'il devient privé : sur GitHub, Settings → Developer settings → Fine-grained tokens, limité au dépôt Plume, droit « Contents : Read-only ». Enregistré chiffré par Windows, envoyé uniquement à api.github.com.",
-                    tokenInput, stacked: true)));
+        searchInput.Visibility = known ? Visibility.Collapsed : Visibility.Visible;
+        Section("moteur", "Moteur de recherche",
+            Card(Row("Moteur de recherche", "Le moteur de recherche que vous sélectionnez sera utilisé par la barre d'adresse et la page de démarrage.",
+                    Combo(SearchEngines.Select(e => (e.Url, e.Name)).Append(("custom", "Autre…")).ToArray(), known ? s.SearchUrl : "custom", key =>
+                    {
+                        searchInput.Visibility = key == "custom" ? Visibility.Visible : Visibility.Collapsed;
+                        if (key == "custom") { ((TextBox)searchInput.Tag).Focus(); return; }
+                        s.SearchUrl = key;
+                        s.Save();
+                        _main.RefreshStartPages();
+                    })),
+                searchInput));
+        searchInput.Margin = new Thickness(26, 0, 26, 14);
 
-        // ───────── À propos ─────────
-        var version = typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "?";
-        Section("apropos", "À propos",
+        // ═════════ NAVIGATEUR PAR DÉFAUT ═════════
+        Section("navdefaut", "Navigateur par défaut",
+            Card(Row("Navigateur par défaut", "Faire de Plume le navigateur par défaut",
+                Action("Définir par défaut", () => { try { Process.Start(new ProcessStartInfo("ms-settings:defaultapps") { UseShellExecute = true }); } catch { } }))));
+
+        // ═════════ AU DÉMARRAGE (opera://settings/onStartup) ═════════
+        var homeInput = Input(s.HomeUrl, "https://exemple.com", text =>
+        {
+            var url = NormalizeWebUrl(text);
+            if (url == null) return "Adresse invalide : elle doit commencer par https:// ou http://";
+            s.HomeUrl = url;
+            s.Save();
+            return null;
+        });
+        homeInput.Margin = new Thickness(52, 0, 26, 10);
+        homeInput.Visibility = s.HomeUrl == "" ? Visibility.Collapsed : Visibility.Visible;
+        string startMode = !s.RestoreSession ? (s.HomeUrl == "" ? "fresh" : "page") : "restore";
+        Section("demarrage", "Au démarrage",
             Card(
-                Row("Version de Plume", null, Dim(version.Split('+')[0])),
-                Row("Moteur", "Chromium embarqué (CEF), comme Opera GX. Tous ses processus s'appellent Plume dans le Gestionnaire des tâches.",
-                    Dim("Chromium " + CefSharp.Cef.ChromiumVersion)),
-                Row("Réglages avancés", "Fichier settings.json : liste de blocage, domaines bloqués en plus, couleur d'accent… Redémarre Plume après l'avoir modifié.",
+                RadioList(new[] { ("fresh", "Commencer avec la page de démarrage"), ("restore", "Conserver les onglets de la session précédente"), ("page", "Ouvrir une page spécifique ou un ensemble de pages") },
+                    startMode, key =>
+                    {
+                        s.RestoreSession = key == "restore";
+                        homeInput.Visibility = key == "page" ? Visibility.Visible : Visibility.Collapsed;
+                        if (key == "fresh") s.HomeUrl = "";
+                        s.Save();
+                        if (key == "page") ((TextBox)homeInput.Tag).Focus();
+                    }),
+                homeInput,
+                Row("Écran de démarrage", null, Switch(s.SplashScreen, on => { s.SplashScreen = on; s.Save(); })),
+                Row("Lancer au démarrage de mon ordinateur", null, Switch(LaunchAtStartup, on => LaunchAtStartup = on))));
+
+        Unavailable("langues", "Langues", "Plume est en français. La langue demandée aux sites suit celle de Windows.");
+
+        // ═════════ TÉLÉCHARGEMENTS ═════════
+        var folderText = Dim(s.DownloadFolder == "" ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads") : s.DownloadFolder);
+        var change = Action("Changer", () =>
+        {
+            var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Dossier des téléchargements" };
+            if (s.DownloadFolder != "") dialog.InitialDirectory = s.DownloadFolder;
+            if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
+            s.DownloadFolder = dialog.FolderName;
+            s.Save();
+            folderText.Text = s.DownloadFolder;
+        });
+        Section("telechargements", "Téléchargements",
+            Card(
+                Row("Emplacement", folderText.Text, change),
+                Row("Demander la destination pour chaque fichier avant de télécharger", null, Switch(s.AskWhereToSave, on => { s.AskWhereToSave = on; s.Save(); }))));
+
+        // ═════════ ACCESSIBILITÉ ═════════
+        Section("accessibilite", "Accessibilité",
+            Card(Row("Zoom de la page", "Taille par défaut des pages. Ctrl+0 revient à cette valeur.",
+                Combo(new[] { ("75", "75 %"), ("90", "90 %"), ("100", "100 %"), ("110", "110 %"), ("125", "125 %"), ("150", "150 %"), ("175", "175 %") },
+                    s.DefaultZoom.ToString(), key => { s.DefaultZoom = int.Parse(key); s.Save(); _main.UpdateToolbar(); }, 160))));
+
+        // ═════════ SYSTÈME (opera://settings/system) ═════════
+        var version = typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "?";
+        Section("systeme", "Système",
+            Card(
+                Row("Utiliser l'accélération graphique si disponible", "S'applique au prochain démarrage de Plume.",
+                    Switch(s.HardwareAcceleration, on => { s.HardwareAcceleration = on; s.Save(); })),
+                Inset(ArrowRow("Ouvrir les paramètres proxy de votre ordinateur", null, () =>
+                {
+                    try { Process.Start(new ProcessStartInfo("ms-settings:network-proxy") { UseShellExecute = true }); } catch { }
+                }))));
+        Section("systeme", "WebRTC",
+            Card(RadioList(new[]
+            {
+                ("default", "Utiliser n'importe quelle interface réseau adaptée (recommandé)"),
+                ("default_public_and_private_interfaces", "Utiliser uniquement les interfaces réseaux publiques et privées par défaut"),
+                ("default_public_interface_only", "Utiliser uniquement les interfaces de réseau public"),
+                ("disable_non_proxied_udp", "Désactiver les UDP sans proxy"),
+            }, s.WebRtcPolicy != "" ? s.WebRtcPolicy : (s.WebRtcProtection ? "default_public_interface_only" : "default"),
+                key => { s.WebRtcPolicy = key; s.WebRtcProtection = key != "default"; s.Save(); })));
+        Section("systeme", "Données de Plume",
+            Card(
+                Row("Moteur", "Chromium embarqué (CEF), comme Opera GX.", Dim("Chromium " + CefSharp.Cef.ChromiumVersion)),
+                Row("Réglages avancés", "Fichier settings.json. Redémarre Plume après l'avoir modifié.",
                     Action("Ouvrir settings.json", () =>
                     {
                         App.Settings.Save();
@@ -608,59 +714,74 @@ public class SettingsWindow : Border
                         }
                         catch { }
                     })),
-                Row("Dossier des données", "Favoris, session, réglages et données des sites.",
-                    Action("Ouvrir", () => OpenInExplorer(Settings.Folder)))));
+                Row("Dossier des données", "Favoris, session, réglages et données des sites.", Action("Ouvrir", () => OpenInExplorer(Settings.Folder)))));
 
-        BuildOtherPages(s);
-        ShowPage(_current);
+        // ═════════ RÉINITIALISER LES PARAMÈTRES ═════════
+        Section("reset", "Réinitialiser les paramètres",
+            Card(ArrowRow("Restaurer les paramètres par défaut", null, () => ResetSettings(this, _main))));
+
+        // ═════════ MISE À JOUR / À PROPOS : page à part ═════════
+        var tokenInput = Input("", Updater.HasToken ? "Jeton enregistré. Colle-en un autre pour le remplacer" : "github_pat_…", text => { Updater.SetToken(text); return null; });
+        Section("maj", "Mise à jour et récupération",
+            Card(ArrowRow("Ouvrir « Mise à jour et récupération »", $"Version installée : {Updater.Current}.", () => _main.OpenUpdatePage()),
+                Row("Jeton GitHub (facultatif)", "Inutile tant que le dépôt de Plume est public. Enregistré chiffré par Windows, envoyé uniquement à api.github.com.", tokenInput, stacked: true)));
+        Section("apropos", "À propos de Plume",
+            Card(Row("Version de Plume", null, Dim(version.Split('+')[0])),
+                Row("Moteur", null, Dim("Chromium " + CefSharp.Cef.ChromiumVersion)),
+                ArrowRow("Code source et signalement de problèmes", "github.com/soufeokr/Plume", () => _ = _main.GxOpenUrlTab("https://github.com/soufeokr/Plume"))));
+
+        ShowPage(_pages.ContainsKey(_current) ? _current : "apparence");
     }
 
-    /// <summary>Rubriques d'Opera GX sans réglage propre dans Plume : on dit ce qu'il en est, et où trouver l'équivalent.</summary>
-    void BuildOtherPages(Settings s)
+    /// <summary>Volume en curseur (0 à max, 1 = 100 %), enregistré au relâchement.</summary>
+    FrameworkElement VolumeSlider(double value, double max, Action<double> set)
     {
-        Section("synchro", "Synchronisation",
-            Card(Row("Plume sur Android", "Plume n'a pas de compte en ligne : rien n'est envoyé sur un serveur. Pour avoir Plume sur ton téléphone, installe l'appli Android depuis ton PC.",
-                Action("Plume sur Android…", () => _main.GxOpenAndroid()))));
-        Section("earlybird", "Early Bird",
-            Card(Row("Versions en avant-première", "Plume n'a qu'un canal : chaque version est publiée dès qu'elle est prête. Mise à jour et récupération, en bas du menu, l'installe.",
-                Action("Mise à jour…", () => ShowPage("maj")))));
-        Section("video", "Vidéo",
-            Card(Row("Video Popout", "Un bouton en haut des vidéos les détache dans une fenêtre flottante, toujours au-dessus, que tu peux déplacer et redimensionner.",
-                    Switch(s.VideoPopout, on => { s.VideoPopout = on; s.Save(); })),
-                Row("Pause automatique du Music Player", "Le Music Player se met en pause quand une vidéo ou un son joue dans un onglet, puis reprend.",
-                    Switch(s.PlayerAutoPause, on => { s.PlayerAutoPause = on; s.Save(); }))));
-        Unavailable("ai", "Opera AI", "Les assistants d'Opera (Aria, ChatGPT intégré…) passent par les serveurs d'Opera : Plume ne les a pas. Tu peux ajouter ChatGPT ou un autre site en messagerie de la barre latérale, ou en tuile de la page de démarrage.");
-        Unavailable("maison", "Maison connectée", "Le pilotage d'objets connectés (et l'éclairage GX Lights) dépend des services d'Opera et des logiciels des fabricants : Plume ne l'a pas.");
-        Unavailable("motsdepasse", "Saisie automatique et mots de passe", "Plume n'enregistre pas de mots de passe. Les sites gardent ta connexion (cookies) tant que tu ne les effaces pas. Pour tes mots de passe, utilise un gestionnaire comme Bitwarden (application de bureau).");
-        Unavailable("vpn", "VPN", "Le VPN d'Opera passe par les serveurs d'Opera : Plume ne peut pas le proposer. Un VPN installé dans Windows protège aussi Plume.");
-        Section("navdefaut", "Navigateur par défaut",
-            Card(Row("Faire de Plume le navigateur par défaut", "Windows choisit le navigateur des liens dans ses Paramètres → Applications → Applications par défaut.",
-                Action("Ouvrir les paramètres de Windows", () =>
-                {
-                    try { Process.Start(new ProcessStartInfo("ms-settings:defaultapps") { UseShellExecute = true }); } catch { }
-                }))));
-        Section("demarrage", "Écran de démarrage",
-            Card(Row("Écran de démarrage animé", "Le logo animé à l'ouverture de Plume.", Switch(s.SplashScreen, on => { s.SplashScreen = on; s.Save(); }))));
-        Unavailable("langues", "Langues", "Plume est en français. La langue demandée aux sites suit celle de Windows.");
-        Section("accessibilite", "Accessibilité",
-            Card(Row("Zoom des pages", "Taille par défaut des pages. Ctrl++ et Ctrl+− changent le zoom d'un onglet ; Ctrl+0 revient à cette valeur.",
-                Chips(new[] { ("75", "75 %"), ("90", "90 %"), ("100", "100 %"), ("110", "110 %"), ("125", "125 %"), ("150", "150 %") },
-                    s.DefaultZoom.ToString(), key => { s.DefaultZoom = int.Parse(key); s.Save(); _main.UpdateToolbar(); }), stacked: true),
-                Row("Mode sombre forcé", "Assombrit même les sites sans version sombre (au prochain démarrage de Plume).",
-                    Switch(s.ForceDarkAllSites, on => { s.ForceDarkAllSites = on; s.Save(); }))));
-        Section("reset", "Réinitialiser les paramètres",
-            Card(Row("Rétablir les réglages d'origine", "Thème, page de démarrage, sons, barre latérale… reviennent comme à l'installation. Tes favoris, ton historique, tes onglets et tes connexions aux sites sont gardés. Plume redémarre.",
-                Action("Réinitialiser", () =>
-                {
-                    if (MessageBox.Show(Window.GetWindow(this)!, "Rétablir tous les réglages d'origine ? Favoris, historique, onglets et connexions sont gardés. Plume va redémarrer.",
-                            "Réinitialiser les paramètres", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
-                    var keep = App.Settings.SpeedDial;
-                    var fresh = new Settings { SpeedDial = keep };
-                    try { File.WriteAllText(Path.Combine(Settings.Folder, "settings.json"), System.Text.Json.JsonSerializer.Serialize(fresh)); } catch { return; }
-                    App.SkipSettingsSave = true;
-                    try { Updater.Restart(); } catch { } // attend la fermeture de cette instance avant de repartir
-                    _main.Close();
-                }))));
+        var label = Dim($"{value * 100:0} %");
+        label.Width = 46;
+        label.TextAlignment = TextAlignment.Right;
+        var slider = new Slider { Minimum = 0, Maximum = max, Value = value, Width = 200, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center };
+        slider.ValueChanged += (_, e) => { set(e.NewValue); label.Text = $"{e.NewValue * 100:0} %"; };
+        slider.PreviewMouseLeftButtonUp += (_, _) => { App.Settings.Save(); GxSounds.Play("CLICK"); };
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(slider);
+        row.Children.Add(label);
+        return row;
+    }
+
+    /// <summary>« Lancer au démarrage de mon ordinateur » : entrée Plume dans HKCU\…\Run.</summary>
+    static bool LaunchAtStartup
+    {
+        get
+        {
+            try
+            {
+                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+                return key?.GetValue("Plume") is string;
+            }
+            catch { return false; }
+        }
+        set
+        {
+            try
+            {
+                using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+                if (value) key.SetValue("Plume", $"\"{Environment.ProcessPath}\"");
+                else key.DeleteValue("Plume", false);
+            }
+            catch { }
+        }
+    }
+
+    /// <summary>Rétablit les réglages d'origine (raccourcis gardés) puis redémarre Plume.</summary>
+    public static void ResetSettings(FrameworkElement owner, MainWindow main)
+    {
+        if (MessageBox.Show(Window.GetWindow(owner)!, "Rétablir tous les réglages d'origine ? Favoris, historique, onglets et connexions sont gardés. Plume va redémarrer.",
+                "Réinitialiser les paramètres", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
+        var fresh = new Settings { SpeedDial = App.Settings.SpeedDial };
+        try { File.WriteAllText(Path.Combine(Settings.Folder, "settings.json"), System.Text.Json.JsonSerializer.Serialize(fresh)); } catch { return; }
+        App.SkipSettingsSave = true;
+        try { Updater.Restart(); } catch { }
+        main.Close();
     }
 
     /// <summary>Rubrique d'Opera GX que Plume n'a pas : une carte qui l'explique (pour s'y retrouver comme dans GX).</summary>
@@ -670,8 +791,6 @@ public class SettingsWindow : Border
         t.FontSize = 13.5;
         Section(page, title, Card(new Border { Padding = new Thickness(26, 20, 26, 20), Child = t }));
     }
-
-    // ───────── Éléments de la page ─────────
 
     /// <summary>Un groupe de réglages (« THÈMES », « FONDS D'ÉCRAN »…) dans une rubrique du menu.</summary>
     void Section(string page, string title, params UIElement[] content)

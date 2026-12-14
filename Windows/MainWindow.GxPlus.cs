@@ -156,6 +156,19 @@ public partial class MainWindow
 
     internal void GxToggleFavoritesBar() => ToggleFavoritesBar();
     internal void GxToggleFlyout(string key) => ToggleFlyout(key);
+    internal Task GxOpenUrlTab(string url) => NewTab(url);
+
+    /// <summary>« Mise à jour et récupération » : page à part, comme dans Opera GX.</summary>
+    internal void OpenUpdatePage() => _ = OpenInternalTab("plume://update", "Mise à jour et récupération", "\uE895", () => new UpdatePage(this));
+
+    /// <summary>Choisit un shader (Aucun = "").</summary>
+    internal void GxSetShader(string id)
+    {
+        App.Settings.Shader = id;
+        App.Settings.Save();
+        GxApplyPageStyles();
+        LightExtraTool("shaders", id != "");
+    }
 
     Border? _innerFrame;
 

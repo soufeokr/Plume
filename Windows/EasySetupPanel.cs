@@ -615,11 +615,22 @@ public class EasySetupPanel : ScrollViewer
             s.Save();
             _host.ApplyWindowFrame();
         }, stack);
-        SwitchRow(stack, "Utiliser les icônes GX Messenger", s.GxMessengerIcons, on => { s.GxMessengerIcons = on; s.Save(); _host.RenderSidebarPanels(); },
-            "Logos des messageries d'une seule couleur, comme les autres icônes de la barre.");
-        SwitchRow(stack, "Colorier les icônes avec une couleur primaire", s.IconsAccent, on => { s.IconsAccent = on; s.Save(); _host.GxApplyLook(); },
-            "Icônes de la barre latérale et de la barre d'outils à la couleur d'accent (sinon en blanc).");
+        if (_only == null)
+        {
+            SwitchRow(stack, "Utiliser les icônes GX Messenger", s.GxMessengerIcons, on => { s.GxMessengerIcons = on; s.Save(); _host.RenderSidebarPanels(); },
+                "Logos des messageries d'une seule couleur, comme les autres icônes de la barre.");
+            SwitchRow(stack, "Colorier les icônes avec une couleur primaire", s.IconsAccent, on => { s.IconsAccent = on; s.Save(); _host.GxApplyLook(); },
+                "Icônes de la barre latérale et de la barre d'outils à la couleur d'accent (sinon en blanc).");
+        }
         SwitchRow(stack, "Afficher la barre des favoris", s.ShowFavoritesBar, _ => _host.GxToggleFavoritesBar());
+        if (_only != null)
+        {
+            // Page Paramètres → Apparence d'Opera GX : ces lignes suivent la barre des favoris
+            SwitchRow(stack, "Réduire les animations", !s.LiveWallpaper, on => { s.LiveWallpaper = !on; StartChanged(); },
+                "Fond d'écran figé sur la page de démarrage.");
+            ComboRow("Zoom de la page", new[] { ("75", "75 %"), ("90", "90 %"), ("100", "100 %"), ("110", "110 %"), ("125", "125 %"), ("150", "150 %"), ("175", "175 %") },
+                s.DefaultZoom.ToString(), key => { s.DefaultZoom = int.Parse(key); s.Save(); _host.UpdateToolbar(); }, stack);
+        }
         Box(stack, 16);
     }
 
@@ -649,9 +660,9 @@ public class EasySetupPanel : ScrollViewer
             s.ShadersEnabled = on;
             s.Save();
             _host.ApplyShadersVisibility();
-            _host.ApplyAllProfiles();
+            _host.GxApplyPageStyles();
         }, "Filtres visuels sur les pages : icône Shaders de la barre latérale.");
-        SwitchRow(stack, "Web modding", s.WebModding, on => { s.WebModding = on; s.Save(); _host.ApplyAllProfiles(); },
+        SwitchRow(stack, "Web modding", s.WebModding, on => { s.WebModding = on; s.Save(); _host.GxApplyPageStyles(); },
             "Les GX Mods peuvent changer l'apparence des sites (pages déjà ouvertes : après actualisation).");
         SwitchRow(stack, "Écran de démarrage", s.SplashScreen, on => { s.SplashScreen = on; s.Save(); });
         Box(stack, 16);

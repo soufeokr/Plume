@@ -89,18 +89,15 @@ public static class GxShell
     };
 
     /// <summary>
-    /// Barre du haut : la page ouverte au centre en grand (avec un petit repère au-dessus), les autres de part
-    /// et d'autre, dans l'ordre circulaire d'Opera GX.
+    /// Barre du haut : les pages dans l'ordre d'Opera GX, celle qui est ouverte en grand (avec un petit repère au-dessus).
     /// </summary>
     public static FrameworkElement TopNav(string active, Action<string> open)
     {
-        int index = Array.FindIndex(TopPages, p => p.Id == active);
-        if (index < 0) index = 3;
+        // Ordre fixe ; la page ouverte s'écrit en grand à sa place (ex. EXTENSIONS tout à droite)
         var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        for (int k = -3; k <= 3; k++)
+        foreach (var (id, label) in TopPages)
         {
-            var (id, label) = TopPages[((index + k) % TopPages.Length + TopPages.Length) % TopPages.Length];
-            if (k == 0)
+            if (id == active)
             {
                 var title = new TextBlock { Text = label, FontSize = 38, FontWeight = FontWeights.Bold, Margin = new Thickness(22, 0, 22, 0), VerticalAlignment = VerticalAlignment.Center };
                 title.SetResourceReference(TextBlock.FontFamilyProperty, "GxFont");
@@ -228,18 +225,26 @@ public sealed class GxBackdrop : FrameworkElement
         dc.DrawRectangle(bg, null, new Rect(0, 0, w, h));
         if (w <= 0 || h <= 0) return;
         bool light = ThemeManager.Current.IsLight;
-        var pen = new Pen(new SolidColorBrush(light ? Color.FromArgb(14, 0, 0, 0) : Color.FromArgb(11, 255, 255, 255)), 1);
+        var pen = new Pen(new SolidColorBrush(light ? Color.FromArgb(16, 0, 0, 0) : Color.FromArgb(14, 255, 255, 255)), 1);
         pen.Freeze();
-        // Point de fuite haut et centré : des lignes qui s'ouvrent vers le bas, et des traverses de plus en plus serrées en montant
-        var vanish = new Point(w / 2, -h * 0.9);
-        for (double x = -w * 2; x <= w * 3; x += 120)
-            dc.DrawLine(pen, vanish, new Point(x, h));
-        for (int k = 0; k < 18; k++)
+        // Grille en tunnel comme sur les pages d'Opera GX : sol et plafond qui fuient vers le centre de la page
+        var c = new Point(w / 2, h * 0.52);
+        for (double x = -w * 1.5; x <= w * 2.5; x += 70)
         {
-            double y = h - h * 1.9 * (1 - Math.Pow(0.86, k));
-            if (y < 0) break;
-            dc.DrawLine(pen, new Point(0, y), new Point(w, y));
+            dc.DrawLine(pen, c, new Point(x, h));
+            dc.DrawLine(pen, c, new Point(x, 0));
         }
+        for (int k = 1; k < 26; k++)
+        {
+            double t = Math.Pow(0.84, k);
+            double yFloor = c.Y + (h - c.Y) * t, yCeil = c.Y - c.Y * t;
+            if (yFloor - c.Y > 8) dc.DrawLine(pen, new Point(0, yFloor), new Point(w, yFloor));
+            if (c.Y - yCeil > 8) dc.DrawLine(pen, new Point(0, yCeil), new Point(w, yCeil));
+        }
+        // Le centre s'assombrit : la grille disparaît au loin
+        var fade = new RadialGradientBrush((bg as SolidColorBrush)?.Color ?? GxShell.PageBg, Colors.Transparent) { Center = c, GradientOrigin = c, RadiusX = w * 0.45, RadiusY = h * 0.42, MappingMode = BrushMappingMode.Absolute };
+        fade.GradientStops[0].Offset = 0.25;
+        dc.DrawRectangle(fade, null, new Rect(0, 0, w, h));
     }
 
     protected override void OnRenderSizeChanged(SizeChangedInfo info)

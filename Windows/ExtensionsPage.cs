@@ -2,23 +2,31 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace Plume;
 
 /// <summary>
-/// Page Extensions (onglet), présentée comme celle d'Opera GX : une carte par module, avec son interrupteur.
-/// Le moteur Chromium embarqué ne fait pas tourner les extensions Chrome : la page réunit les protections
-/// intégrées de Plume et les GX Mods installés.
+/// Page Extensions, copie de celle d'Opera GX : barre du haut (EXTENSIONS en grand), menu de gauche
+/// (Mes extensions, Raccourcis clavier, Obtenir plus d'extensions ↗), recherche « Rechercher une extension »,
+/// filtres TOUT · MISES À JOUR · ACTIVÉES · DÉSACTIVÉ, puis une carte par extension (icône, nom, version,
+/// description, interrupteur). Le moteur Chromium embarqué de Plume ne fait pas tourner les extensions Chrome :
+/// on y trouve les modules intégrés de Plume et les GX Mods.
 /// </summary>
 public sealed class ExtensionsPage : Border
 {
     readonly MainWindow _main;
-    readonly WrapPanel _cards = new() { Margin = new Thickness(32, 0, 32, 40) };
+    readonly StackPanel _cards = new();
+    readonly StackPanel _column = new() { Width = 790, HorizontalAlignment = HorizontalAlignment.Left };
     readonly TextBox _search = new() { VerticalContentAlignment = VerticalAlignment.Center };
+    readonly Dictionary<string, Border> _navItems = new();
+    readonly Dictionary<string, TextBlock> _filters = new();
+    string _filter = "all";
+    string _view = "extensions";
 
-    sealed record Card(string Icon, string Name, string Description, Func<bool> IsOn, Action<bool> Set, Action? Remove = null, string? Image = null);
+    sealed record Card(string Icon, string Name, string Description, Func<bool> IsOn, Action<bool> Set, Action? Remove = null, string? Image = null, string Version = "");
 
     public ExtensionsPage(MainWindow main)
     {
@@ -29,18 +37,62 @@ public sealed class ExtensionsPage : Border
         SetResourceReference(TextElement.ForegroundProperty, "TextMain");
         SetResourceReference(TextElement.FontFamilyProperty, "UiFont");
 
-        // Barre du haut d'Opera GX, EXTENSIONS au centre
-        var title = GxShell.TopNav("extensions", id => GxShell.Open(_main, id));
-        title.Margin = new Thickness(0, 46, 0, 40);
+        var root = new Grid();
+        root.Children.Add(new GxBackdrop());
+        var grid = new Grid();
+        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(140) });
+        grid.RowDefinitions.Add(new RowDefinition());
+        root.Children.Add(grid);
 
-        // Recherche, comme en haut de la page Extensions d'Opera GX
-        _search.SetResourceReference(StyleProperty, "BareTextBox");
-        var hint = Ui.Text("Rechercher dans les extensions", 13, "TextDim");
-        hint.IsHitTestVisible = false;
-        _search.TextChanged += (_, _) => { hint.Visibility = _search.Text == "" ? Visibility.Visible : Visibility.Collapsed; Build(); };
+        var top = GxShell.TopNav("extensions", id => GxShell.Open(_main, id));
+        top.Margin = new Thickness(0, 20, 0, 0);
+        grid.Children.Add(top);
+
+        // Colonne centrale
+        _column.Children.Add(SearchBox());
+        _column.Children.Add(_cards);
+        var scroll = new ScrollViewer { Content = _column, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
+        GxShell.SmoothScroll(scroll);
+        Grid.SetRow(scroll, 1);
+        grid.Children.Add(scroll);
+
+        // Menu de gauche
+        var nav = new StackPanel { Margin = new Thickness(16, 16, 16, 16) };
+        nav.Children.Add(NavItem("extensions", "\uEA86", "Mes extensions", false, () => Show("extensions")));
+        nav.Children.Add(NavItem("shortcuts", "\uE765", "Raccourcis clavier", false, () => Show("shortcuts")));
+        var sep = new Border { Height = 1, Margin = new Thickness(10, 6, 10, 6) };
+        sep.SetResourceReference(Border.BackgroundProperty, "Border");
+        nav.Children.Add(sep);
+        nav.Children.Add(NavItem("more", "\uE774", "Obtenir plus d'extensions", true,
+            () => _ = _main.GxOpenUrlTab("https://github.com/opera-gaming/gxmods/tree/main/mods")));
+        var navCard = new Border
+        {
+            Width = 300, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(108, 0, 0, 16), CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1), Child = nav,
+        };
+        navCard.SetResourceReference(Border.BackgroundProperty, "GxNavCard");
+        navCard.SetResourceReference(Border.BorderBrushProperty, "Border");
+        Grid.SetRow(navCard, 1);
+        grid.Children.Add(navCard);
+
+        SizeChanged += (_, _) => _column.Margin = new Thickness(Math.Max((ActualWidth - 790) / 2, 108 + 300 + 40), 0, 0, 40);
+        Child = root;
+        GxMods.Changed += () => Dispatcher.BeginInvoke(new Action(Build));
+        Show("extensions");
+    }
+
+    FrameworkElement SearchBox()
+    {
         var icon = Ui.Icon("I_Search", "IcoSm");
         icon.SetResourceReference(TextElement.ForegroundProperty, "TextDim");
-        icon.Margin = new Thickness(10, 0, 8, 0);
+        icon.Margin = new Thickness(10, 0, 6, 0);
+        icon.Width = 13; icon.Height = 13;
+        _search.SetResourceReference(StyleProperty, "BareTextBox");
+        _search.FontSize = 14;
+        var hint = Ui.Text("Rechercher une extension", 14, "TextDim");
+        hint.IsHitTestVisible = false;
+        hint.VerticalAlignment = VerticalAlignment.Center;
+        _search.TextChanged += (_, _) => { hint.Visibility = _search.Text == "" ? Visibility.Visible : Visibility.Collapsed; Build(); };
         var field = new Grid();
         field.Children.Add(hint);
         field.Children.Add(_search);
@@ -48,28 +100,47 @@ public sealed class ExtensionsPage : Border
         DockPanel.SetDock(icon, Dock.Left);
         row.Children.Add(icon);
         row.Children.Add(field);
-        var searchFrame = new Border { Child = row, Height = 34, Width = 420, CornerRadius = new CornerRadius(4), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(32, 10, 0, 16) };
-        searchFrame.SetResourceReference(Border.BackgroundProperty, "BgPanel");
+        var inner = new Border { Child = row, Height = 32, CornerRadius = new CornerRadius(2) };
+        inner.SetResourceReference(Border.BackgroundProperty, "BgInput");
+        var outer = new Border { Child = inner, Padding = new Thickness(7), CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 40) };
+        outer.SetResourceReference(Border.BackgroundProperty, "GxCard");
+        outer.SetResourceReference(Border.BorderBrushProperty, "Border");
+        return outer;
+    }
 
-        var info = Gx.Label("Plume embarque son propre moteur Chromium, comme Opera GX. Ce moteur ne peut pas faire tourner les extensions " +
-                            "du Chrome Web Store ou d'Opera addons : leurs fonctions principales sont intégrées ci-dessous, avec tes GX Mods.",
-                            12.5, "TextDim", bold: false);
-        info.Margin = new Thickness(32, 0, 32, 18);
-        info.MaxWidth = 900;
-        info.HorizontalAlignment = HorizontalAlignment.Left;
+    Border NavItem(string id, string glyph, string label, bool external, Action click)
+    {
+        var icon = new TextBlock { Text = glyph, FontSize = 15, Width = 22, VerticalAlignment = VerticalAlignment.Center };
+        icon.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont");
+        var text = new TextBlock { Text = label.ToUpperInvariant(), FontSize = 11.5, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        text.SetResourceReference(TextBlock.FontFamilyProperty, "GxFont");
+        var dock = new DockPanel();
+        DockPanel.SetDock(icon, Dock.Left);
+        dock.Children.Add(icon);
+        if (external)
+        {
+            var ext = new TextBlock { Text = "\uE8A7", FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+            ext.SetResourceReference(TextBlock.FontFamilyProperty, "IconFont");
+            DockPanel.SetDock(ext, Dock.Right);
+            dock.Children.Add(ext);
+        }
+        dock.Children.Add(text);
+        var item = new Border { Child = dock, Padding = new Thickness(8, 0, 10, 0), MinHeight = 40, CornerRadius = new CornerRadius(3), Cursor = Cursors.Hand, Background = Brushes.Transparent };
+        item.MouseEnter += (_, _) => { if (_view != id) item.SetResourceReference(Border.BackgroundProperty, "GxNavSelected"); };
+        item.MouseLeave += (_, _) => { if (_view != id) item.Background = Brushes.Transparent; };
+        item.MouseLeftButtonUp += (_, _) => { GxSounds.Play("CLICK"); click(); };
+        _navItems[id] = item;
+        return item;
+    }
 
-        var stack = new StackPanel { MaxWidth = 1100 };
-        stack.Children.Add(title);
-        stack.Children.Add(searchFrame);
-        stack.Children.Add(info);
-        stack.Children.Add(_cards);
-        var scroll = new ScrollViewer { Content = stack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        GxShell.SmoothScroll(scroll);
-        var root = new Grid();
-        root.Children.Add(new GxBackdrop());
-        root.Children.Add(scroll);
-        Child = root;
-        GxMods.Changed += () => Dispatcher.BeginInvoke(new Action(Build));
+    void Show(string view)
+    {
+        _view = view;
+        foreach (var (key, item) in _navItems)
+        {
+            if (key == view) item.SetResourceReference(Border.BackgroundProperty, "GxNavSelected");
+            else item.Background = Brushes.Transparent;
+        }
         Build();
     }
 
@@ -104,21 +175,93 @@ public sealed class ExtensionsPage : Border
     void Build()
     {
         _cards.Children.Clear();
+        if (_view == "shortcuts") { BuildShortcuts(); return; }
+
+        // TOUT | MISES À JOUR · ACTIVÉES · DÉSACTIVÉ
+        var filters = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 16), VerticalAlignment = VerticalAlignment.Center };
+        _filters.Clear();
+        foreach (var (key, label) in new[] { ("all", "TOUT"), ("updates", "MISES À JOUR"), ("on", "ACTIVÉES"), ("off", "DÉSACTIVÉ") })
+        {
+            var k = key;
+            var t = new TextBlock { Text = label, FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+            var chip = new Border { Child = t, Padding = new Thickness(9, 4, 9, 4), Cursor = Cursors.Hand, CornerRadius = new CornerRadius(1), Margin = new Thickness(0, 0, 8, 0) };
+            if (_filter == key) { chip.SetResourceReference(Border.BackgroundProperty, "Accent"); t.SetResourceReference(TextBlock.ForegroundProperty, "OnAccent"); }
+            else t.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
+            chip.MouseLeftButtonUp += (_, _) => { GxSounds.Play("CLICK"); _filter = k; Build(); };
+            filters.Children.Add(chip);
+            if (key == "all")
+            {
+                var bar = new Border { Width = 1, Height = 16, Margin = new Thickness(8, 0, 16, 0) };
+                bar.SetResourceReference(Border.BackgroundProperty, "TextDim");
+                filters.Children.Add(bar);
+            }
+        }
+        _cards.Children.Add(filters);
+
         var q = _search.Text.Trim();
+        int shown = 0;
         foreach (var card in Cards())
         {
             if (q != "" && !card.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase) &&
                 !card.Description.Contains(q, StringComparison.CurrentCultureIgnoreCase)) continue;
+            if (_filter == "updates") continue; // tout est à jour : les modules suivent les versions de Plume
+            if (_filter == "on" && !card.IsOn()) continue;
+            if (_filter == "off" && card.IsOn()) continue;
             _cards.Children.Add(Render(card));
+            shown++;
         }
+        if (shown == 0)
+        {
+            var none = Ui.Text(_filter == "updates" ? "Aucune mise à jour : les modules de Plume se mettent à jour avec Plume." : "Aucune extension.", 13.5, "TextDim");
+            none.Margin = new Thickness(4, 10, 0, 0);
+            _cards.Children.Add(none);
+        }
+        var info = Gx.Label("Le moteur Chromium embarqué de Plume ne fait pas tourner les extensions du Chrome Web Store ni d'Opera addons : " +
+                            "leurs fonctions principales sont intégrées ci-dessus, avec tes GX Mods.", 12.5, "TextDim", bold: false);
+        info.Margin = new Thickness(4, 18, 0, 0);
+        _cards.Children.Add(info);
         var more = Ui.TextButton("Installer un GX Mod…", "AccentButton", (_, _) => _main.GxOpenEasySetup());
         more.Height = 34;
-        more.Margin = new Thickness(0, 10, 0, 0);
+        more.Margin = new Thickness(0, 14, 0, 0);
         more.Padding = new Thickness(16, 0, 16, 0);
-        _cards.Children.Add(new Border { Width = 9999, Height = 0 });
+        more.HorizontalAlignment = HorizontalAlignment.Left;
         _cards.Children.Add(more);
     }
 
+    /// <summary>Raccourcis clavier de Plume, dans une carte (rubrique « Raccourcis clavier »).</summary>
+    void BuildShortcuts()
+    {
+        var header = GxShell.GroupHeader("Raccourcis clavier");
+        header.Margin = new Thickness(0, 0, 0, 12);
+        _cards.Children.Add(header);
+        var list = new StackPanel { Margin = new Thickness(26, 10, 26, 10) };
+        foreach (var (keys, what) in new[]
+        {
+            ("Ctrl+T", "Nouvel onglet"), ("Ctrl+Maj+N", "Nouvel onglet privé"), ("Ctrl+W", "Fermer l'onglet"), ("Ctrl+Maj+T", "Rouvrir l'onglet fermé"),
+            ("Ctrl+Tab", "Onglet suivant (liste des onglets)"), ("Ctrl+1 … 9", "Aller à l'onglet n°"), ("Ctrl+Espace", "Rechercher dans les onglets"),
+            ("Ctrl+L / F6", "Barre d'adresse"), ("Ctrl+F", "Rechercher dans la page"), ("Ctrl+D", "Ajouter aux favoris"), ("Ctrl+Maj+B", "Barre des favoris"),
+            ("Ctrl+H", "Historique"), ("Ctrl+J", "Téléchargements"), ("Ctrl+Maj+O", "Favoris"), ("Ctrl+Maj+E", "Extensions"), ("Ctrl+,", "Paramètres"),
+            ("Ctrl+Maj+M", "Music Player"), ("Ctrl+Maj+G", "GX Control"), ("Ctrl+Maj+K", "GX Cleaner"), ("Ctrl+Maj+S", "Capture de la page"),
+            ("Ctrl+Maj+Suppr", "Effacer les données de navigation"), ("Ctrl++ / Ctrl+−", "Zoom"), ("Ctrl+0", "Zoom par défaut"),
+            ("F5 / Ctrl+R", "Actualiser"), ("Alt+← / Alt+→", "Page précédente / suivante"), ("Ctrl+P", "Imprimer"), ("Ctrl+Maj+I", "Outils de développement"),
+            (App.Settings.PanicKey, "Panic button"),
+        })
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 7, 0, 7) };
+            var k = new Border { Padding = new Thickness(8, 2, 8, 2), CornerRadius = new CornerRadius(2), Child = Ui.Text(keys, 12.5, "TextMain") };
+            k.SetResourceReference(Border.BackgroundProperty, "BgInput");
+            DockPanel.SetDock(k, Dock.Right);
+            row.Children.Add(k);
+            row.Children.Add(Ui.Text(what, 14, "TextMain"));
+            list.Children.Add(row);
+        }
+        var card = new Border { Child = list, CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1) };
+        card.SetResourceReference(Border.BackgroundProperty, "GxCard");
+        card.SetResourceReference(Border.BorderBrushProperty, "Border");
+        _cards.Children.Add(card);
+    }
+
+    /// <summary>Carte d'extension pleine largeur : icône, nom en gras, version, description, et à droite le bouton du site + l'interrupteur.</summary>
     static UIElement Render(Card c)
     {
         FrameworkElement icon;
@@ -129,10 +272,10 @@ public sealed class ExtensionsPage : Border
                 var bmp = new BitmapImage();
                 bmp.BeginInit();
                 bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.DecodePixelWidth = 64;
+                bmp.DecodePixelWidth = 96;
                 bmp.UriSource = new Uri(c.Image);
                 bmp.EndInit();
-                icon = new Image { Source = bmp, Width = 36, Height = 36 };
+                icon = new Image { Source = bmp, Width = 48, Height = 48 };
             }
             catch { icon = Ui.Icon(c.Icon); }
         }
@@ -140,47 +283,45 @@ public sealed class ExtensionsPage : Border
         {
             var path = Ui.Icon(c.Icon);
             path.SetResourceReference(TextElement.ForegroundProperty, "Accent");
-            icon = new Border { Width = 40, Height = 40, CornerRadius = new CornerRadius(6), Child = path };
-            ((Border)icon).SetResourceReference(Border.BackgroundProperty, "AccentSoft");
+            path.Width = 36; path.Height = 36;
+            icon = new Border { Width = 48, Height = 48, Child = path };
         }
-        var name = Ui.Text(c.Name, 14, "TextMain", head: true, weight: FontWeights.SemiBold);
-        var desc = Gx.Label(c.Description, 12, "TextDim", bold: false);
-        desc.Margin = new Thickness(0, 4, 0, 0);
-        var head = new DockPanel();
-        icon.Margin = new Thickness(0, 0, 12, 0);
+        icon.Margin = new Thickness(0, 0, 24, 0);
         icon.VerticalAlignment = VerticalAlignment.Top;
-        DockPanel.SetDock(icon, Dock.Left);
-        head.Children.Add(icon);
+
+        var name = new TextBlock { Text = c.Name, FontSize = 20, FontWeight = FontWeights.Bold, TextWrapping = TextWrapping.Wrap };
+        name.SetResourceReference(TextBlock.ForegroundProperty, "TextMain");
+        var version = Ui.Text("Version " + (c.Version != "" ? c.Version : Updater.Current.ToString()), 12.5, "TextDim");
+        var desc = Gx.Label(c.Description, 14, "TextDim", bold: false);
+        desc.Margin = new Thickness(0, 22, 0, 0);
         var text = new StackPanel();
         text.Children.Add(name);
+        text.Children.Add(version);
         text.Children.Add(desc);
-        head.Children.Add(text);
 
-        var toggle = Gx.Toggle(c.IsOn(), c.Set);
-        var foot = new DockPanel { Margin = new Thickness(0, 14, 0, 0) };
-        DockPanel.SetDock(toggle, Dock.Right);
-        foot.Children.Add(toggle);
+        var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
         if (c.Remove != null)
         {
-            var remove = Ui.TextButton("Supprimer", "TextButton", (_, _) => c.Remove());
-            remove.HorizontalAlignment = HorizontalAlignment.Left;
-            foot.Children.Add(remove);
+            var remove = Ui.IconButton("I_Trash", "Désinstaller", (_, _) => c.Remove(), 28);
+            remove.SetResourceReference(BackgroundProperty, "GxTrack");
+            remove.Margin = new Thickness(0, 0, 8, 0);
+            right.Children.Add(remove);
         }
-        else foot.Children.Add(new Border());
+        right.Children.Add(Gx.Toggle(c.IsOn(), c.Set));
 
-        var body = new DockPanel();
-        DockPanel.SetDock(foot, Dock.Bottom);
-        body.Children.Add(foot);
-        body.Children.Add(head);
+        var dock = new DockPanel();
+        DockPanel.SetDock(icon, Dock.Left);
+        DockPanel.SetDock(right, Dock.Right);
+        dock.Children.Add(icon);
+        dock.Children.Add(right);
+        dock.Children.Add(text);
         var card = new Border
         {
-            Width = 340, MinHeight = 150, Margin = new Thickness(0, 0, 16, 16), Padding = new Thickness(16), CornerRadius = new CornerRadius(6),
-            BorderThickness = new Thickness(1), Child = body,
+            Margin = new Thickness(0, 0, 0, 14), Padding = new Thickness(24, 20, 18, 22), CornerRadius = new CornerRadius(4),
+            BorderThickness = new Thickness(1), Child = dock,
         };
-        card.SetResourceReference(Border.BackgroundProperty, "BgPanel");
+        card.SetResourceReference(Border.BackgroundProperty, "GxCard");
         card.SetResourceReference(Border.BorderBrushProperty, "Border");
-        card.MouseEnter += (_, _) => card.SetResourceReference(Border.BorderBrushProperty, "Accent");
-        card.MouseLeave += (_, _) => card.SetResourceReference(Border.BorderBrushProperty, "Border");
         return card;
     }
 }

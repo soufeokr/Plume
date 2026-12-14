@@ -145,6 +145,8 @@ public static class ExtensionHost
         _main = main;
         _layer = layer;
         ChromeExtensions.Changed += () => Engine.OnUi(RestartBackgrounds);
+        // Règles réseau (declarativeNetRequest) : chargées avant que les arrière-plans ne démarrent
+        DeclarativeNetRequest.Start();
         RestartBackgrounds();
     }
 
@@ -472,6 +474,9 @@ public static class ExtensionHost
         void Err(string error) => me.Send(new { k = "res", cb, error });
         JsonElement Arg(int i) => i < args.Length ? args[i] : default;
 
+        // chrome.declarativeNetRequest : voir DeclarativeNetRequest.cs
+        if (op.StartsWith("dnr.", StringComparison.Ordinal)) { DeclarativeNetRequest.Handle(ext, op, args, Ok, Err); return; }
+
         switch (op)
         {
             case "content.hello": Ok(null); break;
@@ -578,13 +583,14 @@ public static class ExtensionHost
 
             case "scripting.exec": _ = ExecuteAsync(ext, Arg(0), Arg(1), Arg(2), Arg(3), Ok, Err, tab, Arg(5).ValueKind == JsonValueKind.String && Arg(5).GetString() == "MAIN"); break;
             case "scripting.css":
+            case "scripting.uncss":
             {
                 var t = Arg(0).ValueKind == JsonValueKind.Number ? _main?.ExtFindTab(Arg(0).GetInt32()) : tab ?? _main?.ExtActiveTab();
                 var css = new StringBuilder(Arg(1).ValueKind == JsonValueKind.String ? Arg(1).GetString() : "");
                 if (Arg(2).ValueKind == JsonValueKind.Array)
                     foreach (var f in Arg(2).EnumerateArray()) if (ReadExtFile(ext, f.GetString()) is { } text2) css.Append('\n').Append(text2);
-                if (t?.Browser != null)
-                    Engine.Run(t.Browser, "(function(t){var s=document.createElement('style');s.textContent=t;(document.head||document.documentElement).appendChild(s);})(" + J(css.ToString()) + ")");
+                // insertCSS / removeCSS : la même feuille (même texte) peut être retirée
+                if (t?.Browser != null && css.Length > 0) Engine.Run(t.Browser, ExtensionStyles.Script(css.ToString(), op == "scripting.uncss"));
                 Ok(null);
                 break;
             }

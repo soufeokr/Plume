@@ -25,7 +25,7 @@ public sealed class ChromeExtension
     public string? Options { get; init; }
     /// <summary>manifest.json tel quel (rendu par chrome.runtime.getManifest()).</summary>
     public string ManifestJson { get; init; } = "{}";
-    /// <summary>Elle filtre le réseau (webRequest bloquant, declarativeNetRequest) : pas disponible dans Plume.</summary>
+    /// <summary>Elle filtre le réseau par webRequest bloquant : pas disponible dans Plume (declarativeNetRequest l'est).</summary>
     public bool NeedsNetworkBlocking { get; init; }
     public bool HasBackground => Background != null;
     public bool HasPopup => Popup != null;
@@ -197,7 +197,7 @@ public static class ChromeExtensions
             Popup = popup,
             Options = options,
             ManifestJson = m.GetRawText(),
-            NeedsNetworkBlocking = perms.Contains("webRequestBlocking") || perms.Any(p => p.StartsWith("declarativeNetRequest")),
+            NeedsNetworkBlocking = perms.Contains("webRequestBlocking"),
             Id = id,
             Name = Str("name") is { Length: > 0 } n ? n : id,
             Version = Str("version"),

@@ -671,6 +671,7 @@ public partial class BrowserTab
         {
             BeforeBrowse = OnBeforeBrowse,
             Blocked = OnBlocked,
+            DnrTabId = ExtId,
             Crashed = () => Engine.OnUi(() => { IsLoading = false; UpdateIcon(); Changed?.Invoke(this); }),
         };
         b.RequestHandler = requests;
@@ -863,7 +864,8 @@ public partial class BrowserTab
             }
             // Une page interne ne s'ouvre que si Plume la demande, depuis une autre page interne, ou par l'historique
             bool backForward = (request.TransitionType & TransitionType.ForwardBack) != 0;
-            return !(fromPlume || backForward || IsInternalUrl(current) || current == "" || current == "about:blank");
+            return !(fromPlume || backForward || IsInternalUrl(current) || current == "" || current == "about:blank" ||
+                     DeclarativeNetRequest.IsRedirectTarget(target)); // page d'extension choisie par une règle réseau (blocage strict)
         }
 
         // Liens pistés (utm_…, fbclid, gclid…) : on ouvre la même page sans ces paramètres

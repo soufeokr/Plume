@@ -293,6 +293,8 @@ public sealed class PlumeRequestHandler : RequestHandler
     public Action? Blocked;
     /// <summary>Le processus de la page s'est arrêté (plantage, manque de mémoire).</summary>
     public Action? Crashed;
+    /// <summary>Onglet (identifiant chrome.tabs) : les règles réseau des extensions (declarativeNetRequest) s'appliquent à ses requêtes.</summary>
+    public int? DnrTabId;
 
     protected override bool OnBeforeBrowse(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request, bool userGesture, bool isRedirect)
     {
@@ -340,6 +342,18 @@ public sealed class PlumeResourceHandler : ResourceRequestHandler
             {
                 request.SetHeaderByName("Sec-GPC", "1", true);
                 request.SetHeaderByName("DNT", "1", true);
+            }
+            // Extensions (chrome.declarativeNetRequest, uBlock Origin Lite…) : leurs règles passent avant le bloqueur de Plume,
+            // y compris pour la page elle-même (blocage strict, autorisations « allowAllRequests »)
+            if (_owner.DnrTabId is int dnrTab && DeclarativeNetRequest.Active && browser != null)
+            {
+                var verdict = DeclarativeNetRequest.OnRequest(browser, frame, request, dnrTab);
+                if (verdict == 1)
+                {
+                    _owner.Blocked?.Invoke();
+                    return CefReturnValue.Cancel;
+                }
+                if (verdict == 2) return CefReturnValue.Continue; // redirigée : la nouvelle adresse repasse par ici
             }
             var context = Engine.Context(request.ResourceType);
             // La page demandée elle-même n'est jamais bloquée, seulement ce qu'elle charge

@@ -124,6 +124,29 @@ var __plx = (function(){
   var exec = function () { var a = plain(arguments), d = a[0] || {}; return wrap(call(ID, CTX, 'scripting.exec', [d.target && d.target.tabId, d.func ? String(d.func) : null, d.args || [], d.files || [], !!(d.target && d.target.allFrames), d.world === 'MAIN' ? 'MAIN' : 'ISOLATED']), arguments); };
   var exec2 = function () { var a = plain(arguments), id = typeof a[0] === 'number' ? a[0] : null, d = (id === null ? a[0] : a[1]) || {}; return wrap(call(ID, CTX, 'scripting.exec', [id, d.code ? '()=>{' + d.code + '\n}' : null, [], d.file ? [d.file] : [], !!d.allFrames]).then(function (x) { return (x || []).map(function (y) { return y.result; }); }), arguments); };
   var css = function () { var a = plain(arguments), d = a[0] || {}; return wrap(call(ID, CTX, 'scripting.css', [d.target && d.target.tabId, d.css || null, d.files || []]), arguments); };
+  var uncss = function () { var a = plain(arguments), d = a[0] || {}; return wrap(call(ID, CTX, 'scripting.uncss', [d.target && d.target.tabId, d.css || null, d.files || []]), arguments); };
+  var uncss2 = function () { var a = plain(arguments), id = typeof a[0] === 'number' ? a[0] : null, d = (id === null ? a[0] : a[1]) || {}; return wrap(call(ID, CTX, 'scripting.uncss', [id, d.code || null, d.file ? [d.file] : []]), arguments); };
+  // chrome.declarativeNetRequest : règles réseau appliquées par Plume aux onglets (voir DeclarativeNetRequest.cs)
+  function dnrOp(name) { return op('dnr.' + name, function (x) { return [x.length && x[0] != null ? x[0] : null]; }); }
+  var dnr = {
+   updateEnabledRulesets: dnrOp('updateEnabledRulesets'), getEnabledRulesets: dnrOp('getEnabledRulesets'),
+   updateDynamicRules: dnrOp('updateDynamicRules'), getDynamicRules: dnrOp('getDynamicRules'),
+   updateSessionRules: dnrOp('updateSessionRules'), getSessionRules: dnrOp('getSessionRules'),
+   updateStaticRules: dnrOp('updateStaticRules'), getDisabledRuleIds: dnrOp('getDisabledRuleIds'),
+   getAvailableStaticRuleCount: dnrOp('getAvailableStaticRuleCount'), isRegexSupported: dnrOp('isRegexSupported'),
+   testMatchOutcome: dnrOp('testMatchOutcome'), getMatchedRules: dnrOp('getMatchedRules'), setExtensionActionOptions: dnrOp('setExtensionActionOptions'),
+   onRuleMatchedDebug: ev('declarativeNetRequest.onRuleMatchedDebug'),
+   MAX_NUMBER_OF_STATIC_RULESETS: 100, MAX_NUMBER_OF_ENABLED_STATIC_RULESETS: 50, GUARANTEED_MINIMUM_STATIC_RULES: 30000,
+   MAX_NUMBER_OF_DYNAMIC_RULES: 30000, MAX_NUMBER_OF_UNSAFE_DYNAMIC_RULES: 5000, MAX_NUMBER_OF_SESSION_RULES: 5000,
+   MAX_NUMBER_OF_UNSAFE_SESSION_RULES: 5000, MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES: 5000, MAX_NUMBER_OF_REGEX_RULES: 1000,
+   MAX_GETMATCHEDRULES_CALLS_PER_INTERVAL: 20, GETMATCHEDRULES_QUOTA_INTERVAL: 10, DYNAMIC_RULESET_ID: '_dynamic', SESSION_RULESET_ID: '_session',
+   RuleActionType: { BLOCK: 'block', REDIRECT: 'redirect', ALLOW: 'allow', UPGRADE_SCHEME: 'upgradeScheme', MODIFY_HEADERS: 'modifyHeaders', ALLOW_ALL_REQUESTS: 'allowAllRequests' },
+   ResourceType: { MAIN_FRAME: 'main_frame', SUB_FRAME: 'sub_frame', STYLESHEET: 'stylesheet', SCRIPT: 'script', IMAGE: 'image', FONT: 'font', OBJECT: 'object', XMLHTTPREQUEST: 'xmlhttprequest', PING: 'ping', CSP_REPORT: 'csp_report', MEDIA: 'media', WEBSOCKET: 'websocket', WEBTRANSPORT: 'webtransport', WEBBUNDLE: 'webbundle', OTHER: 'other' },
+   RequestMethod: { CONNECT: 'connect', DELETE: 'delete', GET: 'get', HEAD: 'head', OPTIONS: 'options', PATCH: 'patch', POST: 'post', PUT: 'put', OTHER: 'other' },
+   DomainType: { FIRST_PARTY: 'firstParty', THIRD_PARTY: 'thirdParty' },
+   HeaderOperation: { APPEND: 'append', SET: 'set', REMOVE: 'remove' },
+   UnsupportedRegexReason: { SYNTAX_ERROR: 'syntaxError', MEMORY_LIMIT_EXCEEDED: 'memoryLimitExceeded' }
+  };
   var css2 = function () { var a = plain(arguments), id = typeof a[0] === 'number' ? a[0] : null, d = (id === null ? a[0] : a[1]) || {}; return wrap(call(ID, CTX, 'scripting.css', [id, d.code || null, d.file ? [d.file] : []]), arguments); };
   var action = { setBadgeText: op('action.set', function (x) { return ['badge', x[0] || {}]; }), setBadgeBackgroundColor: op('action.set', function (x) { return ['color', x[0] || {}]; }),
    setBadgeTextColor: res(undefined), setTitle: op('action.set', function (x) { return ['title', x[0] || {}]; }), setIcon: res(undefined),
@@ -214,13 +237,13 @@ var __plx = (function(){
     getCurrent: function () { return wrap(call(ID, CTX, 'tabs.current', []).then(function (v) { return v == null ? undefined : v; }), arguments); }, create: op('tabs.create', function (x) { return [x[0] || {}]; }),
     update: op('tabs.update', function (x) { return typeof x[0] === 'number' ? [x[0], x[1] || {}] : [null, x[0] || {}]; }), remove: op('tabs.remove'), reload: op('tabs.reload'),
     sendMessage: tabMsg, connect: function (tabId, info) { var id = CTX + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2); var p = makePort(ID, CTX, id, info && info.name, {}); call(ID, CTX, 'port.open', [id, info && info.name || '', tabId]); return p; },
-    executeScript: exec2, insertCSS: css2, removeCSS: res(undefined), captureVisibleTab: res(''), detectLanguage: res('und'), setZoom: res(undefined), getZoom: res(1),
+    executeScript: exec2, insertCSS: css2, removeCSS: uncss2, captureVisibleTab: res(''), detectLanguage: res('und'), setZoom: res(undefined), getZoom: res(1),
     onUpdated: ev('tabs.onUpdated'), onActivated: ev('tabs.onActivated'), onRemoved: ev('tabs.onRemoved'), onCreated: ev('tabs.onCreated'), onReplaced: ev('tabs.onReplaced'), onHighlighted: ev('tabs.onHighlighted'),
     TAB_ID_NONE: -1 },
    windows: { getCurrent: res({ id: 1, focused: true, type: 'normal', state: 'normal' }), getLastFocused: res({ id: 1, focused: true, type: 'normal' }), getAll: res([{ id: 1, focused: true, type: 'normal' }]),
     get: res({ id: 1, focused: true, type: 'normal' }), create: op('tabs.create', function (x) { var d = x[0] || {}; return [{ url: [].concat(d.url || [])[0] }]; }), update: res({ id: 1 }), remove: res(undefined),
     onFocusChanged: ev('windows.onFocusChanged'), onRemoved: ev('windows.onRemoved'), onCreated: ev('windows.onCreated'), WINDOW_ID_CURRENT: -2, WINDOW_ID_NONE: -1 },
-   scripting: { executeScript: exec, insertCSS: css, removeCSS: res(undefined),
+   scripting: { executeScript: exec, insertCSS: css, removeCSS: uncss,
     // Scripts de page déclarés à l'exécution : gardés par Plume et injectés comme ceux du manifeste
     registerContentScripts: op('scripting.register', function (x) { return [x[0] || []]; }), updateContentScripts: op('scripting.update', function (x) { return [x[0] || []]; }),
     unregisterContentScripts: op('scripting.unregister', function (x) { return [x[0] || null]; }), getRegisteredContentScripts: op('scripting.registered', function (x) { return [x[0] || null]; }),
@@ -228,6 +251,9 @@ var __plx = (function(){
    // Pas d'API userScripts (comme Chrome quand l'utilisateur ne l'a pas autorisée) : les extensions passent à leur solution de repli
    userScripts: undefined,
    idle: idle,
+   declarativeNetRequest: dnr,
+   // chrome.dom (uBlock Origin Lite) : la racine fantôme ouverte d'un élément (les racines fermées restent inaccessibles)
+   dom: { openOrClosedShadowRoot: function (e) { return e && e.shadowRoot || null; } },
    tabCapture: tabCapture,
    action: action, browserAction: action, pageAction: action,
    alarms: { create: function (name, info) { if (typeof name === 'object') { info = name; name = ''; } info = info || {}; var old = alarms[name]; if (old) { clearTimeout(old.t); clearInterval(old.i); }

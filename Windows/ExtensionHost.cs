@@ -229,6 +229,8 @@ public static class ExtensionHost
         if (bg.Page != null) return PageUrl(ext, bg.Page);
         // Service worker MV3 ou scripts MV2 : une page qui les charge (l'API est injectée avant par le moteur)
         var sb = new StringBuilder("<!doctype html><html><head><meta charset=\"utf-8\">");
+        // La page prend l'adresse /_generated_background_page.html (voir ExtensionApi) : les adresses relatives restent celles de l'extension
+        sb.Append($"<base href=\"{System.Net.WebUtility.HtmlEncode(BaseUrl(ext))}\">");
         if (bg.ServiceWorker is { } sw) sb.Append($"<script{(bg.Module ? " type=\"module\"" : "")} src=\"{System.Net.WebUtility.HtmlEncode(sw.TrimStart('/'))}\"></script>");
         foreach (var sc in bg.Scripts) sb.Append($"<script src=\"{System.Net.WebUtility.HtmlEncode(sc.TrimStart('/'))}\"></script>");
         sb.Append("</head><body></body></html>");
@@ -390,7 +392,8 @@ public static class ExtensionHost
         if (Backgrounds.TryGetValue(extId, out var bgb) && bgb == source) ctx = "bg";
         else if (PageOwners.TryGetValue(source, out var owner) && owner == extId) ctx = "popup";
         else if (tab != null && isMain && frameUrl.StartsWith(ChromeExtensions.BaseUrl(ext), StringComparison.OrdinalIgnoreCase)) ctx = "page";
-        else if (tab != null && !frameUrl.Contains("://" + BrowserTab.StartHost + "/", StringComparison.OrdinalIgnoreCase) && ChromeExtensions.MatchesContent(ext, frameUrl)) ctx = "content";
+        else if (tab != null && !frameUrl.Contains("://" + BrowserTab.StartHost + "/", StringComparison.OrdinalIgnoreCase) &&
+                 (ChromeExtensions.MatchesContent(ext, frameUrl) || WasInjected(extId, tab))) ctx = "content";
         else return;
         var op = m.GetProperty("op").GetString() ?? "";
         if (ctx == "content" && !ContentOps.Contains(op)) { if (m.TryGetProperty("cb", out var dc) && dc.TryGetInt64(out var dcv)) new Endpoint(source, frame, extId, ctx, tab).Send(new { k = "res", cb = dcv, error = "Non disponible depuis un script de page." }); return; }
@@ -556,6 +559,35 @@ public static class ExtensionHost
                 Ok(1);
                 break;
             }
+            case "scripting.register":
+            {
+                var regErr = ChromeExtensions.RegisterScripts(extId, Arg(0), false);
+                if (regErr != null) Err(regErr); else Ok(null);
+                break;
+            }
+            case "scripting.update":
+            {
+                var updErr = ChromeExtensions.RegisterScripts(extId, Arg(0), true);
+                if (updErr != null) Err(updErr); else Ok(null);
+                break;
+            }
+            case "scripting.unregister": ChromeExtensions.UnregisterScripts(extId, Arg(0)); Ok(null); break;
+            case "scripting.registered": Ok(ChromeExtensions.RegisteredScripts(extId, Arg(0))); break;
+
+            case "idle.query":
+            {
+                double threshold = Arg(0).ValueKind == JsonValueKind.Number ? Math.Max(15, Arg(0).GetDouble()) : 60;
+                Ok(IdleSeconds() >= threshold ? "idle" : "active");
+                break;
+            }
+
+            case "tabCapture.start": _ = CaptureStartAsync(extId, Arg(0), Ok, Err); break;
+            case "tabCapture.read": _ = CaptureReadAsync(extId, Arg(0).ValueKind == JsonValueKind.String ? Arg(0).GetString() ?? "" : "", Ok, Err); break;
+            case "tabCapture.stop": CaptureStop(extId, Arg(0).ValueKind == JsonValueKind.String ? Arg(0).GetString() ?? "" : ""); Ok(null); break;
+            case "tabCapture.list":
+                Ok(Captures.Values.Where(cap => cap.Ext == extId).Select(cap => (object)new { tabId = cap.Tab.ExtId, status = "active", fullscreen = false }).ToArray());
+                break;
+
             case "offscreen.create": Ok(null); CreateOffscreen(ext, Arg(0).ValueKind == JsonValueKind.String ? Arg(0).GetString() : null); break;
             case "offscreen.close": Ok(null); CloseOffscreen(extId); break;
             case "offscreen.has": Ok(Offscreens.ContainsKey(extId)); break;
@@ -657,6 +689,8 @@ public static class ExtensionHost
     {
         var tab = tabId.ValueKind == JsonValueKind.Number ? _main?.ExtFindTab(tabId.GetInt32()) : fromTab ?? _main?.ExtActiveTab();
         if (tab?.Browser == null || !tab.Browser.IsBrowserInitialized) { err("Cannot access contents of the page."); return; }
+        // Le code injecté peut parler à l'extension depuis cet onglet (messages, ports), comme un script de page déclaré
+        lock (Injected) Injected.Add((ext.Id, tab.ExtId));
         try
         {
             var results = new List<object>();
@@ -712,10 +746,158 @@ public static class ExtensionHost
 
     public static void TabRemoved(BrowserTab tab)
     {
+        lock (Injected) Injected.RemoveWhere(x => x.Tab == tab.ExtId);
+        foreach (var capKey in Captures.Where(cap => cap.Value.Tab == tab).Select(cap => cap.Key).ToList()) Captures.Remove(capKey);
         foreach (var (id, b) in Backgrounds) Fire(id, "tabs.onRemoved", new object[] { tab.ExtId, new { windowId = 1, isWindowClosing = false } }, b);
     }
 
     static string J(string s) => JsonSerializer.Serialize(s);
+
+    // ───────── Onglets où une extension a injecté du code (scripting.executeScript) ─────────
+
+    static readonly HashSet<(string Ext, int Tab)> Injected = new();
+
+    static bool WasInjected(string extId, BrowserTab tab)
+    {
+        lock (Injected) return Injected.Contains((extId, tab.ExtId));
+    }
+
+    // ───────── chrome.idle : temps écoulé depuis la dernière saisie (clavier, souris) ─────────
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct LastInputInfo
+    {
+        public uint Size;
+        public uint Time;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool GetLastInputInfo(ref LastInputInfo info);
+
+    static double IdleSeconds()
+    {
+        try
+        {
+            var info = new LastInputInfo { Size = (uint)System.Runtime.InteropServices.Marshal.SizeOf<LastInputInfo>() };
+            if (!GetLastInputInfo(ref info)) return 0;
+            return unchecked((uint)Environment.TickCount - info.Time) / 1000.0;
+        }
+        catch { return 0; }
+    }
+
+    // ───────── chrome.tabCapture : le son des lecteurs audio/vidéo d'un onglet ─────────
+    // Le moteur embarqué n'a pas la capture d'onglet de Chrome. Plume installe dans l'onglet un petit relais
+    // (Web Audio) qui coupe le son des lecteurs, comme Chrome pendant une capture, et en garde les échantillons ;
+    // la page de l'extension les relève régulièrement (tabCapture.read) et les rejoue dans un MediaStream.
+    // Limites : lecteurs <audio>/<video> du cadre principal seulement ; un média d'un autre site sans CORS
+    // est copié sans être coupé (captureStream), ou pas du tout. Sans lecture pendant 3 s, l'onglet retrouve son son.
+
+    static readonly string CaptureName = "__plcap_" + Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant();
+    static readonly Dictionary<string, (string Ext, BrowserTab Tab)> Captures = new();
+
+    const string CaptureStartScript = """
+(async function (N) {
+ var S = window[N];
+ if (!S) {
+  S = { modes: new WeakMap(), q: [], on: false, last: 0, timer: 0 };
+  Object.defineProperty(window, N, { value: S, enumerable: false });
+  var AC = window.AudioContext || window.webkitAudioContext;
+  S.ctx = new AC();
+  S.out = S.ctx.createGain(); S.out.connect(S.ctx.destination);
+  S.mix = S.ctx.createGain();
+  S.bus = S.ctx.createGain(); S.bus.connect(S.out); S.bus.connect(S.mix);
+  S.proc = S.ctx.createScriptProcessor(4096, 2, 2);
+  S.mix.connect(S.proc); S.proc.connect(S.ctx.destination);
+  S.proc.onaudioprocess = function (e) {
+   if (!S.on) return;
+   var ib = e.inputBuffer, l = ib.getChannelData(0), r = ib.numberOfChannels > 1 ? ib.getChannelData(1) : l, o = new Int16Array(l.length * 2);
+   for (var i = 0; i < l.length; i++) { o[2 * i] = Math.max(-1, Math.min(1, l[i])) * 32767; o[2 * i + 1] = Math.max(-1, Math.min(1, r[i])) * 32767; }
+   S.q.push(o); if (S.q.length > 150) S.q.shift();
+  };
+  S.scan = function () {
+   var els = document.querySelectorAll('audio,video');
+   for (var i = 0; i < els.length; i++) {
+    var el = els[i]; if (S.modes.has(el)) continue;
+    var src = el.currentSrc || el.src || '', same = !src || /^(blob|data|mediastream):/i.test(src) || el.crossOrigin != null;
+    try { if (!same) same = new URL(src, location.href).origin === location.origin; } catch (e) {}
+    try {
+     if (same) { S.ctx.createMediaElementSource(el).connect(S.bus); S.modes.set(el, 'element'); }
+     else if (el.captureStream) { var st = el.captureStream(); if (st.getAudioTracks().length) { S.ctx.createMediaStreamSource(st).connect(S.mix); S.modes.set(el, 'stream'); } }
+    } catch (e) {}
+   }
+  };
+  S.stop = function () { S.on = false; S.q = []; S.out.gain.value = 1; clearInterval(S.timer); };
+ }
+ try { await Promise.race([S.ctx.resume(), new Promise(function (r) { setTimeout(r, 1500); })]); } catch (e) {}
+ if (S.ctx.state !== 'running') return JSON.stringify({ error: 'Le son de cet onglet ne peut pas être capturé (lecture audio pas encore autorisée sur la page).' });
+ S.scan();
+ S.q = []; S.on = true; S.last = Date.now(); S.out.gain.value = 0;
+ clearInterval(S.timer);
+ S.timer = setInterval(function () { if (Date.now() - S.last > 3000) S.stop(); }, 1000);
+ return JSON.stringify({ rate: S.ctx.sampleRate });
+})
+""";
+
+    const string CaptureReadScript = """
+(function (S) {
+ if (!S || !S.on) return null;
+ S.last = Date.now(); S.scan();
+ var q = S.q, n = 0, k = 0; S.q = [];
+ for (var i = 0; i < q.length; i++) n += q[i].length;
+ var all = new Int16Array(n); for (var j = 0; j < q.length; j++) { all.set(q[j], k); k += q[j].length; }
+ var b = new Uint8Array(all.buffer), s = '';
+ for (var m = 0; m < b.length; m += 0x8000) s += String.fromCharCode.apply(null, b.subarray(m, m + 0x8000));
+ return btoa(s);
+})
+""";
+
+    static async Task CaptureStartAsync(string extId, JsonElement tabArg, Action<object?> ok, Action<string> err)
+    {
+        var tab = tabArg.ValueKind == JsonValueKind.Number ? _main?.ExtFindTab(tabArg.GetInt32()) : _main?.ExtActiveTab();
+        if (tab?.Browser == null || !tab.Browser.IsBrowserInitialized || tab.Url.Contains("://" + BrowserTab.StartHost + "/", StringComparison.OrdinalIgnoreCase))
+        {
+            err("Error starting tab capture");
+            return;
+        }
+        try
+        {
+            var r = await tab.Browser.EvaluateScriptAsPromiseAsync("return " + CaptureStartScript + "(" + J(CaptureName) + ")", TimeSpan.FromSeconds(10));
+            if (!r.Success || r.Result is not string json) { err("Error starting tab capture"); return; }
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("error", out var e)) { err(e.GetString() ?? "Error starting tab capture"); return; }
+            var rate = doc.RootElement.TryGetProperty("rate", out var re) && re.ValueKind == JsonValueKind.Number ? re.GetDouble() : 48000;
+            // Un seul relevé à la fois par onglet
+            foreach (var old in Captures.Where(c => c.Value.Tab == tab).Select(c => c.Key).ToList()) Captures.Remove(old);
+            var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
+            Captures[key] = (extId, tab);
+            ok(new { key, rate, tabId = tab.ExtId });
+        }
+        catch (Exception ex) { err(ex.Message); }
+    }
+
+    static async Task CaptureReadAsync(string extId, string key, Action<object?> ok, Action<string> err)
+    {
+        if (!Captures.TryGetValue(key, out var c) || c.Ext != extId) { err("Capture stopped"); return; }
+        var browser = c.Tab.Browser;
+        if (browser == null || !browser.IsBrowserInitialized) { Captures.Remove(key); err("Capture stopped"); return; }
+        try
+        {
+            var r = await browser.EvaluateScriptAsync(CaptureReadScript + "(window[" + J(CaptureName) + "])", TimeSpan.FromSeconds(5));
+            if (!r.Success) { err("Capture stopped"); return; }
+            if (r.Result is string b64) ok(b64);
+            else { Captures.Remove(key); err("Capture stopped"); }
+        }
+        catch (Exception ex) { err(ex.Message); }
+    }
+
+    static void CaptureStop(string extId, string key)
+    {
+        if (!Captures.TryGetValue(key, out var c) || c.Ext != extId) return;
+        Captures.Remove(key);
+        var browser = c.Tab.Browser;
+        if (browser != null && browser.IsBrowserInitialized)
+            Engine.Run(browser, "(function(S){if(S&&S.stop)S.stop();})(window[" + J(CaptureName) + "])");
+    }
 
     // ───────── chrome.storage : un fichier JSON par extension ─────────
 

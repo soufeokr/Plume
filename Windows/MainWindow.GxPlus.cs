@@ -30,10 +30,13 @@ public partial class MainWindow
             if (ChromeExtensions.Script() is { } ext) list.Add(ext);
             return list;
         };
-        ChromeExtensions.Changed += () => Dispatcher.BeginInvoke(new Action(async () =>
+        Action refreshExtensionScripts = () => Dispatcher.BeginInvoke(new Action(async () =>
         {
             foreach (var tab in _tabs.ToList()) { try { await tab.RefreshExtraScriptsAsync(); } catch { } }
         }));
+        ChromeExtensions.Changed += refreshExtensionScripts;
+        // Scripts déclarés par une extension à l'exécution (chrome.scripting.registerContentScripts)
+        ChromeExtensions.ScriptsChanged += refreshExtensionScripts;
         BrowserTab.PageReady += ApplyPageStyles;
         BrowserTab.PageReady += OnPageReadyHistory;
 

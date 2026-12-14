@@ -129,15 +129,81 @@ var __plx = (function(){
    setPopup: op('action.set', function (x) { return ['popup', x[0] || {}]; }), getPopup: op('action.get', function () { return ['popup']; }),
    enable: res(undefined), disable: res(undefined), openPopup: op('action.open'), getUserSettings: res({ isOnToolbar: true }), onClicked: ev('action.onClicked') };
   var alarms = {}, alarmEv = ev('alarms.onAlarm');
+  // chrome.idle : activité réelle de l'utilisateur (dernière saisie clavier/souris, lue par Plume)
+  var idleEv = ev('idle.onStateChanged'), idleIv = 60, idleCur = null;
+  function idleQuery(t) { return call(ID, CTX, 'idle.query', [Math.max(15, +t || idleIv)]).then(function (s) { return s === 'idle' || s === 'locked' ? s : 'active'; }, function () { return 'active'; }); }
+  var idle = { queryState: function () { var a = plain(arguments); return wrap(idleQuery(a[0]), arguments); },
+   setDetectionInterval: function (s) { idleIv = Math.max(15, +s || 60); }, getAutoLockDelay: res(0), onStateChanged: idleEv,
+   IdleState: { ACTIVE: 'active', IDLE: 'idle', LOCKED: 'locked' } };
+  if (CTX === 'bg') setInterval(function () { if (!idleEv.hasListeners()) { idleCur = null; return; } idleQuery(idleIv).then(function (s) { if (idleCur !== null && s !== idleCur) fire(ID, 'idle.onStateChanged', [s]); idleCur = s; }); }, 15000);
+  var tabCapture = (function () {
+   // chrome.tabCapture : Plume relève le son des lecteurs audio/vidéo de l'onglet (voir ExtensionHost, CaptureScript)
+   // et le rejoue ici dans un MediaStream (AudioContext → MediaStreamAudioDestinationNode)
+   var capEv = ev('tabCapture.onStatusChanged');
+   function open(tabId) {
+    return call(ID, CTX, 'tabCapture.start', [tabId == null ? null : tabId]).then(function (info) {
+     var AC = window.AudioContext || window.webkitAudioContext, ac;
+     try { ac = new AC({ sampleRate: info.rate }); } catch (e) { ac = new AC(); }
+     var dest = ac.createMediaStreamDestination(), t0 = 0, stopped = false, stops = [];
+     dest.channelCount = 2;
+     function end() {
+      if (stopped) return; stopped = true;
+      call(ID, CTX, 'tabCapture.stop', [info.key]).catch(function () {});
+      stops.forEach(function (f) { try { f(); } catch (e) {} });
+      try { ac.close(); } catch (e) {}
+      fire(ID, 'tabCapture.onStatusChanged', [{ tabId: info.tabId, status: 'stopped', fullscreen: false }]);
+     }
+     dest.stream.getTracks().forEach(function (t) { var s0 = t.stop.bind(t); stops.push(s0); t.stop = function () { s0(); end(); }; });
+     function play(b64) {
+      var bin = atob(b64), n = bin.length >> 2; if (!n) return;
+      var u = new Uint8Array(n * 4); for (var i = 0; i < u.length; i++) u[i] = bin.charCodeAt(i);
+      var v = new Int16Array(u.buffer), buf = ac.createBuffer(2, n, info.rate), L = buf.getChannelData(0), R = buf.getChannelData(1);
+      for (var j = 0; j < n; j++) { L[j] = v[2 * j] / 32768; R[j] = v[2 * j + 1] / 32768; }
+      var src = ac.createBufferSource(); src.buffer = buf; src.connect(dest);
+      var now = ac.currentTime; if (t0 < now + 0.05) t0 = now + 0.2;
+      src.start(t0); t0 += buf.duration;
+     }
+     (function pull() {
+      if (stopped) return;
+      call(ID, CTX, 'tabCapture.read', [info.key]).then(function (b64) { if (stopped) return; if (b64) try { play(b64); } catch (e) { console.error('[Plume tabCapture]', e); } setTimeout(pull, 120); }, end);
+     })();
+     addEventListener('pagehide', end);
+     fire(ID, 'tabCapture.onStatusChanged', [{ tabId: info.tabId, status: 'active', fullscreen: false }]);
+     return dest.stream;
+    });
+   }
+   // getUserMedia({ audio: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId } } }) avec un identifiant de getMediaStreamId
+   var md = navigator.mediaDevices;
+   if (CTX !== 'content' && md && md.getUserMedia && !md.__plumeTab) {
+    var gum = md.getUserMedia.bind(md);
+    try { Object.defineProperty(md, '__plumeTab', { value: true }); } catch (e) {}
+    md.getUserMedia = function (c) {
+     var a = c && c.audio, m = a && (a.mandatory || a), sid = m && m.chromeMediaSourceId;
+     if (m && m.chromeMediaSource === 'tab' && typeof sid === 'string' && sid.indexOf('plume-tab:') === 0) { var tid = parseInt(sid.slice(10), 10); return open(isNaN(tid) ? null : tid); }
+     return gum(c);
+    };
+   }
+   return {
+    capture: function (o, cb) {
+     var p = o && o.audio ? open(null) : P.reject(new Error('Plume ne sait capturer que le son d\'un onglet (audio: true).'));
+     p.then(function (s) { if (typeof cb === 'function') cb(s); }, function (e) {
+      console.warn('[Plume tabCapture]', e && e.message || e);
+      if (typeof cb === 'function') { api.runtime.lastError = { message: String(e && e.message || e) }; try { cb(null); } finally { api.runtime.lastError = undefined; } }
+     });
+    },
+    getMediaStreamId: function () { var a = plain(arguments), o = a[0] || {}; return wrap(P.resolve('plume-tab:' + (o.targetTabId != null ? o.targetTabId : '')), arguments); },
+    getCapturedTabs: op('tabCapture.list'), onStatusChanged: capEv
+   };
+  })();
   api = {
    runtime: { id: ID, getURL: url, getManifest: function () { return MAN; },
     sendMessage: function () { var a = plain(arguments); if (a.length > 1 && typeof a[0] === 'string' && /^[a-z0-9_-]{6,}$/i.test(a[0]) && a[0] !== ID) a.shift(); else if (a.length > 1 && a[0] === ID) a.shift(); return wrap(call(ID, CTX, 'runtime.sendMessage', [a[0]]), arguments); },
     connect: function () { var a = plain(arguments), info = a.find ? a.find(function (x) { return x && typeof x === 'object'; }) : null; var id = CTX + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2); var p = makePort(ID, CTX, id, info && info.name, { id: ID }); call(ID, CTX, 'port.open', [id, info && info.name || '', null]); return p; },
     onMessage: ev('runtime.onMessage'), onConnect: ev('runtime.onConnect'), onInstalled: ev('runtime.onInstalled'), onStartup: ev('runtime.onStartup'),
-    onSuspend: ev('runtime.onSuspend'), onUpdateAvailable: ev('runtime.onUpdateAvailable'), onMessageExternal: ev('runtime.onMessageExternal'), onConnectExternal: ev('runtime.onConnectExternal'),
+    onSuspend: ev('runtime.onSuspend'), onSuspendCanceled: ev('runtime.onSuspendCanceled'), onUpdateAvailable: ev('runtime.onUpdateAvailable'), onMessageExternal: ev('runtime.onMessageExternal'), onConnectExternal: ev('runtime.onConnectExternal'),
     openOptionsPage: op('runtime.options'), getPlatformInfo: res({ os: 'win', arch: 'x86-64', nacl_arch: 'x86-64' }), setUninstallURL: res(undefined),
     reload: op('runtime.reload'), requestUpdateCheck: res(['no_update']), getContexts: res([]), lastError: undefined,
-    getBackgroundPage: res(null), sendNativeMessage: function () { return wrap(P.reject(new Error('Messages natifs non pris en charge')), arguments); } },
+    getBackgroundPage: res(function () { return CTX === 'bg' ? window : null; }), sendNativeMessage: function () { return wrap(P.reject(new Error('Messages natifs non pris en charge')), arguments); } },
    storage: { local: area('local'), sync: area('sync'), session: area('session'), managed: { get: res({}), onChanged: ev('storage.managed.onChanged') }, onChanged: ev('storage.onChanged') },
    i18n: { getMessage: function (k, s) { var m = MSGS[k] || MSGS[String(k).toLowerCase()] || ''; if (s != null) [].concat(s).forEach(function (v, i) { m = m.split('$' + (i + 1)).join(v); }); return m; },
     getUILanguage: function () { return navigator.language; }, getAcceptLanguages: res([navigator.language]), detectLanguage: res({ isReliable: false, languages: [] }) },
@@ -152,7 +218,15 @@ var __plx = (function(){
    windows: { getCurrent: res({ id: 1, focused: true, type: 'normal', state: 'normal' }), getLastFocused: res({ id: 1, focused: true, type: 'normal' }), getAll: res([{ id: 1, focused: true, type: 'normal' }]),
     get: res({ id: 1, focused: true, type: 'normal' }), create: op('tabs.create', function (x) { var d = x[0] || {}; return [{ url: [].concat(d.url || [])[0] }]; }), update: res({ id: 1 }), remove: res(undefined),
     onFocusChanged: ev('windows.onFocusChanged'), onRemoved: ev('windows.onRemoved'), onCreated: ev('windows.onCreated'), WINDOW_ID_CURRENT: -2, WINDOW_ID_NONE: -1 },
-   scripting: { executeScript: exec, insertCSS: css, removeCSS: res(undefined), registerContentScripts: res(undefined), unregisterContentScripts: res(undefined), getRegisteredContentScripts: res([]) },
+   scripting: { executeScript: exec, insertCSS: css, removeCSS: res(undefined),
+    // Scripts de page déclarés à l'exécution : gardés par Plume et injectés comme ceux du manifeste
+    registerContentScripts: op('scripting.register', function (x) { return [x[0] || []]; }), updateContentScripts: op('scripting.update', function (x) { return [x[0] || []]; }),
+    unregisterContentScripts: op('scripting.unregister', function (x) { return [x[0] || null]; }), getRegisteredContentScripts: op('scripting.registered', function (x) { return [x[0] || null]; }),
+    ExecutionWorld: { ISOLATED: 'ISOLATED', MAIN: 'MAIN' } },
+   // Pas d'API userScripts (comme Chrome quand l'utilisateur ne l'a pas autorisée) : les extensions passent à leur solution de repli
+   userScripts: undefined,
+   idle: idle,
+   tabCapture: tabCapture,
    action: action, browserAction: action, pageAction: action,
    alarms: { create: function (name, info) { if (typeof name === 'object') { info = name; name = ''; } info = info || {}; var old = alarms[name]; if (old) { clearTimeout(old.t); clearInterval(old.i); }
      var d = info.when ? Math.max(0, info.when - Date.now()) : (info.delayInMinutes || info.periodInMinutes || 0) * 60000; var a = { name: name, scheduledTime: Date.now() + d, periodInMinutes: info.periodInMinutes };
@@ -166,7 +240,7 @@ var __plx = (function(){
     clear: res(true), update: res(true), getAll: res({}), onClicked: ev('notifications.onClicked'), onClosed: ev('notifications.onClosed'), onButtonClicked: ev('notifications.onButtonClicked') },
    contextMenus: { create: function (p, cb) { if (typeof cb === 'function') setTimeout(cb, 0); return (p && p.id) || Date.now(); }, update: res(undefined), remove: res(undefined), removeAll: res(undefined), onClicked: ev('contextMenus.onClicked') },
    permissions: { contains: res(true), request: res(true), remove: res(true), getAll: res({ permissions: (MAN.permissions || []).filter(function (x) { return x.indexOf('://') < 0; }), origins: ['<all_urls>'] }), onAdded: ev('permissions.onAdded'), onRemoved: ev('permissions.onRemoved') },
-   extension: { getURL: url, getBackgroundPage: function () { return null; }, getViews: function () { return []; }, isAllowedIncognitoAccess: res(false), isAllowedFileSchemeAccess: res(false), inIncognitoContext: false, onRequest: ev('extension.onRequest'), sendRequest: function () {} },
+   extension: { getURL: url, getBackgroundPage: function () { return CTX === 'bg' ? window : null; }, getViews: function () { return []; }, isAllowedIncognitoAccess: res(false), isAllowedFileSchemeAccess: res(false), inIncognitoContext: false, onRequest: ev('extension.onRequest'), sendRequest: function () {} },
    management: { getSelf: res({ id: ID, name: MAN.name, version: MAN.version, enabled: true, installType: 'normal', type: 'extension' }), getAll: res([]), onEnabled: ev('management.onEnabled'), onDisabled: ev('management.onDisabled') },
    downloads: { download: op('downloads.download', function (x) { return [x[0] || {}]; }), search: res([]), onChanged: ev('downloads.onChanged'), onCreated: ev('downloads.onCreated') },
    cookies: { get: res(null), getAll: res([]), set: res(null), remove: res(null), getAllCookieStores: res([{ id: '0', tabIds: [] }]), onChanged: ev('cookies.onChanged') },
@@ -182,6 +256,10 @@ var __plx = (function(){
   // Service worker lu comme un script de page : importScripts, self.clients, skipWaiting…
   if (CTX === 'bg') {
    var swBase = OPT && OPT.sw ? new URL(OPT.sw, BASE).href : location.href;
+   // Page d'arrière-plan générée par Plume : même adresse que la page générée de Chrome (/_generated_background_page.html).
+   // Les bibliothèques (WXT, @webext-core/proxy-service…) savent ainsi qu'elles tournent dans l'arrière-plan
+   // (dans un vrai service worker, « window » n'existe pas). La page porte un <base> : les adresses relatives restent celles de l'extension.
+   if (/\/__plume_background\.html$/.test(location.pathname)) { try { history.replaceState(history.state, '', '/_generated_background_page.html' + location.search + location.hash); } catch (e) {} }
    window.importScripts = function () { for (var i = 0; i < arguments.length; i++) { var a0 = String(arguments[i]), u = a0.charAt(0) === '/' && a0.charAt(1) !== '/' ? BASE + a0.slice(1) : new URL(a0, swBase).href; var x = new XMLHttpRequest(); x.open('GET', u, false); x.send(); if (x.status >= 400) throw new Error('importScripts: ' + u); (0, eval)(x.responseText + '\n//# sourceURL=' + u); } };
    window.skipWaiting = function () { return P.resolve(); };
    window.clients = { claim: function () { return P.resolve(); }, matchAll: function () { return P.resolve([]); }, openWindow: function (u) { return full.tabs.create({ url: u }); } };

@@ -51,6 +51,7 @@ public class EasySetupPanel : ScrollViewer
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
         Content = _stack;
+        GxShell.SmoothScroll(this); // défilement doux et posé, comme les Paramètres
         Build();
         GxMods.Changed += () => Dispatcher.BeginInvoke(new Action(Build));
     }

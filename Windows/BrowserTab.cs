@@ -709,7 +709,8 @@ public partial class BrowserTab
             {
                 ["features"] = new object[] { new Dictionary<string, object> { ["name"] = "prefers-color-scheme", ["value"] = App.Settings.DarkSites ? "dark" : "light" } },
             }));
-            try { await Task.WhenAll(pending); } catch { }
+            // Jamais plus de 2 s : si le moteur ne répond pas à un réglage, la page s'ouvre quand même
+            try { await Task.WhenAny(Task.WhenAll(pending), Task.Delay(2000)); } catch { }
             if (youTube is { IsCompletedSuccessfully: true }) _youTubeScriptId = youTube.Result;
             _extraScriptIds = extra.Where(t => t.IsCompletedSuccessfully && t.Result != null).Select(t => t.Result!).ToList();
         }
@@ -729,6 +730,30 @@ public partial class BrowserTab
     }
 
     string? _startUrl;
+
+    /// <summary>
+    /// Filet de sécurité : l'adresse demandée avant que le moteur soit prêt doit finir par s'ouvrir. Si la page
+    /// est encore vide quelques instants après (premier chargement perdu), on la charge directement — sans cela
+    /// l'Accès rapide ou une page ouverte depuis un lien restaient noirs.
+    /// </summary>
+    async Task EnsureNavigatedAsync(string url)
+    {
+        for (int i = 0; i < 12; i++)
+        {
+            await Task.Delay(400);
+            var b = Browser;
+            if (b == null) { if (PendingUrl == null) return; continue; }
+            if (!b.IsBrowserInitialized) continue;
+            var address = b.Address;
+            if (!string.IsNullOrEmpty(address) && address != "about:blank") return;
+            if (i < 2) continue; // laisse d'abord le chargement normal se faire
+            _startUrl = null;
+            _pendingUrl = null;
+            _plumeNavigating = IsInternalUrl(url);
+            try { b.LoadUrl(url); } catch { }
+            return;
+        }
+    }
 
     /// <summary>Applique le mode sombre des sites (Paramètres) à la page ouverte.</summary>
     public Task ApplyColorSchemeAsync() => DevToolsAsync("Emulation.setEmulatedMedia", new()
@@ -867,7 +892,12 @@ public partial class BrowserTab
     {
         if (ZoomTouched || Browser == null) return;
         // Page de démarrage : toujours à 100 % comme l'Accès rapide de GX (Chromium retient sinon un zoom par site)
-        if (IsInternalPage) { if (Math.Abs(ZoomFactor - 1) > 0.001) ZoomFactor = 1; return; }
+        if (IsInternalPage)
+        {
+            // seulement sur la vraie page de démarrage (jamais sur la page vide du tout premier chargement)
+            if (IsInternalUrl(RawUrl) && Math.Abs(ZoomFactor - 1) > 0.001) ZoomFactor = 1;
+            return;
+        }
         var factor = Math.Clamp(App.Settings.DefaultZoom, 25, 500) / 100.0;
         if (Math.Abs(ZoomFactor - factor) > 0.001) ZoomFactor = factor;
     }
@@ -1049,10 +1079,13 @@ public partial class BrowserTab
             if (Browser != null) _startUrl = url;
             else PendingUrl = url;
             if (_active) _ = EnsureLoadedAsync();
+            _ = EnsureNavigatedAsync(url);
             return;
         }
         _plumeNavigating = IsInternalUrl(url);
+        bool blank = string.IsNullOrEmpty(Browser.Address) || Browser.Address == "about:blank";
         Browser.LoadUrl(url);
+        if (blank) _ = EnsureNavigatedAsync(url);
     }
 
     public void Dispose()

@@ -229,7 +229,7 @@ public static class GxShell
     /// Défilement doux de Chromium : environ 100 px par cran de molette, animé sur ~150 ms avec un ralenti à la fin
     /// (au lieu des 48 px secs d'une liste WPF).
     /// </summary>
-    public static void SmoothScroll(ScrollViewer viewer, double pixelsPerNotch = 100)
+    public static void SmoothScroll(ScrollViewer viewer, double pixelsPerNotch = 64)
     {
         // Défilement amorti indépendant de la fréquence d'affichage : la distance restante est divisée
         // par ~2,7 toutes les 40 ms (≈ 200 ms pour arriver), comme le défilement doux de Chromium.
@@ -243,7 +243,7 @@ public static class GxShell
             double dt = last == TimeSpan.Zero ? 1 / 60.0 : Math.Min((now - last).TotalSeconds, 0.1);
             last = now;
             var current = viewer.VerticalOffset;
-            var next = current + (target - current) * (1 - Math.Exp(-dt / 0.04));
+            var next = current + (target - current) * (1 - Math.Exp(-dt / 0.07)); // plus posé (~300 ms)
             if (Math.Abs(target - next) < 0.5) next = target;
             viewer.ScrollToVerticalOffset(Math.Round(next));
             if (next == target || viewer.ScrollableHeight <= 0)
@@ -255,7 +255,7 @@ public static class GxShell
         viewer.PreviewMouseWheel += (_, e) =>
         {
             if (viewer.ScrollableHeight <= 0) return;
-            if (InsideCarousel(e.OriginalSource as DependencyObject, viewer)) return; // la molette fait défiler la rangée
+            if (Math.Abs(e.Delta) >= 120 && InsideCarousel(e.OriginalSource as DependencyObject, viewer)) return; // molette : la rangée défile
             if (!animating) target = viewer.VerticalOffset;
             target = Math.Clamp(target - e.Delta / 120.0 * pixelsPerNotch, 0, viewer.ScrollableHeight);
             e.Handled = true;
@@ -267,6 +267,21 @@ public static class GxShell
             }
         };
         viewer.Unloaded += (_, _) => { if (animating) { CompositionTarget.Rendering -= Step; animating = false; } };
+    }
+
+    /// <summary>Rangées horizontales, et ce qu'il faut faire quand on glisse de côté sur le pavé tactile.</summary>
+    public static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ScrollViewer, Action<double>> HorizontalScrollers = new();
+
+    /// <summary>Glissement horizontal (pavé tactile, molette inclinable) sur l'élément sous la souris.</summary>
+    public static bool HorizontalWheel(DependencyObject? d, double delta)
+    {
+        while (d != null)
+        {
+            if (d is ScrollViewer sv && HorizontalScrollers.TryGetValue(sv, out var scroll)) { scroll(delta); return true; }
+            if (d is ScrollViewer { ScrollableWidth: > 0 } other) { other.ScrollToHorizontalOffset(other.HorizontalOffset + delta); return true; }
+            d = d is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
+        }
+        return false;
     }
 
     static bool InsideCarousel(DependencyObject? d, DependencyObject stop)
@@ -334,13 +349,20 @@ public static class GxShell
             last = TimeSpan.Zero;
             CompositionTarget.Rendering += Step;
         }
+        // Molette de souris (crans de 120) : la rangée défile ; pavé tactile vertical (petits pas) : la page défile
         sv.PreviewMouseWheel += (_, e) =>
         {
-            if (sv.ScrollableWidth <= 0) return;
+            if (sv.ScrollableWidth <= 0 || Math.Abs(e.Delta) < 120) return;
             if (!animating) target = sv.HorizontalOffset;
-            GoTo(target - e.Delta / 120.0 * 160);
+            GoTo(target - e.Delta / 120.0 * 140);
             e.Handled = true;
         };
+        // Glissement horizontal du pavé tactile (WM_MOUSEHWHEEL, relayé par la fenêtre) : suit le doigt
+        HorizontalScrollers.AddOrUpdate(sv, delta =>
+        {
+            if (!animating) target = sv.HorizontalOffset;
+            GoTo(target + delta);
+        });
         sv.Unloaded += (_, _) => { if (animating) { CompositionTarget.Rendering -= Step; animating = false; } };
         void FromBar(double x)
         {

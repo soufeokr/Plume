@@ -39,7 +39,14 @@ public partial class MainWindow : Window
     /// </summary>
     IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        const int WM_GETMINMAXINFO = 0x0024;
+        const int WM_GETMINMAXINFO = 0x0024, WM_MOUSEHWHEEL = 0x020E;
+        if (msg == WM_MOUSEHWHEEL)
+        {
+            // Glissement de côté sur le pavé tactile : WPF ne le transmet pas, on le donne à la rangée sous la souris
+            int delta = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
+            if (GxShell.HorizontalWheel(Mouse.DirectlyOver as DependencyObject, delta * 0.9)) handled = true;
+            return IntPtr.Zero;
+        }
         if (msg != WM_GETMINMAXINFO || _fullscreen) return IntPtr.Zero;
 
         var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);

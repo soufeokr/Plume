@@ -72,6 +72,8 @@ public partial class MainWindow : Window
         InitTopTabs();
         InitGxPlus();
         InitTabs();
+        PreviewKeyUp += CyclerKeyUp;
+        Deactivated += (_, _) => CloseCycler(false);
         InitWorkspaces();
         AddSidebarTools();
         InitMenu();
@@ -204,6 +206,7 @@ public partial class MainWindow : Window
     {
         EnsureWorkspaceFor(tab);
         _active = tab;
+        NoteTabSeen(tab);
         foreach (var t in _tabs) t.SetActive(t == tab);
         AfterSelect(tab);
         UpdateToolbar();
@@ -285,7 +288,7 @@ public partial class MainWindow : Window
 
         // Le niveau de zoom n'apparaît que s'il est différent de 100 %
         var zoom = (int)Math.Round(tab.ZoomFactor * 100);
-        ZoomButton.Visibility = zoom == 100 ? Visibility.Collapsed : Visibility.Visible;
+        ZoomButton.Visibility = zoom == App.Settings.DefaultZoom ? Visibility.Collapsed : Visibility.Visible;
         ZoomText.Text = $"{zoom} %";
 
         UpdateSiteIndicator(tab);
@@ -366,13 +369,14 @@ public partial class MainWindow : Window
         var next = direction > 0
             ? ZoomLevels.FirstOrDefault(z => z > current + 0.001, ZoomLevels[^1])
             : ZoomLevels.LastOrDefault(z => z < current - 0.001, ZoomLevels[0]);
+        _active.ZoomTouched = true;
         _active.ZoomFactor = next;
         UpdateToolbar();
     }
 
     void ResetZoom()
     {
-        if (_active != null) { _active.ZoomFactor = 1.0; UpdateToolbar(); }
+        if (_active != null) { _active.ZoomTouched = false; _active.ZoomFactor = App.Settings.DefaultZoom / 100.0; UpdateToolbar(); }
     }
 
     void ZoomButton_Click(object sender, RoutedEventArgs e) => ResetZoom();
@@ -560,6 +564,7 @@ public partial class MainWindow : Window
     {
         if (on == _fullscreen) return;
         _fullscreen = on;
+        UpdateDockedPanels();
 
         var chrome = on ? Visibility.Collapsed : Visibility.Visible;
         // Les fenêtres flottantes (musique…) se rangent pendant la vidéo plein écran (la musique continue)
@@ -657,9 +662,11 @@ public partial class MainWindow : Window
         // Panic Button : rien d'autre ne marche tant que la page sage est affichée
         if (_panic)
         {
-            if (key == Key.F12) { TogglePanic(); e.Handled = true; }
+            if (IsPanicKey(key)) { TogglePanic(); e.Handled = true; }
             return;
         }
+
+        if (_cycler != null && key == Key.Escape) { CloseCycler(false); e.Handled = true; return; }
 
         var ch = ctrl ? KeyChar(key) : '\0';
 
@@ -684,14 +691,14 @@ public partial class MainWindow : Window
         else if (ctrl && (key == Key.D0 || key == Key.NumPad0)) ResetZoom();
         else if (ctrl && key == Key.W) { if (_active != null) CloseTab(_active); }
         else if ((ctrl && key == Key.L) || key == Key.F6) { AddressBar.Focus(); AddressBar.SelectAll(); }
-        else if (ctrl && key == Key.Tab) CycleTab(shift ? -1 : 1);
+        else if (ctrl && key == Key.Tab) CycleTabWithCards(shift ? -1 : 1);
         else if (ctrl && !shift && key is Key.PageUp or Key.PageDown) CycleTab(key == Key.PageUp ? -1 : 1);
         else if (ctrl && shift && key is Key.PageUp or Key.PageDown) MoveActiveTab(key == Key.PageUp ? -1 : 1);
         else if (ctrl && !shift && key >= Key.D1 && key <= Key.D9) SelectTabByNumber(key - Key.D0);
         else if (ctrl && !shift && key >= Key.NumPad1 && key <= Key.NumPad9) SelectTabByNumber(key - Key.NumPad0);
         else if (ctrl && key == Key.D) _ = ToggleFavorite();
         else if (key == Key.F5 || (ctrl && key == Key.R)) _active?.Reload();
-        else if (key == Key.F12 && !ctrl && !shift && App.Settings.PanicButton) TogglePanic();
+        else if (IsPanicKey(key) && !ctrl && !shift && App.Settings.PanicButton) TogglePanic();
         else if (alt && key == Key.Left) _active?.GoBack();
         else if (alt && key == Key.Right) _active?.GoForward();
         else if (key == Key.Escape && _fullscreen) _active?.RunScript("document.exitFullscreen()");

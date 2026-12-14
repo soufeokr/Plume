@@ -304,12 +304,35 @@ public static class GxSounds
                 Players[file] = pool;
             }
             var player = pool[i % pool.Length];
-            player.Volume = Math.Clamp(App.Settings.SoundVolume, 0, 1) * (kind.StartsWith("HOVER") ? 0.6 : 1);
+            player.Volume = Math.Clamp(Math.Clamp(App.Settings.SoundVolume, 0, 1) * (kind.StartsWith("HOVER") ? 0.6 : 1)
+                                       * CategoryVolume(kind), 0, 1);
             player.Position = TimeSpan.Zero;
             player.Play();
         }
         catch { }
     }
+
+    /// <summary>Familles de sons réglables une à une, comme la page « Sons du navigateur » d'Opera GX.</summary>
+    public static readonly (string Id, string Name, string Hint)[] Categories =
+    {
+        ("click", "Clics", "Boutons et liens de l'interface"),
+        ("hover", "Survol", "Passage de la souris sur un bouton"),
+        ("tabs", "Onglets", "Ouvrir, fermer et changer d'onglet"),
+        ("switch", "Interrupteurs", "Activer ou couper une option"),
+        ("limiter", "Limiteurs", "GX Control : RAM, processeur, réseau"),
+        ("typing", "Frappe", "Sons du clavier"),
+    };
+
+    public static string CategoryOf(string kind) =>
+        kind.StartsWith("HOVER") ? "hover"
+        : kind.StartsWith("TAB_") ? "tabs"
+        : kind.StartsWith("TYPING") ? "typing"
+        : kind.Contains("SWITCH") ? "switch"
+        : kind.StartsWith("LIMITER") || kind.StartsWith("LEVEL") ? "limiter"
+        : "click";
+
+    static double CategoryVolume(string kind) =>
+        App.Settings.SoundCategoryVolumes.TryGetValue(CategoryOf(kind), out var v) ? Math.Clamp(v, 0, 2) : 1;
 
     /// <summary>Un mod a changé : les sons seront rechargés depuis leurs nouveaux fichiers.</summary>
     public static void Reset()

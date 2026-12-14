@@ -66,9 +66,11 @@ public partial class MainWindow
         CloseTabPopup();
         bool pinned = App.Settings.TabsPinned;
         if (BrowserTab.Horizontal) pinned = false; // onglets en haut : la barre de gauche reste étroite (outils)
-        TabsCol.Width = new GridLength(_fullscreen ? 0 : pinned ? TabsWidth : CompactTabsWidth);
+        // Barre latérale masquée (Configuration facile → Apparence) : possible seulement avec les onglets en haut
+        bool hidden = _fullscreen || (BrowserTab.Horizontal && !App.Settings.ShowSidebar);
+        TabsCol.Width = new GridLength(hidden ? 0 : pinned ? TabsWidth : CompactTabsWidth);
         TopTabRow.Height = new GridLength(BrowserTab.Horizontal && !_fullscreen ? 40 : 0);
-        TabBar.Visibility = _fullscreen ? Visibility.Collapsed : Visibility.Visible;
+        TabBar.Visibility = hidden ? Visibility.Collapsed : Visibility.Visible;
         TabResizer.Visibility = pinned ? Visibility.Visible : Visibility.Collapsed;
         MoveTabPanel(TabAreaHost);
         SetTabsCompact(!pinned);
@@ -407,6 +409,16 @@ public partial class MainWindow
             await NewTab(HomeUrl(tab.IsPrivate), isPrivate: tab.IsPrivate, index: _tabs.IndexOf(tab) + 1)));
         menu.Items.Add(new Separator());
         menu.Items.Add(MenuEntry("", "Actualiser", "Ctrl+R", tab.Reload));
+        menu.Items.Add(MenuEntry("", "Actualiser tous les onglets", "", () =>
+        {
+            foreach (var t in _tabs.Where(t => t.IsReady)) t.Reload();
+        }));
+        var copy = MenuEntry("", "Copier l'adresse de la page", "", () =>
+        {
+            try { Clipboard.SetText(tab.Url); ShowToast("Adresse copiée"); } catch { }
+        });
+        copy.IsEnabled = tab.Url != "";
+        menu.Items.Add(copy);
         menu.Items.Add(MenuEntry("", "Dupliquer", "", async () =>
         {
             if (tab.Url != "" || tab.RawUrl != "")
@@ -418,6 +430,12 @@ public partial class MainWindow
             tab.IsMuted ? "Rétablir le son de l'onglet" : "Couper le son de l'onglet", "", tab.ToggleMute);
         mute.IsEnabled = tab.IsReady;
         menu.Items.Add(mute);
+        var muteOthers = MenuEntry("", "Couper le son des autres onglets", "", () =>
+        {
+            foreach (var t in _tabs.Where(t => t != tab && t.IsReady && !t.IsMuted)) t.ToggleMute();
+        });
+        muteOthers.IsEnabled = _tabs.Any(t => t != tab && t.IsReady && !t.IsMuted);
+        menu.Items.Add(muteOthers);
         menu.Items.Add(new Separator());
         menu.Items.Add(MenuEntry("", "Fermer l'onglet", "Ctrl+W", () => CloseTab(tab)));
         var others = MenuEntry("", "Fermer les autres onglets", "", () =>
@@ -432,6 +450,16 @@ public partial class MainWindow
         });
         below.IsEnabled = _tabs.Skip(index + 1).Any(t => !t.IsPinned);
         menu.Items.Add(below);
+        // Comme Opera GX : ferme les onglets ouverts plusieurs fois sur la même page (garde le premier)
+        var duplicates = _tabs.Where(t => t.Url != "" && !t.IsPinned).GroupBy(t => t.Url).SelectMany(g => g.Skip(1)).ToList();
+        var dup = MenuEntry("", "Fermer les onglets en double", "", () =>
+        {
+            foreach (var t in duplicates.Where(_tabs.Contains).ToList()) CloseTab(t);
+        });
+        dup.IsEnabled = duplicates.Count > 0;
+        menu.Items.Add(dup);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(MenuEntry("", "Rouvrir le dernier onglet fermé", "Ctrl+Maj+T", async () => await ReopenClosedTab()));
         FillGxTabMenu(menu, tab);
     }
 }

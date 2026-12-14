@@ -83,7 +83,11 @@ public static class StartPage
                 blur = custom ? s.StartBlur : 12,
                 elem = custom ? s.StartElementBg : 0,
             };
-            var config = new { tiles, suggestions, wall, ui, anim = s.LiveWallpaper && !BatterySaver.Active };
+            var layout = new
+            {
+                size = s.TileSize, cols = s.DialColumns, sugg = s.ShowSuggestions, search = s.ShowStartSearch, hover = s.TileAnimation,
+            };
+            var config = new { tiles, suggestions, wall, ui, layout, anim = s.LiveWallpaper && !BatterySaver.Active };
             File.WriteAllText(Path.Combine(Folder, "config.js"),
                 "window.PLUME_CONFIG = " + JsonSerializer.Serialize(config) + ";\n");
         }

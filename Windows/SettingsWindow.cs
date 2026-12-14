@@ -211,7 +211,102 @@ public class SettingsWindow : Border
                 Row("Thème sombre des sites", "Demande aux sites leur version sombre, quand ils en ont une.",
                     Switch(s.DarkSites, on => { s.DarkSites = on; s.Save(); _main.ApplyAllProfiles(); _main.UpdateDarkButton(); })),
                 Row("Assombrir tous les sites", "Même ceux qui n'ont pas de version sombre. S'applique au prochain démarrage de Plume.",
-                    Switch(s.ForceDarkAllSites, on => { s.ForceDarkAllSites = on; s.Save(); _main.ForceDarkItem.IsChecked = on; }))));
+                    Switch(s.ForceDarkAllSites, on => { s.ForceDarkAllSites = on; s.Save(); _main.ForceDarkItem.IsChecked = on; })),
+                Row("Zoom des pages", "Taille par défaut des pages. Ctrl+molette, Ctrl++ et Ctrl+− changent le zoom d'un onglet ; Ctrl+0 revient à cette valeur.",
+                    Chips(new[] { ("75", "75 %"), ("90", "90 %"), ("100", "100 %"), ("110", "110 %"), ("125", "125 %"), ("150", "150 %") },
+                        s.DefaultZoom.ToString(), key => { s.DefaultZoom = int.Parse(key); s.Save(); _main.UpdateToolbar(); }), stacked: true)));
+
+        // ───────── Page de démarrage (comme Opera GX : Paramètres → Page de démarrage) ─────────
+        void Start() { s.Save(); StartPage.WriteConfig(); _main.RefreshStartPages(); }
+        Section("", "Page de démarrage",
+            Card(
+                Row("Fond d'écran", "Fond animé « Vagues GX », d'autres fonds, ou ton image : Configuration facile → Fonds d'écran.",
+                    Switch(s.ShowWallpaper, on => { s.ShowWallpaper = on; Start(); })),
+                Row("Taille des tuiles", null, Chips(new[] { ("normal", "Normales"), ("large", "Grandes") }, s.TileSize, key => { s.TileSize = key; Start(); }), stacked: true),
+                Row("Nombre maximal de colonnes", "« Auto » remplit la largeur de la fenêtre.",
+                    Chips(new[] { ("0", "Auto"), ("3", "3"), ("4", "4"), ("5", "5"), ("6", "6"), ("8", "8") }, s.DialColumns.ToString(),
+                        key => { s.DialColumns = int.Parse(key); Start(); }), stacked: true),
+                Row("Suggestions de sites", "Une rangée « Suggestions » avec les sites que tu visites le plus et qui ne sont pas encore des raccourcis.",
+                    Switch(s.ShowSuggestions, on => { s.ShowSuggestions = on; Start(); })),
+                Row("Barre de recherche", "La recherche au-dessus des tuiles.", Switch(s.ShowStartSearch, on => { s.ShowStartSearch = on; Start(); })),
+                Row("Animation des tuiles", "Ce que font les tuiles quand la souris passe dessus.",
+                    Chips(new[] { ("lift", "Soulever"), ("glow", "Lueur"), ("zoom", "Zoom"), ("none", "Aucune") }, s.TileAnimation,
+                        key => { s.TileAnimation = key; Start(); }), stacked: true)));
+
+        // ───────── Fonctions GX ─────────
+        var panicInput = Input(s.PanicUrl, "https://fr.wikipedia.org", text =>
+        {
+            var url = NormalizeWebUrl(text);
+            if (url == null) return "Adresse invalide : elle doit commencer par https:// ou http://";
+            s.PanicUrl = url;
+            s.Save();
+            return null;
+        });
+        Section("", "Opera GX",
+            Card(
+                Row("Panic Button", "Une touche coupe le son, met les vidéos en pause et cache tous les onglets derrière un site sage. La même touche ramène tout.",
+                    Switch(s.PanicButton, on => { s.PanicButton = on; s.Save(); })),
+                Row("Touche du Panic Button", null, Chips(new[] { ("F12", "F12"), ("F9", "F9"), ("F10", "F10"), ("Pause", "Pause"), ("Scroll", "Arrêt défil") },
+                    s.PanicKey, key => { s.PanicKey = key; s.Save(); }), stacked: true),
+                Row("Site du Panic Button", null, panicInput, stacked: true),
+                Row("Fake My History", "Après 14 jours sans ouvrir Plume, l'historique est remplacé par des recherches sages. Le bouton « Racheter mon âme » de l'historique le fait tout de suite.",
+                    Switch(s.FakeHistoryAuto, on => { s.FakeHistoryAuto = on; s.Save(); })),
+                Row("Video Popout", "Un bouton sur les vidéos les détache dans une fenêtre flottante, toujours au-dessus.",
+                    Switch(s.VideoPopout, on => { s.VideoPopout = on; s.Save(); })),
+                Row("Tab Islands", "Les onglets ouverts depuis une page restent groupés avec elle, d'une même couleur.",
+                    Switch(s.TabIslands, on => { s.TabIslands = on; s.Save(); })),
+                Row("Tab Traces", "Un point marque les cinq derniers onglets consultés.", Switch(s.TabTraces, on => { s.TabTraces = on; s.Save(); })),
+                Row("Ctrl+Tab avec la liste des onglets", "Tant que Ctrl est tenu, une bande montre les onglets, des derniers vus aux plus anciens. Désactivé : Ctrl+Tab passe directement à l'onglet suivant.",
+                    Switch(s.TabCycler, on => { s.TabCycler = on; s.Save(); })),
+                Row("Écran de démarrage animé", "Le logo animé à l'ouverture de Plume.", Switch(s.SplashScreen, on => { s.SplashScreen = on; s.Save(); })),
+                Row("Économiseur de batterie", "Réduit les animations, met en veille les onglets plus tôt et ralentit les pages cachées.",
+                    Chips(new[] { ("auto", "Sur batterie"), ("on", "Toujours"), ("off", "Jamais") }, s.BatterySaverMode,
+                        key => { s.BatterySaverMode = key; s.Save(); BatterySaver.Update(); }), stacked: true)));
+
+        // ───────── Sons du navigateur (page « Browser sounds » d'Opera GX) ─────────
+        var volumes = new List<UIElement>
+        {
+            Row("Sons du navigateur", "Clics, survols, onglets, interrupteurs… Un mod GX peut les remplacer.",
+                Switch(s.BrowserSounds, on => { s.BrowserSounds = on; s.Save(); })),
+            Row("Sons du clavier", "Un son à chaque touche tapée dans Plume.", Switch(s.KeyboardSounds, on => { s.KeyboardSounds = on; s.Save(); _main.UpdateKeyboardHook(); })),
+            Row("Volume principal", null, Chips(new[] { ("0.15", "15 %"), ("0.3", "30 %"), ("0.45", "45 %"), ("0.7", "70 %"), ("1", "100 %") },
+                Nearest(s.SoundVolume, 0.15, 0.3, 0.45, 0.7, 1), key => { s.SoundVolume = double.Parse(key, System.Globalization.CultureInfo.InvariantCulture); s.Save(); }), stacked: true),
+        };
+        foreach (var (id, name, hint) in GxSounds.Categories)
+        {
+            var cat = id;
+            var current = s.SoundCategoryVolumes.TryGetValue(cat, out var v) ? v : 1;
+            volumes.Add(Row(name, hint, Chips(new[] { ("0", "Muet"), ("0.5", "50 %"), ("1", "100 %"), ("1.5", "150 %"), ("2", "200 %") },
+                Nearest(current, 0, 0.5, 1, 1.5, 2), key =>
+                {
+                    s.SoundCategoryVolumes[cat] = double.Parse(key, System.Globalization.CultureInfo.InvariantCulture);
+                    s.Save();
+                    GxSounds.Play(cat switch { "hover" => "HOVER", "tabs" => "TAB_INSERT", "switch" => "SWITCH_TOGGLE", "limiter" => "LIMITER_ON", "typing" => "CLICK", _ => "CLICK" });
+                }), stacked: true));
+        }
+        volumes.Add(Row("Musique d'ambiance", "Une musique calme qui s'intensifie quand tu cliques et tapes (Configuration facile → Sons et musique).",
+            Switch(s.BackgroundMusic, on => { s.BackgroundMusic = on; s.Save(); BackgroundMusic.Apply(); })));
+        Section("", "Sons du navigateur", Card(volumes.ToArray()));
+
+        // ───────── Téléchargements ─────────
+        var folderText = Dim(s.DownloadFolder == "" ? "Dossier Téléchargements de Windows" : s.DownloadFolder);
+        var change = Action("Changer…", () =>
+        {
+            var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Dossier des téléchargements" };
+            if (s.DownloadFolder != "") dialog.InitialDirectory = s.DownloadFolder;
+            if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
+            s.DownloadFolder = dialog.FolderName;
+            s.Save();
+            folderText.Text = s.DownloadFolder;
+        }, right: 6);
+        var reset = Action("Par défaut", () => { s.DownloadFolder = ""; s.Save(); folderText.Text = "Dossier Téléchargements de Windows"; });
+        var folderButtons = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        folderButtons.Children.Add(change);
+        folderButtons.Children.Add(reset);
+        Section("", "Téléchargements",
+            Card(
+                Row("Emplacement", null, Stack(folderText, folderButtons), stacked: true),
+                Row("Demander où enregistrer chaque fichier", null, Switch(s.AskWhereToSave, on => { s.AskWhereToSave = on; s.Save(); }))));
 
         // ───────── Confidentialité et sécurité ─────────
         var privacy = new List<UIElement?>
@@ -286,7 +381,11 @@ public class SettingsWindow : Border
                 Row("Pause automatique", "Le Music Player se met en pause quand une vidéo ou un son joue dans un onglet, puis reprend.",
                     Switch(s.PlayerAutoPause, on => { s.PlayerAutoPause = on; s.Save(); })),
                 Row("Messageries", "Chacune s'ouvre au-dessus de la page, reste connectée et affiche les messages non lus. Rien n'est partagé avec Plume.",
-                    messengers, stacked: true)));
+                    messengers, stacked: true),
+                Row("Afficher la barre latérale", "Avec les onglets en haut seulement. Masquée, ses outils restent dans le menu Plume.",
+                    Switch(s.ShowSidebar, on => { s.ShowSidebar = on; s.Save(); _main.ApplyTabLayout(); })),
+                Row("Épingler un panneau repousse la page", "Comme Opera GX : la punaise d'un panneau le fixe à côté de la page, qui rétrécit. Détaché, il flotte au-dessus et se range quand on clique ailleurs.",
+                    Switch(s.PinnedPanelsPushPage, on => { s.PinnedPanelsPushPage = on; s.Save(); _main.GxUpdateDockedPanels(); }))));
 
         // ───────── Mises à jour ─────────
         var updateStatus = Dim(Updater.CannotUpdateReason() ?? $"Version installée : {Updater.Current}. Plume récupère lui-même la dernière version publiée, sans ouvrir GitHub.");
@@ -467,6 +566,10 @@ public class SettingsWindow : Border
         grid.Children.Add(control);
         return grid;
     }
+
+    /// <summary>Le choix proposé le plus proche de la valeur enregistrée (clé des puces).</summary>
+    static string Nearest(double value, params double[] options) =>
+        options.OrderBy(o => Math.Abs(o - value)).First().ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     static TextBlock Dim(string text)
     {

@@ -159,7 +159,7 @@ Pas de pub, pas de jeux, rien envoyé à Plume ni à Microsoft. En plus du bloqu
 Les mesures ne tournent que quand la fenêtre est ouverte, ou toutes les 5 secondes si un limiteur est actif.
 
 ### Tout Opera GX, sans les jeux ni les pubs
-L'analyse complète d'Opera GX, fonction par fonction, est dans [docs/OPERA-GX.md](docs/OPERA-GX.md).
+L'analyse complète d'Opera GX, fonction par fonction, est dans [docs/OPERA-GX.md](docs/OPERA-GX.md). Les sous-fenêtres et chaque paramètre, option par option : [docs/OPERA-GX-PARAMETRES.md](docs/OPERA-GX-PARAMETRES.md).
 
 **Easy Setup** (bouton à curseurs en haut à droite, ou « … » en bas de la barre latérale) : mode clair ou sombre, couleur principale (pastilles ou teinte libre), couleur secondaire des fonds, thèmes Plume, fond d'écran, GX Mods, sons, musique d'ambiance, shaders et fonctions principales.
 

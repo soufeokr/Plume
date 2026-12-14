@@ -51,6 +51,25 @@ public class FlyoutWindow : Window
     public bool UserLayout => _userLayout;
     public event Action<bool>? VisibilityChangedTo;
 
+    /// <summary>
+    /// Une fenêtre a été épinglée, détachée, ouverte, rangée ou élargie : la fenêtre principale recalcule la place
+    /// laissée à la page (comme dans Opera GX, un panneau épinglé repousse la page au lieu de la recouvrir).
+    /// </summary>
+    public static event Action? LayoutChanged;
+
+    /// <summary>Épinglée, ouverte, à sa taille normale : elle occupe une bande à côté de la page.</summary>
+    public bool Docked => _pinned && IsVisible && !_expanded;
+
+    readonly StackPanel _headerRight;
+
+    /// <summary>Ajoute un bouton à gauche de ceux de l'en-tête (Retour, Actualiser… pour les messageries).</summary>
+    public Button AddHeaderButton(string iconKey, string tooltip, Action click)
+    {
+        var b = Ui.IconButton(iconKey, tooltip, (_, _) => click(), 26);
+        _headerRight.Children.Insert(_headerRight.Children.Count - (_expandButton != null ? 3 : 2), b);
+        return b;
+    }
+
     public FlyoutWindow(Window owner, string title, string iconKey, UIElement content, double width, double height,
                         bool resizable = false)
     {
@@ -92,7 +111,7 @@ public class FlyoutWindow : Window
         left.Children.Add(icon);
         left.Children.Add(titleText);
 
-        var right = new StackPanel { Orientation = Orientation.Horizontal };
+        var right = _headerRight = new StackPanel { Orientation = Orientation.Horizontal };
         if (resizable)
         {
             _expandButton = Ui.IconButton("I_Max", "Agrandir (double-clic sur le titre)", (_, _) => ToggleExpanded(), 26);
@@ -143,6 +162,7 @@ public class FlyoutWindow : Window
             if (IsVisible) _shownAt = DateTime.UtcNow;
             if (!IsVisible) HiddenAt = DateTime.UtcNow;
             VisibilityChangedTo?.Invoke(IsVisible);
+            LayoutChanged?.Invoke();
         };
         KeyDown += (_, e) =>
         {
@@ -161,6 +181,7 @@ public class FlyoutWindow : Window
                 // Seule la largeur se choisit : on remet le panneau contre la barre, sur toute la hauteur
                 _userLayout = true;
                 UserWidth = ActualWidth;
+                if (_pinned) LayoutChanged?.Invoke();
                 if (Area != null) Dispatcher.BeginInvoke(new Action(() => PlaceOver(Area)), System.Windows.Threading.DispatcherPriority.Background);
             };
         }
@@ -195,6 +216,7 @@ public class FlyoutWindow : Window
             UpdateExpandButton();
         }
         finally { _internalChange = false; }
+        LayoutChanged?.Invoke();
     }
 
     void UpdateExpandButton()
@@ -208,6 +230,9 @@ public class FlyoutWindow : Window
     {
         _pinned = pinned;
         _pinButton.SetResourceReference(Control.ForegroundProperty, pinned ? "Accent" : "TextMain");
+        _pinButton.ToolTip = pinned ? "Détacher (le panneau recouvre la page et se range quand on clique ailleurs)"
+                                    : "Épingler (le panneau reste ouvert et la page se décale à côté)";
+        LayoutChanged?.Invoke();
     }
 
     /// <summary>
@@ -219,6 +244,9 @@ public class FlyoutWindow : Window
         var source = PresentationSource.FromVisual(area);
         if (source?.CompositionTarget == null) return;
         var topLeft = source.CompositionTarget.TransformFromDevice.Transform(area.PointToScreen(new Point(0, 0)));
+        // La page peut être décalée par un panneau épinglé : on se place par rapport à toute sa zone
+        topLeft.X -= area.Margin.Left;
+        var areaWidth = area.ActualWidth + area.Margin.Left + area.Margin.Right;
 
         bool before = _internalChange;
         _internalChange = true;
@@ -230,7 +258,7 @@ public class FlyoutWindow : Window
                 MaxHeight = double.PositiveInfinity;
                 Left = topLeft.X + margin;
                 Top = topLeft.Y + margin;
-                Width = Math.Max(MinWidth, area.ActualWidth - margin * 2);
+                Width = Math.Max(MinWidth, areaWidth - margin * 2);
                 Height = Math.Max(MinHeight, area.ActualHeight - margin * 2);
             }
             else
@@ -241,8 +269,8 @@ public class FlyoutWindow : Window
                 Top = topLeft.Y;
                 Height = Math.Max(100, area.ActualHeight);
                 if (UserWidth > 0) Width = UserWidth;
-                Width = Math.Min(Width, Math.Max(MinWidth, area.ActualWidth - 40));
-                Left = DockRight ? topLeft.X + area.ActualWidth - Width : topLeft.X;
+                Width = Math.Min(Width, Math.Max(MinWidth, areaWidth - 40));
+                Left = DockRight ? topLeft.X + areaWidth - Width : topLeft.X;
             }
         }
         finally { _internalChange = before; }

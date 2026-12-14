@@ -98,7 +98,7 @@ public partial class MainWindow
         tab.SetResourceReference(Border.BackgroundProperty, "BgDeep");
         DockPanel.SetDock(tab, Dock.Left);
         bar.Children.Add(tab);
-        var hint = Ui.Text("F12 pour revenir", 11, "TextDim");
+        var hint = Ui.Text((App.Settings.PanicKey == "Scroll" ? "Arrêt défil" : App.Settings.PanicKey) + " pour revenir", 11, "TextDim");
         hint.Margin = new Thickness(0, 0, 14, 0);
         hint.Opacity = 0.35;
         DockPanel.SetDock(hint, Dock.Right);
@@ -131,4 +131,14 @@ public partial class MainWindow
         UpdateToolbar();
         _active?.FocusPage();
     }
+
+    /// <summary>Touche choisie pour le Panic Button (F12 par défaut, comme Opera GX).</summary>
+    static bool IsPanicKey(System.Windows.Input.Key key) => App.Settings.PanicKey switch
+    {
+        "F9" => key == System.Windows.Input.Key.F9,
+        "F10" => key == System.Windows.Input.Key.F10,
+        "Pause" => key == System.Windows.Input.Key.Pause,
+        "Scroll" => key == System.Windows.Input.Key.Scroll,
+        _ => key == System.Windows.Input.Key.F12,
+    };
 }

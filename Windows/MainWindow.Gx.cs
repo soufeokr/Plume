@@ -23,6 +23,29 @@ public partial class MainWindow
         _downloads.Started += _ => PeekFlyout("downloads");
         LocationChanged += (_, _) => FollowPinnedFlyouts();
         SizeChanged += (_, _) => FollowPinnedFlyouts();
+        FlyoutWindow.LayoutChanged += () => Dispatcher.BeginInvoke(new Action(UpdateDockedPanels),
+            System.Windows.Threading.DispatcherPriority.Background);
+    }
+
+    /// <summary>
+    /// Comme dans Opera GX : un panneau épinglé ne recouvre plus la page, il la repousse (la page rétrécit à côté).
+    /// Détaché, il flotte au-dessus et se range dès qu'on clique ailleurs.
+    /// </summary>
+    internal void GxUpdateDockedPanels() => UpdateDockedPanels();
+
+    void UpdateDockedPanels()
+    {
+        double left = 0, right = 0;
+        if (App.Settings.PinnedPanelsPushPage && !_fullscreen)
+            foreach (var fly in _flyouts.Values.Where(f => f.Docked && f.Area == WebHost))
+            {
+                if (fly.DockRight) right = Math.Max(right, fly.ActualWidth);
+                else left = Math.Max(left, fly.ActualWidth);
+            }
+        var margin = new Thickness(left, 0, right, 0);
+        if (WebHost.Margin == margin) return;
+        WebHost.Margin = margin;
+        Dispatcher.BeginInvoke(new Action(FollowPinnedFlyouts), System.Windows.Threading.DispatcherPriority.Background);
     }
 
     void DownloadsButton_Click(object sender, RoutedEventArgs e) => ToggleFlyout("downloads");

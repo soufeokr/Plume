@@ -605,6 +605,7 @@ public partial class BrowserTab
             Engine.OnUi(() =>
             {
                 _ = ApplyCosmeticAsync(b);
+                ApplyDefaultZoom();
                 PageReady?.Invoke(this);
             });
         };
@@ -788,6 +789,17 @@ public partial class BrowserTab
     public void GoBack() { if (CanGoBack) Browser!.Back(); }
     public void GoForward() { if (CanGoForward) Browser!.Forward(); }
     public void Stop() => Browser?.Stop();
+
+    /// <summary>Le zoom a été choisi à la main dans cet onglet : le zoom par défaut ne s'applique plus.</summary>
+    public bool ZoomTouched { get; set; }
+
+    /// <summary>Zoom des pages par défaut (Paramètres → Apparence), tant qu'on n'a pas zoomé à la main.</summary>
+    void ApplyDefaultZoom()
+    {
+        if (ZoomTouched || Browser == null || IsInternalPage) return;
+        var factor = Math.Clamp(App.Settings.DefaultZoom, 25, 500) / 100.0;
+        if (Math.Abs(ZoomFactor - factor) > 0.001) ZoomFactor = factor;
+    }
 
     /// <summary>Facteur de zoom (1 = 100 %). Chromium compte en niveaux : facteur = 1,2 ^ niveau.</summary>
     public double ZoomFactor

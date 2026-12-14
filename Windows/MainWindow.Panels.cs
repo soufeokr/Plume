@@ -109,6 +109,22 @@ public partial class MainWindow
             _sitePanels[key] = view;
             view.TitleChanged += title => UpdateUnread(key, title);
             var fly = new FlyoutWindow(this, info.Name, "I_Chat", view, 480, 720, resizable: true) { Area = WebHost };
+            // Barre du panneau, comme dans Opera GX : retour, actualiser, son, ouvrir en onglet
+            fly.AddHeaderButton("I_Back", "Retour", () => view.GoBack());
+            fly.AddHeaderButton("I_Reload", "Actualiser", () => view.Reload());
+            Button? mute = null;
+            mute = fly.AddHeaderButton("I_Volume", "Couper le son du panneau", () =>
+            {
+                view.SetMuted(!view.IsMuted);
+                mute!.Content = Ui.Icon(view.IsMuted ? "I_Mute" : "I_Volume", "IcoSm");
+                mute.ToolTip = view.IsMuted ? "Rétablir le son du panneau" : "Couper le son du panneau";
+            });
+            fly.AddHeaderButton("I_External", "Ouvrir dans un onglet", () =>
+            {
+                var url = view.View?.Address;
+                _ = NewTab(string.IsNullOrEmpty(url) ? info.Url : url);
+                fly.Hide();
+            });
             _flyouts[id] = fly;
         }
         ShowFlyout(id);

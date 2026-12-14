@@ -98,6 +98,15 @@
   .tile .del:hover { background: var(--accent); }
   .tile.add { --tile: color-mix(in srgb, var(--input) 85%, transparent); color: var(--text); font-size: 34px; font-weight: 200; }
   .tile.drag { opacity: .4; }
+  /* Options de la page (Paramètres → Page de démarrage) */
+  body.large .grid { grid-template-columns: repeat(auto-fill, 216px); }
+  body.large .tile { height: 132px; }
+  body.large .tile .ico { width: 56px; height: 56px; }
+  body.large .tile .ico img { width: 38px; height: 38px; }
+  body.nosearch form#f { visibility: hidden; }
+  body.hover-none .tile:hover { transform: none; filter: none; opacity: var(--tile-op); }
+  body.hover-glow .tile:hover { transform: none; }
+  body.hover-zoom .tile:hover { transform: scale(1.06); filter: brightness(1.1); }
   h3 { width: min(1100px, 100%); margin: 26px 0 0; padding: 0 18px; font-size: 15px; font-weight: 600; color: var(--wall-text); text-shadow: 0 1px 8px var(--wall-shadow); }
   h3:empty { display: none; }
 
@@ -346,6 +355,15 @@
 
   function init() {
     const c = window.PLUME_CONFIG || { tiles: [], wall: { kind: "css", id: "vagues" }, anim: true };
+    const layout = c.layout || {};
+    if (layout.size === "large") document.body.classList.add("large");
+    if (layout.search === false) document.body.classList.add("nosearch");
+    if (layout.hover && layout.hover !== "lift") document.body.classList.add("hover-" + layout.hover);
+    if (layout.cols > 0) {
+      const w = layout.size === "large" ? 216 : 164;
+      for (const g of document.querySelectorAll(".grid")) g.style.maxWidth = (layout.cols * (w + 23) + 36) + "px";
+    }
+    if (layout.sugg === false) c.suggestions = [];
     const ui = c.ui || {};
     const root = document.documentElement.style;
     if (typeof ui.opacity === "number") root.setProperty("--tile-op", ui.opacity);

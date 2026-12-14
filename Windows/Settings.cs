@@ -86,6 +86,28 @@ public class Settings
     public int ActiveWorkspace { get; set; }
     /// <summary>Tab Islands : les onglets ouverts depuis une page sont regroupés avec elle.</summary>
     public bool TabIslands { get; set; } = true;
+
+    // ── Sous-fenêtres, page de démarrage, sons : options reprises d'Opera GX ──
+    /// <summary>Un panneau épinglé repousse la page au lieu de la recouvrir.</summary>
+    public bool PinnedPanelsPushPage { get; set; } = true;
+    /// <summary>Barre latérale visible (masquée : seuls les onglets du haut restent).</summary>
+    public bool ShowSidebar { get; set; } = true;
+    /// <summary>Taille des tuiles de la page de démarrage : "normal" ou "large".</summary>
+    public string TileSize { get; set; } = "normal";
+    /// <summary>Nombre maximal de colonnes de tuiles (0 = selon la largeur).</summary>
+    public int DialColumns { get; set; } = 0;
+    public bool ShowSuggestions { get; set; } = true;
+    public bool ShowStartSearch { get; set; } = true;
+    /// <summary>Effet des tuiles au survol : "lift", "glow", "zoom", "none".</summary>
+    public string TileAnimation { get; set; } = "lift";
+    /// <summary>Touche du Panic Button : F12, F9, F10, Pause, Scroll.</summary>
+    public string PanicKey { get; set; } = "F12";
+    /// <summary>Volume de chaque famille de sons (1 = normal, jusqu'à 2 comme dans GX).</summary>
+    public Dictionary<string, double> SoundCategoryVolumes { get; set; } = new();
+    /// <summary>Zoom des pages par défaut, en pourcentage.</summary>
+    public int DefaultZoom { get; set; } = 100;
+    /// <summary>Ctrl+Tab : liste des onglets (comme GX) ou passage direct à l'onglet suivant.</summary>
+    public bool TabCycler { get; set; } = true;
     /// <summary>Tab Traces : les derniers onglets consultés sont marqués d'un point.</summary>
     public bool TabTraces { get; set; } = true;
     /// <summary>Historique de navigation de Plume (panneau Historique, Ctrl+H).</summary>

@@ -47,10 +47,12 @@ public class EasySetupPanel : ScrollViewer
         BuildTheme();
         BuildWallpaper();
         BuildAppearance();
+        BuildLayout();
         BuildMods();
         BuildSounds();
         BuildShaders();
         BuildFeatures();
+        BuildPrivacy();
 
         var all = Ui.TextButton("Tous les paramètres", "OutlineButton", (_, _) => _host.GxOpenSettings());
         all.Margin = new Thickness(0, 18, 0, 0);
@@ -499,6 +501,56 @@ public class EasySetupPanel : ScrollViewer
         Box(stack, 16);
     }
 
+    /// <summary>« Apparence et page de démarrage » d'Opera GX : barres, tuiles, suggestions, animations.</summary>
+    void BuildLayout()
+    {
+        var s = App.Settings;
+        Section("Mise en page", "I_Menu");
+        if (BrowserTab.Horizontal)
+            ToggleRow("Barre latérale", s.ShowSidebar, on => { s.ShowSidebar = on; s.Save(); _host.ApplyTabLayout(); },
+                "La barre de gauche (Music Player, messageries, GX Control…). Masquée, ses outils restent dans le menu Plume.");
+        ToggleRow("Barre des favoris", s.ShowFavoritesBar, _ => _host.GxToggleFavoritesBar());
+        ToggleRow("Épingler un panneau repousse la page", s.PinnedPanelsPushPage, on => { s.PinnedPanelsPushPage = on; s.Save(); _host.GxUpdateDockedPanels(); },
+            "Comme Opera GX : un panneau épinglé (punaise) se met à côté de la page au lieu de la recouvrir.");
+
+        void Start() { s.Save(); StartPage.WriteConfig(); _host.RefreshStartPages(); }
+        Sub("Taille des tuiles");
+        Segments("tiles", new[] { ("normal", "Normales"), ("large", "Grandes") }, s.TileSize, k => { s.TileSize = k; Start(); });
+        ToggleRow("Suggestions de sites", s.ShowSuggestions, on => { s.ShowSuggestions = on; Start(); },
+            "Rangée « Suggestions » : les sites que tu visites le plus et qui ne sont pas encore des raccourcis.");
+        ToggleRow("Barre de recherche de la page", s.ShowStartSearch, on => { s.ShowStartSearch = on; Start(); });
+        Sub("Animation des tuiles au survol");
+        Segments("hover", new[] { ("lift", "Soulever"), ("glow", "Lueur"), ("zoom", "Zoom"), ("none", "Aucune") }, s.TileAnimation,
+            k => { s.TileAnimation = k; Start(); });
+    }
+
+    /// <summary>« Confidentialité et sécurité » d'Opera GX : bloqueur, anti-pistage, effacement des données.</summary>
+    void BuildPrivacy()
+    {
+        var s = App.Settings;
+        Section("Confidentialité et sécurité", "I_Shield");
+        ToggleRow("Bloquer les pubs", s.AdBlock, async on =>
+        {
+            s.AdBlock = on;
+            s.Save();
+            _host.ApplyAllProfiles();
+            _host.UpdateToolbar();
+            await _host.RefreshYouTubeAdBlock();
+        }, "Pubs, pisteurs et pop-ups publicitaires, y compris sur YouTube.");
+        ToggleRow("Protection contre le pistage", s.StripTrackingParams && s.GlobalPrivacyControl, on =>
+        {
+            s.StripTrackingParams = on;
+            s.GlobalPrivacyControl = on;
+            s.Save();
+        }, "Retire les paramètres de pistage des liens (utm_, fbclid…) et demande aux sites de ne pas revendre tes données (GPC).");
+        ToggleRow("HTTPS automatique", s.HttpsOnly, on => { s.HttpsOnly = on; s.Save(); });
+        var clear = Ui.TextButton("Effacer les données de navigation…", "OutlineButton", (_, _) => _host.ShowClearDataMenu());
+        clear.Height = 34;
+        clear.Margin = new Thickness(0, 8, 0, 0);
+        clear.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _stack.Children.Add(clear);
+    }
+
     Border WallTile(Brush fill, string name, bool selected, Action click)
     {
         var label = Ui.Text(name, 11, "TextMain");
@@ -685,7 +737,7 @@ public class EasySetupPanel : ScrollViewer
     void BuildFeatures()
     {
         Section("Fonctions", "I_Sliders");
-        ToggleRow("Panic Button (F12)", App.Settings.PanicButton, on => { App.Settings.PanicButton = on; App.Settings.Save(); },
+        ToggleRow("Panic Button", App.Settings.PanicButton, on => { App.Settings.PanicButton = on; App.Settings.Save(); },
             "F12 coupe le son, met les vidéos en pause et cache tout derrière un site sage. F12 à nouveau pour revenir.");
         var url = new TextBox { Text = App.Settings.PanicUrl, Height = 30, Margin = new Thickness(0, 0, 0, 6), ToolTip = "Site affiché par le Panic Button" };
         url.SetResourceReference(StyleProperty, "BareTextBox");
@@ -704,6 +756,17 @@ public class EasySetupPanel : ScrollViewer
             url.Text = App.Settings.PanicUrl;
         };
         _stack.Children.Add(urlFrame);
+        Sub("Touche du Panic Button");
+        Segments("panickey", new[] { ("F12", "F12"), ("F9", "F9"), ("F10", "F10"), ("Pause", "Pause") }, App.Settings.PanicKey,
+            k => { App.Settings.PanicKey = k; App.Settings.Save(); });
+
+        ToggleRow("Forcer le mode sombre des pages", App.Settings.ForceDarkAllSites, on =>
+        {
+            App.Settings.ForceDarkAllSites = on;
+            if (on) App.Settings.DarkSites = true;
+            App.Settings.Save();
+            _host.ShowToast("Mode sombre forcé : il s'appliquera au prochain démarrage de Plume.");
+        }, "Assombrit aussi les sites qui n'ont pas de version sombre (au prochain démarrage).");
 
         ToggleRow("Video Popout", App.Settings.VideoPopout, on => { App.Settings.VideoPopout = on; App.Settings.Save(); },
             "Bouton « Détacher la vidéo » sur les vidéos : la vidéo passe dans une fenêtre flottante, toujours au-dessus (nouvelles pages).");
@@ -721,7 +784,6 @@ public class EasySetupPanel : ScrollViewer
         ToggleRow("Tab Traces (derniers onglets vus)", App.Settings.TabTraces, on => { App.Settings.TabTraces = on; App.Settings.Save(); },
             "Un point marque les cinq derniers onglets consultés.");
         ToggleRow("Écran de démarrage animé", App.Settings.SplashScreen, on => { App.Settings.SplashScreen = on; App.Settings.Save(); });
-        ToggleRow("Barre des favoris", App.Settings.ShowFavoritesBar, _ => _host.GxToggleFavoritesBar());
         ToggleRow("Onglets en haut (au redémarrage)", App.Settings.TabsOnTop, on => { App.Settings.TabsOnTop = on; App.Settings.Save(); });
     }
 }

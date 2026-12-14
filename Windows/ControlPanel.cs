@@ -319,9 +319,9 @@ public class ControlPanel : DockPanel
     {
         var s = App.Settings;
         var toggle = Gx.Toggle(s.CpuLimiter, on => { s.CpuLimiter = on; Apply(); }, "Activer le limiteur de CPU");
-        var header = Gx.Header("Limiteur de CPU", "I_Cpu",
+        var header = Gx.Header("Limiteur CPU", "I_Cpu",
             "Plafonne le processeur que Plume et ses pages peuvent utiliser, pour laisser de la place aux jeux et aux autres applications.", toggle);
-        var title = Gx.Label("Limite d'utilisation du CPU (%)");
+        var title = Gx.Label("Limite du processeur (%)");
         title.Margin = new Thickness(0, 16, 0, 0);
         var (slider, _) = Gx.ValueSlider(10, 100, 5, s.CpuLimitPercent, v => v.ToString("0", Inv),
             v => s.CpuLimitPercent = (int)v, Apply);

@@ -3,7 +3,7 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!-- Bahnschrift (livrée avec Windows) pour les titres, comme la police anguleuse d'Opera GX -->
-    <FontFamily x:Key="HeadFont">Bahnschrift, Segoe UI Semibold</FontFamily>
+    <FontFamily x:Key="HeadFont">pack://application:,,,/Fonts/#Chakra Petch, Bahnschrift</FontFamily>
     <!-- Police des menus et titres d'Opera GX (anguleuse) ; Bahnschrift si elle manque -->
     <FontFamily x:Key="GxFont">pack://application:,,,/Fonts/#Chakra Petch, Bahnschrift</FontFamily>
 

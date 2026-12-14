@@ -125,10 +125,14 @@ public class FlyoutWindow : Window
 
         var titleText = _title = Ui.Text(title.ToUpperInvariant(), 14, "TextMain", head: true, weight: FontWeights.Bold);
         titleText.SetResourceReference(TextBlock.FontFamilyProperty, "GxFont");
+        // Comme les panneaux d'Opera GX (GX CONTROL, LECTEUR…) : titre à la couleur d'accent, sans icône
+        titleText.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
+        titleText.FontSize = 16;
         var icon = Ui.Icon(iconKey, "IcoSm");
         _icon = icon;
         icon.SetResourceReference(TextElement.ForegroundProperty, "Accent");
         icon.Margin = new Thickness(0, 0, 8, 0);
+        icon.Visibility = Visibility.Collapsed;
 
         _pinButton = Ui.IconButton("I_Pin", "Épingler (reste ouverte)", (_, _) => SetPinned(!_pinned), 26);
         var closeButton = Ui.IconButton("I_Close", "Fermer", (_, _) => Hide(), 26);

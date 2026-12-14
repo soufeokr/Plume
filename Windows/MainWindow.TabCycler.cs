@@ -17,14 +17,14 @@ public partial class MainWindow
     StackPanel? _cyclerRow;
     List<BrowserTab> _cyclerTabs = new();
     int _cyclerIndex;
-    readonly List<BrowserTab> _recentTabs = new();
+    readonly List<BrowserTab> _cyclerOrder = new();
 
     /// <summary>Retient l'ordre des onglets vus (appelé à chaque changement d'onglet).</summary>
     void NoteTabSeen(BrowserTab tab)
     {
-        _recentTabs.Remove(tab);
-        _recentTabs.Insert(0, tab);
-        _recentTabs.RemoveAll(t => !_tabs.Contains(t));
+        _cyclerOrder.Remove(tab);
+        _cyclerOrder.Insert(0, tab);
+        _cyclerOrder.RemoveAll(t => !_tabs.Contains(t));
     }
 
     void CycleTabWithCards(int direction)
@@ -41,7 +41,7 @@ public partial class MainWindow
         var shown = _tabs.Where(t => t.Header.Visibility == Visibility.Visible || t == _active).ToList();
         if (_active == null || shown.Count < 2) return;
         // Derniers vus d'abord, puis les autres dans l'ordre de la barre
-        _cyclerTabs = _recentTabs.Where(shown.Contains).Concat(shown.Where(t => !_recentTabs.Contains(t))).ToList();
+        _cyclerTabs = _cyclerOrder.Where(shown.Contains).Concat(shown.Where(t => !_cyclerOrder.Contains(t))).ToList();
         _cyclerTabs.Remove(_active);
         _cyclerTabs.Insert(0, _active);
         _cyclerIndex = direction > 0 ? 1 : _cyclerTabs.Count - 1;

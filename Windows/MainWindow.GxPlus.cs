@@ -27,11 +27,15 @@ public partial class MainWindow
         BrowserTab.ExtraScripts = _ =>
         {
             var list = new List<string>();
+            try
+            {
             if (App.Settings.VideoPopout) list.Add(GxPage.VideoPopoutScript);
             // Mode sombre forcé des pages (comme le Night Mode de Brave)
             if (App.Settings.ForceDarkAllSites && NightMode.Script() is { Length: > 0 } night) list.Add(night);
             // Scripts et styles des extensions Chrome installées
             if (ChromeExtensions.Script() is { } ext) list.Add(ext);
+            }
+            catch (Exception ex) { ChromeExtensions.Log("Scripts de page : " + ex); }
             return list;
         };
         Action refreshExtensionScripts = () => Dispatcher.BeginInvoke(new Action(async () =>

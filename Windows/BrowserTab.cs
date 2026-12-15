@@ -594,6 +594,7 @@ public partial class BrowserTab
             if (await Engine.AddDocumentScriptAsync(client, script) is { } id) ids.Add(id);
         foreach (var t in IsolatedSetup(client)) if (await t is { } id) ids.Add(id);
         _extraScriptIds = ids;
+        ChromeExtensions.Log($"Onglet {ExtId} : {ids.Count} scripts de page installés");
     }
 
     // ───────── Monde isolé des extensions ─────────

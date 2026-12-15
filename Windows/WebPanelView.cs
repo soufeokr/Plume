@@ -66,7 +66,8 @@ public sealed class WebPanelView : Grid
             try
             {
                 _devTools = view.GetDevToolsClient();
-                var pending = new List<Task>();
+                // Sans le domaine Page, les scripts de début de page ne tourneraient jamais
+                var pending = new List<Task> { Engine.EnablePageAsync(_devTools) };
                 Task<string?>? yt = null;
                 if (youTubeAdBlock && YouTubeAdBlock.Script() is { Length: > 0 } ytScript) pending.Add(yt = Engine.AddDocumentScriptAsync(_devTools, ytScript));
                 if (documentScript != null) pending.Add(Engine.AddDocumentScriptAsync(_devTools, documentScript));

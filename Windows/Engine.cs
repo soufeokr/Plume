@@ -186,6 +186,21 @@ public static class Engine
         return count;
     }
 
+    /// <summary>
+    /// Active le domaine Page de la session DevTools. Sans lui, Chromium garde les scripts de
+    /// Page.addScriptToEvaluateOnNewDocument mais ne les lance jamais (ni dans la page, ni dans les mondes isolés).
+    /// À envoyer sur chaque nouveau client DevTools, avant le premier chargement.
+    /// </summary>
+    public static async Task EnablePageAsync(CefSharp.DevTools.DevToolsClient client)
+    {
+        try
+        {
+            var r = await client.ExecuteDevToolsMethodAsync("Page.enable");
+            if (!r.Success) ChromeExtensions.Log("Page.enable refusé : " + r.ResponseAsJsonString);
+        }
+        catch (Exception ex) { ChromeExtensions.Log("Page.enable en échec : " + ex.Message); }
+    }
+
     /// <summary>Ajoute un script exécuté au tout début de chaque page (avant les scripts du site). Renvoie son identifiant.</summary>
     public static async Task<string?> AddDocumentScriptAsync(CefSharp.DevTools.DevToolsClient client, string source, string? worldName = null)
     {

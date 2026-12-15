@@ -371,7 +371,8 @@ public static class ExtensionHost
 
     /// <summary>Message d'une page (onglet, arrière-plan, popup). Appelé sur le fil du moteur.</summary>
     /// <summary>Journal détaillé des appels d'extension : actif si le fichier Plume\\ext-trace.txt existe.</summary>
-    static readonly bool TraceOn = File.Exists(Path.Combine(Settings.Folder, "ext-trace.txt"));
+    static readonly bool TraceOn = File.Exists(Path.Combine(Settings.Folder, "ext-trace.txt")) &&
+        File.ReadAllText(Path.Combine(Settings.Folder, "ext-trace.txt")).Contains("on", StringComparison.OrdinalIgnoreCase);
     static string Trunc(string s, int n) => s.Length <= n ? s : s[..n] + "…";
 
     // ───────── Mondes isolés des scripts de contenu ─────────

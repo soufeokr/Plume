@@ -588,6 +588,7 @@ public partial class BrowserTab
     {
         var client = DevTools();
         if (client == null || ExtraScripts == null) return;
+        await EnsurePageEnabled(client);
         foreach (var id in _extraScriptIds) await Engine.RemoveDocumentScriptAsync(client, id);
         var ids = new List<string>();
         foreach (var script in ExtraScripts(this))
@@ -606,6 +607,16 @@ public partial class BrowserTab
     public static Func<List<(string World, string Source)>>? IsolatedScripts;
     DevToolsClient? _isoClient;
     readonly HashSet<string> _isoBindings = new();
+
+    DevToolsClient? _pageClient;
+
+    /// <summary>Domaine Page activé une fois par client DevTools (indispensable aux scripts de début de page).</summary>
+    Task EnsurePageEnabled(DevToolsClient client)
+    {
+        if (ReferenceEquals(_pageClient, client)) return Task.CompletedTask;
+        _pageClient = client;
+        return Engine.EnablePageAsync(client);
+    }
 
     List<Task<string?>> IsolatedSetup(DevToolsClient client)
     {
@@ -755,7 +766,8 @@ public partial class BrowserTab
         {
             // Tout est envoyé d'un coup au moteur, puis attendu ensemble : la première page s'ouvre plus tôt
             // (avant, chaque réglage attendait la réponse du précédent).
-            var pending = new List<Task>();
+            // D'abord : sans le domaine Page, aucun script ajouté ci-dessous ne tournerait
+            var pending = new List<Task> { EnsurePageEnabled(client) };
             Task<string?>? youTube = null;
             if (YouTubeAdBlock.Script() is { Length: > 0 } yt) pending.Add(youTube = Engine.AddDocumentScriptAsync(client, yt));
             if (App.Settings.GlobalPrivacyControl) pending.Add(Engine.AddDocumentScriptAsync(client, Privacy.GpcScript));
@@ -1054,6 +1066,7 @@ public partial class BrowserTab
     {
         var client = DevTools();
         if (client == null) return;
+        await EnsurePageEnabled(client);
         if (_youTubeScriptId != null) await Engine.RemoveDocumentScriptAsync(client, _youTubeScriptId);
         _youTubeScriptId = YouTubeAdBlock.Script() is { Length: > 0 } yt ? await Engine.AddDocumentScriptAsync(client, yt) : null;
     }

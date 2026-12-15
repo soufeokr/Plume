@@ -108,7 +108,8 @@ public static class ChromeExtensions
             lock (LogLock)
             {
                 var file = Path.Combine(Settings.Folder, "ext-install.log");
-                if (File.Exists(file) && new FileInfo(file).Length > 512 * 1024) File.Delete(file);
+                // Trop gros : on garde l'ancien sous « .old » (le début de session reste lisible)
+                if (File.Exists(file) && new FileInfo(file).Length > 2 * 1024 * 1024) File.Move(file, file + ".old", true);
                 File.AppendAllText(file, $"{DateTime.Now:HH:mm:ss.fff} {line}{Environment.NewLine}");
             }
         }

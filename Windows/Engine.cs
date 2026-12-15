@@ -194,11 +194,11 @@ public static class Engine
             var p = new Dictionary<string, object> { ["source"] = source };
             if (worldName != null) p["worldName"] = worldName;
             var r = await client.ExecuteDevToolsMethodAsync("Page.addScriptToEvaluateOnNewDocument", p);
-            if (!r.Success) return null;
+            if (!r.Success) { ChromeExtensions.Log($"Script de page refusé ({source.Length} car.) : {r.ResponseAsJsonString}"); return null; }
             using var doc = System.Text.Json.JsonDocument.Parse(r.ResponseAsJsonString);
             return doc.RootElement.TryGetProperty("identifier", out var id) ? id.GetString() : null;
         }
-        catch { return null; }
+        catch (Exception ex) { ChromeExtensions.Log($"Script de page en échec ({source.Length} car.) : {ex.Message}"); return null; }
     }
 
     public static async Task RemoveDocumentScriptAsync(CefSharp.DevTools.DevToolsClient client, string identifier)

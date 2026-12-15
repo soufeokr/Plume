@@ -21,7 +21,7 @@ public static class NightMode
     /// <summary>Le script à lancer dans chaque page (vide si le moteur manque).</summary>
     public static string Script()
     {
-        if (Engine.Value.Length == 0) return "";
+        if (Engine.Value.Length == 0) { ChromeExtensions.Log("Mode sombre forcé : moteur Dark Reader introuvable"); return ""; }
         // Pas sur les pages de Plume (déjà sombres) ; un seul exemplaire par page ; le moteur ne s'expose pas à la page
         return "(function(){try{if(location.host===" + System.Text.Json.JsonSerializer.Serialize(BrowserTab.StartHost) +
                "||location.protocol==='chrome:'||location.protocol==='devtools:'||window.__plumeNight)return;" +

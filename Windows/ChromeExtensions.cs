@@ -558,11 +558,16 @@ public static class ChromeExtensions
         }
     }
 
-    /// <summary>Fonctions communes : correspondance d'adresse, styles, moment d'exécution, API chrome.* réduite.</summary>
+    /// <summary>
+    /// Fonctions communes : correspondance d'adresse, styles, moment d'exécution, API chrome.* réduite.
+    /// Les scripts de début de page tournent avant que &lt;html&gt; existe : __plumeRoot attend document.documentElement
+    /// (comme Chrome le fournit à ses scripts document_start), sans attendre le premier script du site.
+    /// </summary>
     const string Runtime = """
 function __plumeMatch(u,inc,exc){try{for(var i=0;i<exc.length;i++)if(new RegExp(exc[i]).test(u))return false;for(var j=0;j<inc.length;j++)if(new RegExp(inc[j]).test(u))return true;}catch(e){}return false;}
-function __plumeCss(t){try{var s=new CSSStyleSheet();s.replaceSync(t);var add=function(){document.adoptedStyleSheets=[].concat(document.adoptedStyleSheets,[s]);};if(document.documentElement)add();else document.addEventListener('readystatechange',add,{once:true});}catch(e){var st=document.createElement('style');st.textContent=t;(document.head||document.documentElement).appendChild(st);}}
-function __plumeRun(at,f){if(at==='document_start')return f();if(at==='document_end'){if(document.readyState!=='loading')f();else document.addEventListener('DOMContentLoaded',f,{once:true});return;}var idle=function(){setTimeout(f,0);};if(document.readyState==='complete')idle();else window.addEventListener('load',idle,{once:true});}
+function __plumeRoot(f){if(document.documentElement)return f();var o=new MutationObserver(function(){if(!document.documentElement)return;o.disconnect();f();});o.observe(document,{childList:true});}
+function __plumeCss(t){__plumeRoot(function(){try{var s=new CSSStyleSheet();s.replaceSync(t);document.adoptedStyleSheets=[].concat(document.adoptedStyleSheets,[s]);}catch(e){var st=document.createElement('style');st.textContent=t;(document.head||document.documentElement).appendChild(st);}});}
+function __plumeRun(at,f){if(at==='document_start')return __plumeRoot(f);if(at==='document_end'){if(document.readyState!=='loading')f();else document.addEventListener('DOMContentLoaded',f,{once:true});return;}var idle=function(){setTimeout(f,0);};if(document.readyState==='complete')idle();else window.addEventListener('load',idle,{once:true});}
 """;
 
     /// <summary>Motif d'adresse d'extension (« *://*.exemple.com/* », « &lt;all_urls&gt; ») → expression régulière.</summary>

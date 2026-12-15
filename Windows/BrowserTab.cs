@@ -578,7 +578,24 @@ public partial class BrowserTab
     }
 
     int _blockedPending, _blockedPosted;
+    // Identifiants des scripts de la fenêtre installés dans cet onglet. La liste est remplacée (jamais vidée) à chaque
+    // installation : un identifiant qui arrive pour une liste déjà remplacée est un script périmé, retiré aussitôt.
     List<string> _extraScriptIds = new();
+    readonly object _scriptIdsGate = new();
+
+    /// <summary>Ajoute l'identifiant à la liste quand le moteur répond, même tard ; retire le script si la liste a été remplacée entre-temps.</summary>
+    Task KeepScriptId(DevToolsClient client, Task<string?> added, List<string> owner) =>
+        added.ContinueWith(t =>
+        {
+            if (!t.IsCompletedSuccessfully || t.Result is not { } id) return;
+            bool stale;
+            lock (_scriptIdsGate)
+            {
+                stale = !ReferenceEquals(_extraScriptIds, owner);
+                if (!stale) owner.Add(id);
+            }
+            if (stale) _ = Engine.RemoveDocumentScriptAsync(client, id);
+        }, TaskScheduler.Default);
 
     /// <summary>
     /// Les scripts de la fenêtre ont changé (extension installée, activée ou coupée ; Video Popout) :
@@ -589,13 +606,18 @@ public partial class BrowserTab
         var client = DevTools();
         if (client == null || ExtraScripts == null) return;
         await EnsurePageEnabled(client);
-        foreach (var id in _extraScriptIds) await Engine.RemoveDocumentScriptAsync(client, id);
+        // Nouvelle liste d'abord : un identifiant en retard de l'installation précédente sera retiré par KeepScriptId
         var ids = new List<string>();
-        foreach (var script in ExtraScripts(this))
-            if (await Engine.AddDocumentScriptAsync(client, script) is { } id) ids.Add(id);
-        foreach (var t in IsolatedSetup(client)) if (await t is { } id) ids.Add(id);
-        _extraScriptIds = ids;
-        ChromeExtensions.Log($"Onglet {ExtId} : {ids.Count} scripts de page installés");
+        string[] old;
+        lock (_scriptIdsGate) { old = _extraScriptIds.ToArray(); _extraScriptIds = ids; }
+        foreach (var id in old) await Engine.RemoveDocumentScriptAsync(client, id);
+        var added = new List<Task<string?>>();
+        foreach (var script in ExtraScripts(this)) added.Add(Engine.AddDocumentScriptAsync(client, script));
+        added.AddRange(IsolatedSetup(client));
+        try { await Task.WhenAll(added.Select(t => KeepScriptId(client, t, ids))); } catch { }
+        int count;
+        lock (_scriptIdsGate) count = ids.Count;
+        ChromeExtensions.Log($"Onglet {ExtId} : {count} scripts de page installés");
     }
 
     // ───────── Monde isolé des extensions ─────────
@@ -771,19 +793,20 @@ public partial class BrowserTab
             Task<string?>? youTube = null;
             if (YouTubeAdBlock.Script() is { Length: > 0 } yt) pending.Add(youTube = Engine.AddDocumentScriptAsync(client, yt));
             if (App.Settings.GlobalPrivacyControl) pending.Add(Engine.AddDocumentScriptAsync(client, Privacy.GpcScript));
-            var extra = new List<Task<string?>>();
+            // Les identifiants sont gardés même s'ils arrivent après le délai ci-dessous (un Refresh doit pouvoir les retirer)
+            var ids = new List<string>();
+            lock (_scriptIdsGate) _extraScriptIds = ids;
             if (ExtraScripts != null)
-                foreach (var script in ExtraScripts(this)) { var t = Engine.AddDocumentScriptAsync(client, script); extra.Add(t); pending.Add(t); }
-            foreach (var t in IsolatedSetup(client)) { extra.Add(t); pending.Add(t); }
+                foreach (var script in ExtraScripts(this)) { var t = Engine.AddDocumentScriptAsync(client, script); _ = KeepScriptId(client, t, ids); pending.Add(t); }
+            foreach (var t in IsolatedSetup(client)) { _ = KeepScriptId(client, t, ids); pending.Add(t); }
             // Thème sombre demandé aux sites (prefers-color-scheme)
             pending.Add(DevToolsAsync("Emulation.setEmulatedMedia", new()
             {
                 ["features"] = new object[] { new Dictionary<string, object> { ["name"] = "prefers-color-scheme", ["value"] = App.Settings.DarkSites ? "dark" : "light" } },
             }));
-            // Jamais plus de 2 s : si le moteur ne répond pas à un réglage, la page s'ouvre quand même
+            // Jamais plus de 700 ms : si le moteur ne répond pas à un réglage, la page s'ouvre quand même
             try { await Task.WhenAny(Task.WhenAll(pending), Task.Delay(700)); } catch { }
             if (youTube is { IsCompletedSuccessfully: true }) _youTubeScriptId = youTube.Result;
-            _extraScriptIds = extra.Where(t => t.IsCompletedSuccessfully && t.Result != null).Select(t => t.Result!).ToList();
         }
         if (Browser != b) return;
         try { b.GetBrowserHost()?.SetAudioMuted(_muted); } catch { }

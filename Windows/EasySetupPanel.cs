@@ -654,8 +654,8 @@ public class EasySetupPanel : ScrollViewer
             s.ForceDarkAllSites = on;
             if (on) s.DarkSites = true;
             s.Save();
-            _host.ShowToast("Pages sombres forcées : au prochain démarrage de Plume.");
-        }, "Assombrit aussi les sites qui n'ont pas de version sombre (au prochain démarrage).", beta: true);
+            _host.ApplyPageScripts();
+        }, "Assombrit aussi les sites qui n'ont pas de version sombre (moteur de Dark Reader, comme Brave).");
         SwitchRow(stack, "Shaders", s.ShadersEnabled, on =>
         {
             s.ShadersEnabled = on;
@@ -961,8 +961,8 @@ public class EasySetupPanel : ScrollViewer
             App.Settings.ForceDarkAllSites = on;
             if (on) App.Settings.DarkSites = true;
             App.Settings.Save();
-            _host.ShowToast("Mode sombre forcé : il s'appliquera au prochain démarrage de Plume.");
-        }, "Assombrit aussi les sites qui n'ont pas de version sombre (au prochain démarrage).");
+            _host.ApplyPageScripts();
+        }, "Assombrit aussi les sites qui n'ont pas de version sombre (moteur de Dark Reader, comme Brave).");
 
         ToggleRow("Video Popout", App.Settings.VideoPopout, on => { App.Settings.VideoPopout = on; App.Settings.Save(); },
             "Bouton « Détacher la vidéo » sur les vidéos : la vidéo passe dans une fenêtre flottante, toujours au-dessus (nouvelles pages).");

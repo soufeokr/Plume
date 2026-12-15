@@ -28,6 +28,8 @@ public partial class MainWindow
         {
             var list = new List<string>();
             if (App.Settings.VideoPopout) list.Add(GxPage.VideoPopoutScript);
+            // Mode sombre forcé des pages (comme le Night Mode de Brave)
+            if (App.Settings.ForceDarkAllSites && NightMode.Script() is { Length: > 0 } night) list.Add(night);
             // Scripts et styles des extensions Chrome installées
             if (ChromeExtensions.Script() is { } ext) list.Add(ext);
             return list;
@@ -243,6 +245,16 @@ public partial class MainWindow
         if (_storeButton == null) return;
         _storeButton.Visibility = ChromeExtensions.StoreDownload(url) != null && !url.StartsWith("https://clients2") ? Visibility.Visible : Visibility.Collapsed;
     }
+    /// <summary>Un réglage des scripts de page a changé (mode sombre forcé…) : appliqué tout de suite, page active rechargée.</summary>
+    internal void ApplyPageScripts()
+    {
+        Dispatcher.BeginInvoke(new Action(async () =>
+        {
+            foreach (var tab in _tabs.ToList()) { try { await tab.RefreshExtraScriptsAsync(); } catch { } }
+            try { _active?.Reload(); } catch { }
+        }));
+    }
+
     internal void FocusActivePage() { if (_active != null) _active.FocusPage(); else Focus(); }
     internal Task GxOpenUrlTab(string url) => NewTab(url);
 

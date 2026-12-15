@@ -75,7 +75,7 @@ public static class Engine
         // Retour / suivant instantanés (page gardée en mémoire), défilement doux comme Chrome
         var features = "ParallelDownloading,BackForwardCache";
         cef.CefCommandLineArgs["enable-smooth-scrolling"] = "1";
-        if (s.ForceDarkAllSites) features += ",WebContentsForceDark";
+        // Mode sombre forcé : fait par Dark Reader dans les pages (NightMode), plus fidèle que l'inversion du moteur
         cef.CefCommandLineArgs["enable-features"] = features;
         var ok = Cef.Initialize(cef, performDependencyCheck: true, browserProcessHandler: new PlumeProcessHandler());
         // Comme dans Chrome, les pages d'extension (https://plume.local/ext/…) peuvent appeler les sites de leurs permissions

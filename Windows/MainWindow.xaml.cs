@@ -555,8 +555,9 @@ public partial class MainWindow : Window
     void ForceDarkItem_Click(object sender, RoutedEventArgs e)
     {
         App.Settings.ForceDarkAllSites = ForceDarkItem.IsChecked;
+        if (ForceDarkItem.IsChecked) App.Settings.DarkSites = true;
         App.Settings.Save();
-        MessageBox.Show("Ce réglage s'appliquera au prochain démarrage de Plume.", "Plume");
+        ApplyPageScripts();
     }
 
     SettingsWindow? _settingsWindow;

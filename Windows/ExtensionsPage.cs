@@ -64,7 +64,7 @@ public sealed class ExtensionsPage : Border
         sep.SetResourceReference(Border.BackgroundProperty, "Border");
         nav.Children.Add(sep);
         nav.Children.Add(NavItem("more", "\uE774", "Obtenir plus d'extensions", true,
-            () => _ = _main.GxOpenUrlTab("https://chromewebstore.google.com/category/extensions")));
+            () => _ = _main.GxOpenUrlTab("https://addons.opera.com/fr/extensions/")));
         var navCard = new Border
         {
             Width = 300, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,

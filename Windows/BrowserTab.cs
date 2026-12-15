@@ -266,10 +266,13 @@ public partial class BrowserTab
             // Échoue sans risque si l'onglet joue du son ou n'est pas encore chargé.
             try
             {
+                // Mise en veille douce (page cachée pour le moteur : plus d'affichage, minuteries ralenties).
+                // Le gel complet (« frozen ») laissait parfois la page figée au retour : plus de saisie possible.
                 if (Browser != null && !_active && !_playing)
                 {
                     _frozen = true;
-                    await DevToolsAsync("Page.setWebLifecycleState", new() { ["state"] = "frozen" });
+                    Browser.GetBrowserHost()?.WasHidden(true);
+                    await Task.CompletedTask;
                 }
             }
             catch { }
@@ -469,7 +472,8 @@ public partial class BrowserTab
     async Task WakeAsync(bool frozen)
     {
         if (Browser?.IsBrowserInitialized != true) return;
-        if (frozen) { try { await DevToolsAsync("Page.setWebLifecycleState", new() { ["state"] = "active" }); } catch { } }
+        // Toujours rendre la page active (au cas où elle aurait été gelée), même si Plume ne l'a pas notée gelée
+        try { await DevToolsAsync("Page.setWebLifecycleState", new() { ["state"] = "active" }); } catch { }
         Repaint();
         await Task.Delay(120);
         if (_active) Repaint();

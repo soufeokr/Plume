@@ -483,7 +483,7 @@ public class SettingsWindow : Border
                 ArrowRow("Web modding", null, () => ShowPage("webmodding")),
                 ArrowRow("Panic button", null, () => ShowPage("panic")),
                 BrowserTab.Horizontal ? Row("Afficher la barre latérale", null, Switch(s.ShowSidebar, on => { s.ShowSidebar = on; s.Save(); _main.ApplyTabLayout(); })) : null,
-                Row("Forcer les pages sombres", "Au prochain démarrage de Plume.", Switch(s.ForceDarkAllSites, on => { s.ForceDarkAllSites = on; if (on) s.DarkSites = true; s.Save(); _main.ForceDarkItem.IsChecked = on; }))));
+                Row("Forcer les pages sombres", "Assombrit tous les sites (moteur de Dark Reader, comme Brave).", Switch(s.ForceDarkAllSites, on => { s.ForceDarkAllSites = on; if (on) s.DarkSites = true; s.Save(); _main.ForceDarkItem.IsChecked = on; _main.ApplyPageScripts(); }))));
 
         SubPage("fonctionnalites", "sons", "Sons du navigateur", () =>
         {

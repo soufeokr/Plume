@@ -393,7 +393,12 @@ public static class ExtensionHost
                 // L'adresse réelle du cadre doit figurer dans externally_connectable de l'extension
                 bool allowed = ext != null && ext.ExternalMatches.Select(ChromeExtensions.PatternRegex).Any(r => r != null && Regex.IsMatch(frameUrl, r));
                 var me = new Endpoint(source, frame, extId, "external", tab);
-                if (TraceOn) ChromeExtensions.Log($"externe [{extId}] depuis {frameUrl} : {(allowed ? "accepté" : "refusé")} {Trunc(text, 200)}");
+                // Journal : le type du message seulement (un « fork » de Proton transporte la clé du compte)
+                if (TraceOn)
+                {
+                    string kind = m.TryGetProperty("msg", out var km) && km.ValueKind == JsonValueKind.Object && km.TryGetProperty("type", out var kt) && kt.ValueKind == JsonValueKind.String ? kt.GetString() ?? "?" : "?";
+                    ChromeExtensions.Log($"externe [{extId}] depuis {frameUrl} : {(allowed ? "accepté" : "refusé")} type={kind}");
+                }
                 if (!allowed) { me.Send(new { k = "res", cb, error = "Could not establish connection. Receiving end does not exist." }); return; }
                 var targets = ExtensionPages(extId).ToArray();
                 if (targets.Length == 0) { me.Send(new { k = "res", cb, error = "Could not establish connection. Receiving end does not exist." }); return; }
@@ -510,7 +515,8 @@ public static class ExtensionHost
         long cb = m.TryGetProperty("cb", out var c) && c.TryGetInt64(out var cv) ? cv : 0;
         var me = new Endpoint(source, frame, extId, ctx, tab, isoContext);
 
-        if (TraceOn) ChromeExtensions.Log($"op [{extId} {ctx}{(isoContext != 0 ? " iso" + isoContext : "")}] {op} {Trunc(text, 300)}");
+        // Jamais le contenu des messages (mots de passe saisis, clés…) : seulement l'opération
+        if (TraceOn) ChromeExtensions.Log($"op [{extId} {ctx}{(isoContext != 0 ? " iso" + isoContext : "")}] {op}");
         void Ok(object? value) => me.Send(new { k = "res", cb, value });
         void Err(string error) => me.Send(new { k = "res", cb, error });
         JsonElement Arg(int i) => i < args.Length ? args[i] : default;

@@ -101,6 +101,7 @@ public static class ChromeExtensions
 
     static readonly HashSet<string> Installing = new();
     static readonly object LogLock = new();
+    static bool _logChecked;
 
     /// <summary>Journal des installations (Plume\ext-install.log) : écrit ligne par ligne, lisible même après un plantage.</summary>
     public static void Log(string line)
@@ -110,6 +111,13 @@ public static class ChromeExtensions
             lock (LogLock)
             {
                 var file = Path.Combine(Settings.Folder, "ext-install.log");
+                // Anciennes versions : la trace pouvait contenir des mots de passe saisis → journaux effacés une fois
+                if (!_logChecked)
+                {
+                    _logChecked = true;
+                    foreach (var f in new[] { file, file + ".old" })
+                        try { if (File.Exists(f) && File.ReadAllText(f).Contains("FORM_ENTRY", StringComparison.Ordinal)) File.Delete(f); } catch { }
+                }
                 // Trop gros : on garde l'ancien sous « .old » (le début de session reste lisible)
                 if (File.Exists(file) && new FileInfo(file).Length > 2 * 1024 * 1024) File.Move(file, file + ".old", true);
                 File.AppendAllText(file, $"{DateTime.Now:HH:mm:ss.fff} {line}{Environment.NewLine}");
@@ -531,19 +539,48 @@ public static class ChromeExtensions
         var list = enabled.Where(e => e.ExternalMatches.Length > 0)
             .Select(e => "[" + Json(e.Id) + ",[" + string.Join(',', e.ExternalMatches.Select(PatternToRegex).Where(r => r != null).Select(r => Json(r!))) + "]]").ToList();
         if (list.Count == 0) return;
-        sb.Append("(function(){try{var X=[").Append(string.Join(',', list)).Append("];")
-          .Append("var hit=X.filter(function(x){return x[1].some(function(r){try{return new RegExp(r).test(href);}catch(e){return false;}});});if(!hit.length)return;")
-          .Append("var CS=window.CefSharp||window.cefSharp,post=CS&&(CS.PostMessage||CS.postMessage);if(!post)return;post=post.bind(CS);")
-          .Append("var pend={},seq=Math.floor(Math.random()*1e9);")
-          .Append("Object.defineProperty(window,").Append(Json("__pxd_" + ExtensionHost.DispatchName)).Append(",{value:function(s){var o=JSON.parse(s);if(o&&o.k==='res'){var p=pend[o.cb];if(!p)return;delete pend[o.cb];if(o.error)p[1](new Error(o.error));else p[0](o.value);}}});")
-          .Append("var rt={sendMessage:function(id,msg,opt,cb){if(typeof opt==='function'){cb=opt;opt=null;}if(typeof msg==='function'){cb=msg;msg=undefined;}")
-          .Append("var ok=hit.some(function(x){return x[0]===id;});")
-          .Append("var pr=new Promise(function(res,rej){if(!ok){rej(new Error('Could not establish connection. Receiving end does not exist.'));return;}var c=++seq;pend[c]=[res,rej];post(JSON.stringify({p:'plxext',ext:id,msg:msg===undefined?null:msg,cb:c}));});")
-          .Append("if(typeof cb==='function'){pr.then(function(v){cb(v);},function(e){rt.lastError={message:e.message};try{cb();}finally{rt.lastError=undefined;}});return;}return pr;},")
-          .Append("connect:function(){throw new Error('runtime.connect depuis une page web : non pris en charge par Plume');}};")
-          .Append("if(!window.chrome)window.chrome={};if(!window.chrome.runtime||!window.chrome.runtime.sendMessage)window.chrome.runtime=rt;")
-          .Append("}catch(e){}})();");
+        sb.Append(ExternalShim.Replace("__LIST__", string.Join(',', list)).Replace("__DNAME__", Json("__pxd_" + ExtensionHost.DispatchName)));
     }
+
+    /// <summary>
+    /// chrome.runtime.sendMessage des sites autorisés (voir AppendExternal). Proton (compte → Pass) appelle
+    /// sendMessage(id, msg, rappel) pour chaque identifiant connu de Pass et, si chrome.runtime.sendMessage n'existe pas,
+    /// se rabat sur window.postMessage que personne n'écoute : 15 s d'attente puis « Une erreur s'est produite ».
+    /// D'où : pont de CefSharp lu à chaque appel (il peut manquer au tout début de la page), installation forcée même si
+    /// le moteur a déjà un chrome.runtime (le sien ne connaît pas les extensions de Plume), et vérifiée.
+    /// </summary>
+    const string ExternalShim = """
+(function(){try{
+var X=[__LIST__],D=Object.defineProperty;
+var hit=X.filter(function(x){return x[1].some(function(r){try{return new RegExp(r).test(href);}catch(e){return false;}});});if(!hit.length)return;
+var pend={},seq=Math.floor(Math.random()*1e9);
+function bridge(){var CS=window.CefSharp||window.cefSharp,p=CS&&(CS.PostMessage||CS.postMessage);return typeof p==='function'?p.bind(CS):null;}
+try{D(window,__DNAME__,{value:function(s){var o=typeof s==='string'?JSON.parse(s):s;if(o&&o.k==='res'){var p=pend[o.cb];if(!p)return;delete pend[o.cb];if(o.error)p[1](new Error(o.error));else p[0](o.value);}}});}catch(e){}
+var NOCONN='Could not establish connection. Receiving end does not exist.';
+var rt={id:undefined,lastError:undefined};
+rt.sendMessage=function(id,msg,opt,cb){
+ var a=[].slice.call(arguments);cb=typeof a[a.length-1]==='function'?a.pop():null;id=a[0];msg=a[1];
+ var ok=typeof id==='string'&&hit.some(function(x){return x[0]===id;});
+ var pr=new Promise(function(res,rej){
+  if(!ok){rej(new Error(NOCONN));return;}
+  var post=bridge();if(!post){rej(new Error(NOCONN));return;}
+  var c=++seq;pend[c]=[res,rej];
+  try{post(JSON.stringify({p:'plxext',ext:id,msg:msg===undefined?null:msg,cb:c}));}catch(e){delete pend[c];rej(new Error(NOCONN));}
+ });
+ if(cb){pr.then(function(v){cb(v);},function(e){rt.lastError={message:String(e&&e.message||e)};try{cb();}finally{rt.lastError=undefined;}});return;}
+ return pr;
+};
+rt.connect=function(){throw new Error('runtime.connect depuis une page web : non pris en charge par Plume');};
+function setChrome(v){try{D(window,'chrome',{value:v,configurable:true,writable:true,enumerable:true});}catch(e){try{window.chrome=v;}catch(e2){}}}
+var ch=window.chrome;
+if(!ch||(typeof ch!=='object'&&typeof ch!=='function')){ch={};setChrome(ch);}
+try{D(ch,'runtime',{value:rt,configurable:true,writable:true,enumerable:true});}catch(e){try{ch.runtime=rt;}catch(e2){}}
+if(!window.chrome||!window.chrome.runtime||window.chrome.runtime.sendMessage!==rt.sendMessage){
+ var c2={};try{for(var k in ch)if(k!=='runtime')c2[k]=ch[k];}catch(e){}c2.runtime=rt;setChrome(c2);
+}
+if(!window.chrome||!window.chrome.runtime||window.chrome.runtime.sendMessage!==rt.sendMessage)console.warn('[Plume] chrome.runtime.sendMessage non installé pour '+location.host);
+}catch(e){try{console.warn('[Plume] externally_connectable',e);}catch(e2){}}})();
+""";
 
     public static string BaseUrl(ChromeExtension ext) => $"https://{BrowserTab.StartHost}/ext/{Uri.EscapeDataString(Path.GetFileName(ext.Folder))}/";
 

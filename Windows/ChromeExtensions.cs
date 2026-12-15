@@ -557,10 +557,12 @@ var pend={},seq=Math.floor(Math.random()*1e9);
 function bridge(){var CS=window.CefSharp||window.cefSharp,p=CS&&(CS.PostMessage||CS.postMessage);return typeof p==='function'?p.bind(CS):null;}
 try{D(window,__DNAME__,{value:function(s){var o=typeof s==='string'?JSON.parse(s):s;if(o&&o.k==='res'){var p=pend[o.cb];if(!p)return;delete pend[o.cb];if(o.error)p[1](new Error(o.error));else p[0](o.value);}}});}catch(e){}
 var NOCONN='Could not establish connection. Receiving end does not exist.';
+var dq=[];function diag(t){dq.push(String(t).slice(0,300));(function f(n){var post=bridge();if(!post){if(n<40)setTimeout(function(){f(n+1);},250);return;}while(dq.length){try{post(JSON.stringify({p:'plxext',diag:dq.shift()}));}catch(e){return;}}})(0);}
 var rt={id:undefined,lastError:undefined};
 rt.sendMessage=function(id,msg,opt,cb){
  var a=[].slice.call(arguments);cb=typeof a[a.length-1]==='function'?a.pop():null;id=a[0];msg=a[1];
  var ok=typeof id==='string'&&hit.some(function(x){return x[0]===id;});
+ diag('appel sendMessage id='+id+' type='+(msg&&msg.type)+' connu='+ok+' pont='+!!bridge());
  var pr=new Promise(function(res,rej){
   if(!ok){rej(new Error(NOCONN));return;}
   var post=bridge();if(!post){rej(new Error(NOCONN));return;}
@@ -579,6 +581,8 @@ if(!window.chrome||!window.chrome.runtime||window.chrome.runtime.sendMessage!==r
  var c2={};try{for(var k in ch)if(k!=='runtime')c2[k]=ch[k];}catch(e){}c2.runtime=rt;setChrome(c2);
 }
 if(!window.chrome||!window.chrome.runtime||window.chrome.runtime.sendMessage!==rt.sendMessage)console.warn('[Plume] chrome.runtime.sendMessage non installé pour '+location.host);
+diag('installé sur '+location.href.split('?')[0]+' ok='+!!(window.chrome&&window.chrome.runtime&&window.chrome.runtime.sendMessage===rt.sendMessage)+' browser='+typeof window.browser+' cadre='+(window===window.top?'principal':'iframe')+' natif='+(ch!==window.chrome));
+if(typeof window.browser==='object'&&window.browser&&window.browser!==window.chrome){try{D(window,'browser',{value:undefined,configurable:true,writable:true});}catch(e){}diag('window.browser retiré');}
 }catch(e){try{console.warn('[Plume] externally_connectable',e);}catch(e2){}}})();
 """;
 

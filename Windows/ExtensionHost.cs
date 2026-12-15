@@ -387,6 +387,7 @@ public static class ExtensionHost
             {
                 using var doc = JsonDocument.Parse(text);
                 var m = doc.RootElement;
+                if (m.TryGetProperty("diag", out var dg)) { ChromeExtensions.Log($"externe (page {frameUrl.Split('?')[0]}) : {dg.GetString()}"); return; }
                 var extId = m.GetProperty("ext").GetString() ?? "";
                 var ext = ChromeExtensions.Installed.FirstOrDefault(e => e.Enabled && e.Id == extId);
                 long cb = m.TryGetProperty("cb", out var c) && c.TryGetInt64(out var cv) ? cv : 0;
@@ -470,7 +471,12 @@ public static class ExtensionHost
 
     public static void Receive(ChromiumWebBrowser source, IFrame? frame, object? message, BrowserTab? tab, string? ownerExt = null)
     {
-        if (message is string ext && tab != null && ext.StartsWith("{\"p\":\"plxext\"", StringComparison.Ordinal)) { ReceiveExternal(source, frame, ext, tab); return; }
+        if (message is string ext && ext.StartsWith("{\"p\":\"plxext\"", StringComparison.Ordinal))
+        {
+            if (tab != null) ReceiveExternal(source, frame, ext, tab);
+            else if (TraceOn) ChromeExtensions.Log("externe ignoré : message hors onglet (" + (ownerExt ?? "?") + ")");
+            return;
+        }
         if (message is not string text || !text.Contains(Token)) return;
         // Adresse réelle du cadre qui parle, lue tout de suite (le cadre peut disparaître) : elle décide des droits
         string frameUrl = "";

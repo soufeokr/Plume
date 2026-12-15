@@ -62,7 +62,7 @@ var __plx = (function(){
    if (o.k === 'msg') {
     var done = false, async = false;
     var respond = function (v) { if (done) return; done = true; call(o.ext, r.ctx, 'reply', [o.reply, v === undefined ? null : v, false]); };
-    var ls = (r.ev['runtime.onMessage'] || []).slice();
+    var ls = (r.ev[o.external ? 'runtime.onMessageExternal' : 'runtime.onMessage'] || []).slice();
     for (var i = 0; i < ls.length; i++) {
      try { var res = ls[i](o.msg, o.sender, respond); if (res === true) async = true; else if (res && typeof res.then === 'function') { async = true; res.then(respond, function () { respond(); }); } }
      catch (e) { console.error('[Plume extension]', e); }

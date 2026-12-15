@@ -375,6 +375,35 @@ public static class ExtensionHost
         File.ReadAllText(Path.Combine(Settings.Folder, "ext-trace.txt")).Contains("on", StringComparison.OrdinalIgnoreCase);
     static string Trunc(string s, int n) => s.Length <= n ? s : s[..n] + "…";
 
+    // ───────── Sites autorisés à parler à une extension (externally_connectable) ─────────
+
+    static void ReceiveExternal(ChromiumWebBrowser source, IFrame? frame, string text, BrowserTab tab)
+    {
+        string frameUrl = "";
+        try { if (frame is { IsValid: true }) frameUrl = frame.Url ?? ""; } catch { }
+        Engine.OnUi(() =>
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(text);
+                var m = doc.RootElement;
+                var extId = m.GetProperty("ext").GetString() ?? "";
+                var ext = ChromeExtensions.Installed.FirstOrDefault(e => e.Enabled && e.Id == extId);
+                long cb = m.TryGetProperty("cb", out var c) && c.TryGetInt64(out var cv) ? cv : 0;
+                // L'adresse réelle du cadre doit figurer dans externally_connectable de l'extension
+                bool allowed = ext != null && ext.ExternalMatches.Select(ChromeExtensions.PatternRegex).Any(r => r != null && Regex.IsMatch(frameUrl, r));
+                var me = new Endpoint(source, frame, extId, "external", tab);
+                if (TraceOn) ChromeExtensions.Log($"externe [{extId}] depuis {frameUrl} : {(allowed ? "accepté" : "refusé")} {Trunc(text, 200)}");
+                if (!allowed) { me.Send(new { k = "res", cb, error = "Could not establish connection. Receiving end does not exist." }); return; }
+                var targets = ExtensionPages(extId).ToArray();
+                if (targets.Length == 0) { me.Send(new { k = "res", cb, error = "Could not establish connection. Receiving end does not exist." }); return; }
+                var sender = new { url = frameUrl, origin = Origin(frameUrl), tab = TabInfo(tab), frameId = 0 };
+                Ask(me, cb, targets, m.TryGetProperty("msg", out var msg) ? msg.Clone() : default, sender, external: true);
+            }
+            catch { }
+        });
+    }
+
     // ───────── Mondes isolés des scripts de contenu ─────────
 
     /// <summary>Contextes (mondes isolés) où tournent les scripts d'une extension, par onglet.</summary>
@@ -436,6 +465,7 @@ public static class ExtensionHost
 
     public static void Receive(ChromiumWebBrowser source, IFrame? frame, object? message, BrowserTab? tab, string? ownerExt = null)
     {
+        if (message is string ext && tab != null && ext.StartsWith("{\"p\":\"plxext\"", StringComparison.Ordinal)) { ReceiveExternal(source, frame, ext, tab); return; }
         if (message is not string text || !text.Contains(Token)) return;
         // Adresse réelle du cadre qui parle, lue tout de suite (le cadre peut disparaître) : elle décide des droits
         string frameUrl = "";
@@ -736,11 +766,11 @@ public static class ExtensionHost
         Ask(me, cb, targets, msg, SenderOf(me, ext));
     }
 
-    static void Ask(Endpoint asker, long cb, Endpoint[] targets, JsonElement msg, object sender)
+    static void Ask(Endpoint asker, long cb, Endpoint[] targets, JsonElement msg, object sender, bool external = false)
     {
         var key = "r" + Interlocked.Increment(ref _seq);
         Replies[key] = new PendingReply { Asker = asker, Callback = cb, Targets = targets, Remaining = targets.Length };
-        foreach (var t in targets) t.Send(new { k = "msg", ext = t.Ext, msg, sender, reply = key });
+        foreach (var t in targets) t.Send(new { k = "msg", ext = t.Ext, msg, sender, reply = key, external });
         // Personne ne répond jamais (page fermée…) : on libère l'attente au bout de 5 minutes
         _ = Task.Delay(TimeSpan.FromMinutes(5)).ContinueWith(_ => Engine.OnUi(() =>
         {

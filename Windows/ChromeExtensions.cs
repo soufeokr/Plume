@@ -24,6 +24,8 @@ public sealed class ChromeExtension
     public string? Popup { get; init; }
     /// <summary>Panneau latéral : side_panel.default_path (Chrome) ou sidebar_action.default_panel (Opera).</summary>
     public string? SidePanel { get; init; }
+    /// <summary>Sites qui peuvent parler à l'extension (externally_connectable.matches).</summary>
+    public string[] ExternalMatches { get; init; } = Array.Empty<string>();
     public string? Options { get; init; }
     /// <summary>manifest.json tel quel (rendu par chrome.runtime.getManifest()).</summary>
     public string ManifestJson { get; init; } = "{}";
@@ -201,6 +203,9 @@ public static class ChromeExtensions
             Background = background,
             Popup = popup,
             SidePanel = sidePanel,
+            ExternalMatches = m.TryGetProperty("externally_connectable", out var ec) && ec.ValueKind == JsonValueKind.Object &&
+                              ec.TryGetProperty("matches", out var ecm) && ecm.ValueKind == JsonValueKind.Array
+                ? ecm.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToArray() : Array.Empty<string>(),
             Options = options,
             ManifestJson = m.GetRawText(),
             NeedsNetworkBlocking = perms.Contains("webRequestBlocking"),
@@ -436,6 +441,7 @@ public static class ChromeExtensions
         if (enabled.Count == 0) return null;
         var sb = new StringBuilder();
         sb.Append("(function(){if(window.__plumeExt)return;window.__plumeExt=1;var top=window===window.top,href=location.href;");
+        AppendExternal(sb, enabled);
         // Pages de Plume : rien, sauf les pages d'une extension (options…) ouvertes dans un onglet, qui reçoivent son chrome.*
         sb.Append("if(location.host===").Append(Json(BrowserTab.StartHost)).Append("){");
         sb.Append("var pages=[");
@@ -514,6 +520,29 @@ public static class ChromeExtensions
         var sb = new StringBuilder(32);
         for (int i = 0; i < 16; i++) { sb.Append((char)('a' + (hash[i] >> 4))); sb.Append((char)('a' + (hash[i] & 15))); }
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// externally_connectable : les sites listés par une extension (ex. account.proton.me pour Proton Pass) reçoivent
+    /// chrome.runtime.sendMessage(idExtension, …), comme dans Chrome. Plume vérifie l'adresse réelle du cadre qui parle.
+    /// </summary>
+    static void AppendExternal(StringBuilder sb, List<ChromeExtension> enabled)
+    {
+        var list = enabled.Where(e => e.ExternalMatches.Length > 0)
+            .Select(e => "[" + Json(e.Id) + ",[" + string.Join(',', e.ExternalMatches.Select(PatternToRegex).Where(r => r != null).Select(r => Json(r!))) + "]]").ToList();
+        if (list.Count == 0) return;
+        sb.Append("(function(){try{var X=[").Append(string.Join(',', list)).Append("];")
+          .Append("var hit=X.filter(function(x){return x[1].some(function(r){try{return new RegExp(r).test(href);}catch(e){return false;}});});if(!hit.length)return;")
+          .Append("var CS=window.CefSharp||window.cefSharp,post=CS&&(CS.PostMessage||CS.postMessage);if(!post)return;post=post.bind(CS);")
+          .Append("var pend={},seq=Math.floor(Math.random()*1e9);")
+          .Append("Object.defineProperty(window,").Append(Json("__pxd_" + ExtensionHost.DispatchName)).Append(",{value:function(s){var o=JSON.parse(s);if(o&&o.k==='res'){var p=pend[o.cb];if(!p)return;delete pend[o.cb];if(o.error)p[1](new Error(o.error));else p[0](o.value);}}});")
+          .Append("var rt={sendMessage:function(id,msg,opt,cb){if(typeof opt==='function'){cb=opt;opt=null;}if(typeof msg==='function'){cb=msg;msg=undefined;}")
+          .Append("var ok=hit.some(function(x){return x[0]===id;});")
+          .Append("var pr=new Promise(function(res,rej){if(!ok){rej(new Error('Could not establish connection. Receiving end does not exist.'));return;}var c=++seq;pend[c]=[res,rej];post(JSON.stringify({p:'plxext',ext:id,msg:msg===undefined?null:msg,cb:c}));});")
+          .Append("if(typeof cb==='function'){pr.then(function(v){cb(v);},function(e){rt.lastError={message:e.message};try{cb();}finally{rt.lastError=undefined;}});return;}return pr;},")
+          .Append("connect:function(){throw new Error('runtime.connect depuis une page web : non pris en charge par Plume');}};")
+          .Append("if(!window.chrome)window.chrome={};if(!window.chrome.runtime||!window.chrome.runtime.sendMessage)window.chrome.runtime=rt;")
+          .Append("}catch(e){}})();");
     }
 
     public static string BaseUrl(ChromeExtension ext) => $"https://{BrowserTab.StartHost}/ext/{Uri.EscapeDataString(Path.GetFileName(ext.Folder))}/";

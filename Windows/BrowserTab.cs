@@ -755,9 +755,11 @@ public partial class BrowserTab
         b.FrameLoadEnd += (_, e) =>
         {
             if (!e.Frame.IsMain) return;
+            var loadedUrl = e.Url ?? "";
             Engine.OnUi(() =>
             {
                 _ = ApplyCosmeticAsync(b);
+                _ = ExtensionHost.ProbeExternalAsync(b, loadedUrl);
                 ApplyDefaultZoom();
                 PageReady?.Invoke(this);
             });

@@ -377,6 +377,21 @@ public static class ExtensionHost
 
     // ───────── Sites autorisés à parler à une extension (externally_connectable) ─────────
 
+    /// <summary>Diagnostic (trace active) : état du pont externally_connectable sur une page autorisée.</summary>
+    public static async Task ProbeExternalAsync(ChromiumWebBrowser b, string url)
+    {
+        try
+        {
+            if (!TraceOn || !url.StartsWith("https://", StringComparison.Ordinal)) return;
+            if (!ChromeExtensions.Installed.Any(e => e.Enabled && e.ExternalMatches.Select(ChromeExtensions.PatternRegex).Any(r => r != null && Regex.IsMatch(url, r)))) return;
+            var r = await b.EvaluateScriptAsync("(function(){try{var c=window.chrome,rt=c&&c.runtime;return JSON.stringify({plumeExt:typeof window.__plumeExt,cefsharp:typeof window.CefSharp,chrome:typeof c,runtime:typeof rt,sendMessage:rt&&rt.sendMessage?String(rt.sendMessage).slice(0,70):null,browser:typeof window.browser});}catch(e){return 'erreur '+e;}})()");
+            ChromeExtensions.Log($"sonde externe {url.Split('?')[0]} : {(r.Success ? r.Result : "échec " + r.Message)}");
+            var s = await b.EvaluateScriptAsync("JSON.stringify(Object.keys(window).filter(function(k){return /^__p|plume/i.test(k);}))");
+            ChromeExtensions.Log($"sonde externe globals : {(s.Success ? s.Result : s.Message)}");
+        }
+        catch (Exception ex) { ChromeExtensions.Log("sonde externe : " + ex.Message); }
+    }
+
     static void ReceiveExternal(ChromiumWebBrowser source, IFrame? frame, string text, BrowserTab tab)
     {
         string frameUrl = "";

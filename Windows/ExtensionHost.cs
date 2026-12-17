@@ -304,10 +304,14 @@ public static partial class ExtensionHost
         if (bg.Page != null) return PageUrl(ext, bg.Page);
         // Service worker MV3 ou scripts MV2 : une page qui les charge (l'API est injectée avant par le moteur)
         var sb = new StringBuilder("<!doctype html><html><head><meta charset=\"utf-8\">");
-        // La page prend l'adresse /_generated_background_page.html (voir ExtensionApi) : les adresses relatives restent celles de l'extension
-        sb.Append($"<base href=\"{System.Net.WebUtility.HtmlEncode(BaseUrl(ext))}\">");
-        if (bg.ServiceWorker is { } sw) sb.Append($"<script{(bg.Module ? " type=\"module\"" : "")} src=\"{System.Net.WebUtility.HtmlEncode(sw.TrimStart('/'))}\"></script>");
-        foreach (var sc in bg.Scripts) sb.Append($"<script src=\"{System.Net.WebUtility.HtmlEncode(sc.TrimStart('/'))}\"></script>");
+        // La page prend l'adresse /_generated_background_page.html (voir ExtensionApi) : les adresses relatives restent celles de l'extension.
+        // Service worker : elles partent de l'adresse du script, comme dans le vrai service worker (Dark Reader lit
+        // « ../config/dark-sites.config » depuis background/index.js ; depuis la racine, ce serait un 404).
+        var swPath = bg.ServiceWorker?.TrimStart('/');
+        var baseHref = swPath != null ? BaseUrl(ext) + string.Join('/', swPath.Split('/').Select(Uri.EscapeDataString)) : BaseUrl(ext);
+        sb.Append($"<base href=\"{System.Net.WebUtility.HtmlEncode(baseHref)}\">");
+        if (swPath != null) sb.Append($"<script{(bg.Module ? " type=\"module\"" : "")} src=\"{System.Net.WebUtility.HtmlEncode(baseHref)}\"></script>");
+        foreach (var sc in bg.Scripts) sb.Append($"<script src=\"{System.Net.WebUtility.HtmlEncode(BaseUrl(ext) + sc.TrimStart('/'))}\"></script>");
         sb.Append("</head><body></body></html>");
         File.WriteAllText(Path.Combine(ext.Folder, "__plume_background.html"), sb.ToString());
         return BaseUrl(ext) + "__plume_background.html";

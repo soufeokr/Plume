@@ -160,6 +160,20 @@ jobs:
           # Rapport complet aussi dans le journal du job (lisible sans télécharger l'artefact)
           if (Test-Path out/report.json) { Write-Output "===== report.json ====="; Get-Content out/report.json -Encoding utf8 }
 
+      - name: Débogage f3 (temporaire)
+        if: always()
+        shell: pwsh
+        run: |
+          function Show($key, $rel) { Get-ChildItem out/$key -Recurse -File -Filter (Split-Path $rel -Leaf) -ErrorAction SilentlyContinue | Where-Object { $_.FullName.Replace('\','/') -like "*$rel" } | Select-Object -First 1 | ForEach-Object { Write-Output "===== $key $rel ($($_.Length))"; Get-Content $_.FullName -Raw -Encoding utf8 } }
+          function Find($key, $pat) { Get-ChildItem out/$key -Recurse -File -Include *.js,*.html -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch 'profile\\(Cache|Code Cache|GPUCache)' } | Select-String -Pattern $pat -List | ForEach-Object { Write-Output "== $key [$pat] $($_.Path) : $($_.Line.Substring(0,[Math]::Min(300,$_.Line.Length)))" } }
+          Show acrobat 'browser/js/options-router.js'
+          Show acrobat 'browser/js/preference-page.html'
+          Show acrobat 'browser/js/options.html'
+          Find acrobat 'initDcLocalStorage'
+          Find acrobat 'GenAIWebpageEligibilityService\s*='
+          Find acrobat 'Deferred\s*='
+          foreach ($k in 'acrobat','shazam') { Get-ChildItem out/$k -Recurse -Filter ext-install.log | Select-Object -First 1 | ForEach-Object { Write-Output "===== $k ext-install.log"; Get-Content $_.FullName -Encoding utf8 | Where-Object { $_ -notmatch 'storage\.(set|remove|get)|menus\.update|alarms\.get|tabs\.query2' } | Select-Object -First 400 } }
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

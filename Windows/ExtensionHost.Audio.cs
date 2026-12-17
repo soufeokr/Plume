@@ -179,6 +179,9 @@ public static partial class ExtensionHost
             CefCaptures[key] = (extId, tab);
             if (owner != null) CaptureOwners[key] = owner;
             ChromeExtensions.Log($"tabCapture : capture du son de l'onglet {tab.ExtId} par {extId} ({(audio.Streaming ? "en cours" : "en attente du son")})");
+            // Chrome : la page qui capture a été ouverte par l'utilisateur (clic sur l'extension) et peut jouer du son.
+            // Sans activation, l'AudioContext que l'extension crée avec le flux (Shazam) resterait suspendu : rien n'est entendu.
+            if (owner != null) await ActivateAsync(owner);
             ok(new { key, rate = CapRate, tabId = tab.ExtId });
         }
         catch (Exception ex) { err(ex.Message); }

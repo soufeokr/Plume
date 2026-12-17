@@ -25,7 +25,7 @@ namespace Plume;
 /// Le pont : chaque partie appelle CefSharp.PostMessage avec un jeton tiré au hasard à chaque lancement (une page
 /// web ne peut donc pas se faire passer pour une extension), et reçoit les réponses par une fonction au nom secret.
 /// </summary>
-public static class ExtensionHost
+public static partial class ExtensionHost
 {
     public static readonly string Token = Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
     /// <summary>Nom (secret aussi, mais distinct du jeton) de la fonction qui reçoit les réponses dans les pages.</summary>

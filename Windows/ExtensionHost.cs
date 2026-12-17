@@ -76,7 +76,11 @@ public static partial class ExtensionHost
         html = html.TrimStart('\uFEFF');
         var doctype = Regex.Match(html, @"^\s*<!doctype[^>]*>", RegexOptions.IgnoreCase);
         var page = doctype.Success ? html[..doctype.Length] + inject + html[doctype.Length..] : inject + html;
-        return ResourceHandler.FromByteArray(Encoding.UTF8.GetBytes(page), "text/html");
+        var handler = new ResourceHandler("text/html", new MemoryStream(Encoding.UTF8.GetBytes(page)), true, "utf-8");
+        // Chrome ne bloque pas le contenu mixte dans une page chrome-extension:// (police « http://fonts.googleapis.com » de
+        // Google Traduction…). Ici la page est en https : ses ressources http passent en https au lieu d'être bloquées.
+        handler.Headers["Content-Security-Policy"] = "upgrade-insecure-requests";
+        return handler;
     }
 
     /// <summary>

@@ -178,7 +178,7 @@ jobs:
       - run: |
           mkdir x && cd x
           for id in kbfnbcaeplbcioakkpcpgfkobkghlhen aapbdbdomjkkjkaonfhkkikfgjllcleb jplgfhpmjnbigmhklmmbgecoobifkmpa; do
-            curl -sL -o $id.crx "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=140.0&acceptformat=crx2,crx3&x=id%3D$id%26uc"
+            curl -sSL -w '%{http_code} %{size_download}\n' -o $id.crx "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=154.0.7690.0&acceptformat=crx2,crx3&x=id%3D$id%26installsource%3Dondemand%26uc" || true
             mkdir $id; (cd $id && unzip -qo ../$id.crx 2>/dev/null; true); ls $id | head -30
           done
           cat > g.py <<'PY'
@@ -197,7 +197,7 @@ jobs:
           python3 g.py kbfnbcaeplbcioakkpcpgfkobkghlhen 'CSRFToken|csrf-token|oranonymous|Iterable client access token|cookies.get' 500 3
           python3 g.py aapbdbdomjkkjkaonfhkkikfgjllcleb 'fonts.googleapis|json+protobuf|Content-Type|SupportedLanguages' 300 3
           python3 g.py jplgfhpmjnbigmhklmmbgecoobifkmpa 'onAuthRequired|asyncBlocking' 600 3
-          cat jplgfhpmjnbigmhklmmbgecoobifkmpa/manifest.json aapbdbdomjkkjkaonfhkkikfgjllcleb/manifest.json kbfnbcaeplbcioakkpcpgfkobkghlhen/manifest.json
+          cat jplgfhpmjnbigmhklmmbgecoobifkmpa/manifest.json aapbdbdomjkkjkaonfhkkikfgjllcleb/manifest.json kbfnbcaeplbcioakkpcpgfkobkghlhen/manifest.json || true
 
   android:
     name: Android

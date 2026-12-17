@@ -65,7 +65,7 @@ public static class SelfTest
         new() { Key = "stylus", Name = "Stylus", Source = "clngdbkpkpeebahjckkjfobafhncgmne", Pages = new[] { Example } },
         new() { Key = "google-translate", Name = "Google Traduction", Source = "aapbdbdomjkkjkaonfhkkikfgjllcleb", Pages = new[] { "https://www.wikipedia.org/" } },
         new() { Key = "grammarly", Name = "Grammarly", Source = "kbfnbcaeplbcioakkpcpgfkobkghlhen", Pages = new[] { Example } },
-        new() { Key = "adblock-plus-opera", Name = "Adblock Plus (Opera)", Source = "opera:adblock-plus", Pages = new[] { Example }, Checks = new[] { "block-ads" }, Last = true, TimeoutSec = 300 },
+        new() { Key = "adblock-plus-opera", Name = "Adblock Plus (Opera)", Source = "opera:adblock-plus", Pages = new[] { Example }, Checks = new[] { "block-ads-easylist" }, Last = true, TimeoutSec = 300 },
     };
 
     /// <summary>Vérification propre à une extension : code JS (avec return) qui rend {ok, msg}, dans la page ou l'arrière-plan.</summary>
@@ -88,21 +88,13 @@ public static class SelfTest
               } catch (e) { r({ ok: false, msg: 'exception : ' + e }); }
             });
             """),
-        // Bloqueurs : requêtes vers des régies connues depuis la page (fetch et balise script), avec un contrôle réseau
-        ["block-ads"] = new("main", Example, """
-            var f = function (u) { return fetch(u, { mode: 'no-cors', cache: 'no-store' }).then(function () { return 'chargé'; }, function () { return 'bloqué'; }); };
-            var s = function (u) { return new Promise(function (r) { var el = document.createElement('script'); el.src = u; el.onload = function () { r('chargé'); }; el.onerror = function () { r('bloqué'); }; document.head.appendChild(el); setTimeout(function () { r('délai'); }, 8000); }); };
-            var ctl = await f('https://www.wikipedia.org/static/favicon/wikipedia.ico?' + Date.now());
-            var urls = ['https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js', 'https://www.google-analytics.com/analytics.js', 'https://securepubads.g.doubleclick.net/tag/js/gpt.js'];
-            var out = [], all = true;
-            for (var i = 0; i < urls.length; i++) {
-              var a = await f(urls[i] + '?t=' + Date.now()), b = await s(urls[i] + '?s=' + Date.now());
-              out.push(new URL(urls[i]).host + ' : fetch ' + a + ', script ' + b);
-              if (a !== 'bloqué') all = false;
-            }
-            if (ctl !== 'chargé') return { ok: false, msg: 'contrôle réseau en échec (' + ctl + ') : test non concluant. ' + out.join(' ; ') };
-            return { ok: all, msg: out.join(' ; ') };
-            """),
+        // Bloqueurs : requêtes vers des régies connues depuis la page (fetch et balise script), avec un contrôle réseau.
+        // Verdict final en C# (BlockVerdict) : une requête bloquée OU redirigée vers une ressource locale de l'extension
+        // (« surrogate » de uBlock Origin : adsbygoogle.js neutralisé…) compte comme neutralisée, comme dans Chrome.
+        ["block-ads"] = new("main", Example, BlockAdsJs),
+        // Listes par défaut d'Adblock Plus (EasyList, ABP, publicités acceptables) : seule la régie publicitaire est visée,
+        // Google Analytics (EasyPrivacy) et gpt.js (publicités acceptables) passent aussi dans Chrome
+        ["block-ads-easylist"] = new("main", Example, BlockAdsJs),
         // Dark Reader : fond de la page sombre
         ["dark-page"] = new("main", Example, """
             var pick = function (el) { if (!el) return null; var m = (getComputedStyle(el).backgroundColor.match(/[\d.]+/g) || []).map(Number); return m.length >= 3 && (m.length < 4 || m[3] > 0) ? m : null; };
@@ -116,26 +108,58 @@ public static class SelfTest
             }
             return { ok: L < 0.35, msg: 'fond rgb(' + c.slice(0, 3).join(',') + '), luminance ' + L.toFixed(2) + ', styles Dark Reader : ' + dr };
             """),
-        // Proton VPN : chrome.proxy dans l'arrière-plan (aller-retour des réglages, et effet réel sur le réseau)
+        // Proton VPN : chrome.proxy dans l'arrière-plan (aller-retour des réglages) et effet réel sur le réseau, par les deux
+        // chemins : fetch de l'arrière-plan (réseau des extensions, ExtensionCors) et image (réseau des pages, comme un onglet).
+        // Puis un proxy factice qui exige une authentification (407) : les identifiants viennent de webRequest.onAuthRequired.
         ["proxy"] = new("bg", null, """
             var p = chrome.proxy;
             if (!p || !p.settings || typeof p.settings.get !== 'function') return { ok: false, msg: 'chrome.proxy absent ou incomplet' };
             var call = function (fn, arg) { return new Promise(function (r) { var done = false; try { fn.call(p.settings, arg, function (x) { done = true; var le = chrome.runtime.lastError; r({ v: x, e: le && (le.message || String(le)) }); }); } catch (e) { r({ e: 'exception ' + e }); } setTimeout(function () { if (!done) r({ e: 'pas de réponse en 5 s' }); }, 5000); }); };
             var net = function () { return fetch('https://example.org/?' + Date.now(), { cache: 'no-store', mode: 'no-cors' }).then(function () { return 'chargé'; }, function () { return 'échec'; }); };
+            var img = function () { return new Promise(function (r) { var i = new Image(); i.onload = function () { r('chargé'); }; i.onerror = function () { r('échec'); }; i.src = 'https://www.wikipedia.org/static/favicon/wikipedia.ico?' + Date.now(); setTimeout(function () { r('délai'); }, 20000); }); };
+            var fixed = function (port) { return { value: { mode: 'fixed_servers', rules: { singleProxy: { scheme: 'http', host: '127.0.0.1', port: port }, bypassList: ['<local>'] } }, scope: 'regular' }; };
             var before = await call(p.settings.get, {});
-            var set = await call(p.settings.set, { value: { mode: 'fixed_servers', rules: { singleProxy: { scheme: 'http', host: '127.0.0.1', port: 9 }, bypassList: ['<local>'] } }, scope: 'regular' });
+            var set = await call(p.settings.set, fixed(9));
             var after = await call(p.settings.get, {});
-            var through = await net();
+            await new Promise(function (r) { setTimeout(r, 500); });
+            var through = await net(), throughImg = await img();
             await call(p.settings.clear, { scope: 'regular' });
-            var direct = await net();
+            await new Promise(function (r) { setTimeout(r, 500); });
+            var direct = await net(), directImg = await img();
             var roundTrip = !!(after.v && after.v.value && after.v.value.mode === 'fixed_servers');
-            var applied = through === 'échec' && direct === 'chargé';
-            var auth = !!(chrome.webRequest && chrome.webRequest.onAuthRequired && typeof chrome.webRequest.onAuthRequired.addListener === 'function');
-            return { ok: roundTrip && applied, msg: 'get avant = ' + String(JSON.stringify(before)).slice(0, 160) + ' ; set = ' + String(JSON.stringify(set)).slice(0, 100) +
-              ' ; get après = ' + String(JSON.stringify(after)).slice(0, 160) + ' ; réseau avec proxy factice : ' + through + ', après clear : ' + direct +
-              ' ; appliqué au réseau : ' + applied + ' ; webRequest.onAuthRequired : ' + auth };
+            var applied = through === 'échec' && throughImg === 'échec' && direct === 'chargé' && directImg === 'chargé';
+            var hasAuth = !!(chrome.webRequest && chrome.webRequest.onAuthRequired && typeof chrome.webRequest.onAuthRequired.addListener === 'function');
+            var authMsg = 'onAuthRequired absent', authOk = false;
+            if (hasAuth) {
+              var asked = 0;
+              var l = function (d, cb) { if (!d.isProxy || !d.challenger || d.challenger.port !== __AUTH_PORT__) { if (cb) cb({}); return {}; } asked++; var c = { authCredentials: { username: 'plume', password: 'selftest' } }; if (cb) cb(c); return c; };
+              chrome.webRequest.onAuthRequired.addListener(l, { urls: ['<all_urls>'] }, ['asyncBlocking']);
+              await call(p.settings.set, fixed(__AUTH_PORT__));
+              await new Promise(function (r) { setTimeout(r, 500); });
+              var aNet = await net(), aImg = await img();
+              await call(p.settings.clear, { scope: 'regular' });
+              chrome.webRequest.onAuthRequired.removeListener(l);
+              authOk = aNet === 'chargé' && aImg === 'chargé' && asked > 0;
+              authMsg = 'proxy à authentification : fetch ' + aNet + ', image ' + aImg + ', identifiants demandés ' + asked + ' fois';
+            }
+            return { ok: roundTrip && applied && authOk, msg: 'get avant = ' + String(JSON.stringify(before)).slice(0, 120) + ' ; set = ' + String(JSON.stringify(set)).slice(0, 80) +
+              ' ; get après = ' + String(JSON.stringify(after)).slice(0, 120) + ' ; proxy mort : fetch ' + through + ', image ' + throughImg + ' ; après clear : fetch ' + direct + ', image ' + directImg +
+              ' ; appliqué au réseau : ' + applied + ' ; ' + authMsg };
             """),
     };
+
+    const string BlockAdsJs = """
+        var f = function (u) { return fetch(u, { mode: 'no-cors', cache: 'no-store' }).then(function () { return 'chargé'; }, function () { return 'bloqué'; }); };
+        var s = function (u) { return new Promise(function (r) { var el = document.createElement('script'); el.src = u; el.onload = function () { r('chargé'); }; el.onerror = function () { r('bloqué'); }; document.head.appendChild(el); setTimeout(function () { r('délai'); }, 8000); }); };
+        var ctl = await f('https://www.wikipedia.org/static/favicon/wikipedia.ico?' + Date.now());
+        var urls = ['https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js', 'https://www.google-analytics.com/analytics.js', 'https://securepubads.g.doubleclick.net/tag/js/gpt.js'];
+        var hosts = [];
+        for (var i = 0; i < urls.length; i++) {
+          var a = await f(urls[i] + '?t=' + Date.now()), b = await s(urls[i] + '?s=' + Date.now());
+          hosts.push({ host: new URL(urls[i]).host, fetch: a, script: b });
+        }
+        return { ok: false, msg: 'verdict en C#', data: { control: ctl, hosts: hosts } };
+        """;
 
     /// <summary>Pages candidates quand la liste n'en donne pas : la première où l'extension a des scripts de contenu.</summary>
     static readonly string[] CandidatePages = { Example, "https://www.wikipedia.org/", YouTubeWatch };
@@ -540,6 +564,16 @@ public static class SelfTest
         {
             Step("vérification " + name);
             if (bg == null) { checkResults.Add(new JsonObject { ["name"] = name, ["ok"] = false, ["msg"] = "pas d'arrière-plan" }); continue; }
+            if (name == "proxy")
+            {
+                using var fake = AuthProxy.Start();
+                var res = await RunCheckAsync(bg, name, check.Js.Replace("__AUTH_PORT__", fake.Port.ToString()), null);
+                // Côté proxy : refus sans identifiants (407) puis tunnels ouverts avec les bons identifiants
+                res["msg"] = res["msg"] + $" ; proxy factice : {fake.Challenges} réponse(s) 407, {fake.Tunnels} tunnel(s) authentifié(s), {fake.BadCredentials} identifiant(s) faux";
+                if (fake.Tunnels == 0) res["ok"] = false;
+                checkResults.Add(res);
+                continue;
+            }
             checkResults.Add(await RunCheckAsync(bg, name, check.Js, null));
         }
         Set("checks", checkResults.DeepClone());
@@ -623,6 +657,7 @@ public static class SelfTest
         var world = ChromeExtensions.WorldName(ext);
         var errors = new List<string>();
         var contexts = new Dictionary<int, string>();
+        var netLog = new List<NetEvent>();
         BrowserTab? tab = null;
         CefSharp.DevTools.DevToolsClient? client = null;
         try
@@ -637,6 +672,7 @@ public static class SelfTest
                 {
                     try
                     {
+                        if (e.EventName.StartsWith("Network.", StringComparison.Ordinal)) { NoteNetwork(netLog, e.EventName, e.ParametersAsJsonString); return; }
                         if (e.EventName is not ("Runtime.executionContextCreated" or "Runtime.exceptionThrown" or "Runtime.consoleAPICalled")) return;
                         using var d = JsonDocument.Parse(e.ParametersAsJsonString);
                         var p = d.RootElement;
@@ -670,6 +706,8 @@ public static class SelfTest
                 };
                 var en = client.ExecuteDevToolsMethodAsync("Runtime.enable");
                 await Task.WhenAny(en, Task.Delay(5000));
+                var nen = client.ExecuteDevToolsMethodAsync("Network.enable");
+                await Task.WhenAny(nen, Task.Delay(5000));
             }
             catch (Exception ex) { rep["devtoolsError"] = ex.Message; }
 
@@ -704,7 +742,9 @@ public static class SelfTest
             foreach (var (name, check) in checks)
             {
                 Step($"vérification {name} ({url})");
-                checkResults.Add(await RunCheckAsync(tab.Browser!, name, check.Js, url));
+                var res = await RunCheckAsync(tab.Browser!, name, check.Js, url);
+                if (name.StartsWith("block-ads", StringComparison.Ordinal)) { await Task.Delay(1000); res = BlockVerdict(res, netLog, name == "block-ads-easylist" ? AdHostsEasyList : AdHostsAll); }
+                checkResults.Add(res);
             }
             await Task.Delay(500);
         }
@@ -729,7 +769,194 @@ public static class SelfTest
         var obj = r.Value as JsonObject;
         try { o["ok"] = obj?["ok"]?.GetValue<bool>() == true; } catch { o["ok"] = false; }
         o["msg"] = obj?["msg"]?.ToString() ?? r.Value?.ToJsonString() ?? "pas de résultat";
+        if (obj?["data"] is JsonNode data) o["data"] = data.DeepClone();
         return o;
+    }
+
+    // ───────── Réseau des pages de test (DevTools) : bloqué, redirigé vers une ressource locale, ou chargé ─────────
+
+    sealed class NetEvent
+    {
+        public required string Id;
+        public required string Url;
+        public bool Redirected;
+        public string? Failed;
+        public string? ResponseUrl;
+    }
+
+    static readonly string[] AdHostsAll = { "pagead2.googlesyndication.com", "www.google-analytics.com", "securepubads.g.doubleclick.net" };
+    static readonly string[] AdHostsEasyList = { "pagead2.googlesyndication.com" };
+
+    static void NoteNetwork(List<NetEvent> log, string name, string json)
+    {
+        try
+        {
+            using var d = JsonDocument.Parse(json);
+            var p = d.RootElement;
+            var id = p.TryGetProperty("requestId", out var ri) ? ri.GetString() ?? "" : "";
+            lock (log)
+            {
+                if (log.Count > 5000) return;
+                switch (name)
+                {
+                    case "Network.requestWillBeSent":
+                    {
+                        var url = p.GetProperty("request").GetProperty("url").GetString() ?? "";
+                        // Redirection (du serveur, ou d'une extension : DNR, webRequest) : nouvelle étape de la même requête
+                        log.Add(new NetEvent { Id = id, Url = url, Redirected = p.TryGetProperty("redirectResponse", out _) });
+                        break;
+                    }
+                    case "Network.responseReceived":
+                        foreach (var ev in log.Where(x => x.Id == id)) ev.ResponseUrl = p.GetProperty("response").GetProperty("url").GetString();
+                        break;
+                    case "Network.loadingFailed":
+                        foreach (var ev in log.Where(x => x.Id == id))
+                            ev.Failed = (p.TryGetProperty("errorText", out var et) ? et.GetString() : "") + (p.TryGetProperty("blockedReason", out var br) ? " " + br.GetString() : "");
+                        break;
+                }
+            }
+        }
+        catch { }
+    }
+
+    /// <summary>Adresse locale (ressource de l'extension, data:, about:) : la requête n'est pas partie vers le site visé.</summary>
+    static bool IsLocal(string? url) => url != null &&
+        (url.StartsWith("https://" + BrowserTab.StartHost + "/", StringComparison.OrdinalIgnoreCase) || url.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ||
+         url.StartsWith("about:", StringComparison.OrdinalIgnoreCase) || url.StartsWith("chrome-extension:", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Verdict des bloqueurs : par régie, « bloqué » (fetch et script en échec), « neutralisé » (toutes ses requêtes
+    /// redirigées vers une ressource locale, ou en échec, d'après DevTools) ou « chargé ». Le contrôle réseau doit passer.
+    /// </summary>
+    static JsonObject BlockVerdict(JsonObject res, List<NetEvent> log, string[] required)
+    {
+        if (res["data"] is not JsonObject data) return res;
+        var ctl = data["control"]?.ToString();
+        var parts = new List<string>();
+        bool all = true;
+        foreach (var h in (data["hosts"] as JsonArray ?? new JsonArray()).OfType<JsonObject>())
+        {
+            var host = h["host"]?.ToString() ?? "";
+            string fetch = h["fetch"]?.ToString() ?? "?", script = h["script"]?.ToString() ?? "?";
+            List<NetEvent[]> chains;
+            lock (log)
+                chains = log.GroupBy(e => e.Id).Select(g => g.ToArray())
+                    .Where(c => Uri.TryCreate(c[0].Url, UriKind.Absolute, out var u) && u.Host.Equals(host, StringComparison.OrdinalIgnoreCase)).ToList();
+            bool Neutral(NetEvent[] c) => c.Any(e => e.Failed != null) || c.Skip(1).Any(e => IsLocal(e.Url)) || c.Any(e => IsLocal(e.ResponseUrl));
+            string verdict = fetch == "bloqué" && script == "bloqué" ? "bloqué"
+                : chains.Count > 0 && chains.All(Neutral) ? "neutralisé"
+                : "chargé";
+            var local = chains.SelectMany(c => c.Skip(1).Select(e => e.Url).Append(c[^1].ResponseUrl)).FirstOrDefault(IsLocal);
+            parts.Add($"{host} : fetch {fetch}, script {script} → {verdict}" + (verdict == "neutralisé" && local != null ? $" (vers {Trunc(local, 120)})" : "") + $" [{chains.Count} requête(s) vues]");
+            if (required.Contains(host) && verdict == "chargé") all = false;
+        }
+        var msg = string.Join(" ; ", parts) + " ; exigé : " + string.Join(", ", required);
+        if (ctl != "chargé") { res["ok"] = false; res["msg"] = $"contrôle réseau en échec ({ctl}) : test non concluant. " + msg; }
+        else { res["ok"] = all; res["msg"] = msg; }
+        res.Remove("data");
+        return res;
+    }
+
+    /// <summary>
+    /// Proxy HTTP factice (127.0.0.1, port libre) qui exige une authentification Basic plume:selftest (407 sinon),
+    /// puis ouvre le tunnel CONNECT demandé : preuve que les identifiants de webRequest.onAuthRequired arrivent au proxy.
+    /// </summary>
+    sealed class AuthProxy : IDisposable
+    {
+        readonly System.Net.Sockets.TcpListener _listener;
+        readonly CancellationTokenSource _stop = new();
+        public int Port { get; }
+        public int Challenges, Tunnels, BadCredentials;
+        static readonly string Expected = Convert.ToBase64String(Encoding.ASCII.GetBytes("plume:selftest"));
+
+        AuthProxy()
+        {
+            _listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            _listener.Start();
+            Port = ((System.Net.IPEndPoint)_listener.LocalEndpoint).Port;
+            _ = Task.Run(AcceptLoop);
+        }
+
+        public static AuthProxy Start() => new();
+
+        async Task AcceptLoop()
+        {
+            while (!_stop.IsCancellationRequested)
+            {
+                System.Net.Sockets.TcpClient c;
+                try { c = await _listener.AcceptTcpClientAsync(_stop.Token); } catch { return; }
+                _ = Task.Run(() => Serve(c));
+            }
+        }
+
+        async Task Serve(System.Net.Sockets.TcpClient c)
+        {
+            using (c)
+            {
+                try
+                {
+                    var s = c.GetStream();
+                    // Plusieurs requêtes sur la même connexion (407 puis nouvel essai avec identifiants)
+                    while (true)
+                    {
+                        var head = await ReadHead(s);
+                        if (head == null) return;
+                        var lines = head.Split("\r\n");
+                        var first = lines[0].Split(' ');
+                        var auth = lines.Skip(1).FirstOrDefault(l => l.StartsWith("Proxy-Authorization:", StringComparison.OrdinalIgnoreCase));
+                        var given = auth?.Split(':', 2)[1].Trim() ?? "";
+                        if (given.Length == 0 || !given.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase) || given[6..].Trim() != Expected)
+                        {
+                            if (given.Length > 0) Interlocked.Increment(ref BadCredentials);
+                            Interlocked.Increment(ref Challenges);
+                            var deny = Encoding.ASCII.GetBytes("HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"plume-selftest\"\r\nContent-Length: 0\r\nProxy-Connection: keep-alive\r\n\r\n");
+                            await s.WriteAsync(deny);
+                            continue;
+                        }
+                        if (first.Length < 2 || !first[0].Equals("CONNECT", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var no = Encoding.ASCII.GetBytes("HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                            await s.WriteAsync(no);
+                            return;
+                        }
+                        var target = first[1];
+                        int colon = target.LastIndexOf(':');
+                        var host = colon > 0 ? target[..colon] : target;
+                        int port = colon > 0 && int.TryParse(target[(colon + 1)..], out var pt) ? pt : 443;
+                        using var up = new System.Net.Sockets.TcpClient();
+                        await up.ConnectAsync(host, port, _stop.Token);
+                        Interlocked.Increment(ref Tunnels);
+                        await s.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 Connection Established\r\n\r\n"));
+                        var us = up.GetStream();
+                        await Task.WhenAny(s.CopyToAsync(us, _stop.Token), us.CopyToAsync(s, _stop.Token));
+                        return;
+                    }
+                }
+                catch { }
+            }
+        }
+
+        static async Task<string?> ReadHead(System.Net.Sockets.NetworkStream s)
+        {
+            var buf = new List<byte>();
+            var one = new byte[1];
+            while (buf.Count < 16384)
+            {
+                int n = await s.ReadAsync(one);
+                if (n == 0) return null;
+                buf.Add(one[0]);
+                int k = buf.Count;
+                if (k >= 4 && buf[k - 4] == 13 && buf[k - 3] == 10 && buf[k - 2] == 13 && buf[k - 1] == 10)
+                    return Encoding.ASCII.GetString(buf.ToArray(), 0, k - 4);
+            }
+            return null;
+        }
+
+        public void Dispose()
+        {
+            _stop.Cancel();
+            try { _listener.Stop(); } catch { }
+        }
     }
 
     static int _errorCount;

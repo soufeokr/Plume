@@ -649,6 +649,7 @@ public partial class BrowserTab
             {
                 _isoClient = client;
                 _isoBindings.Clear();
+                HookFrames(client);
                 client.Runtime.BindingCalled += (_, e) => ExtensionHost.ReceiveIsolated(this, e.Name, e.Payload, e.ExecutionContextId);
                 client.Runtime.ExecutionContextDestroyed += (_, e) => Engine.OnUi(() => ExtensionHost.ContextGone(this, e.ExecutionContextId));
                 client.Runtime.ExecutionContextsCleared += (_, _) => Engine.OnUi(() => ExtensionHost.ContextsCleared(this));
@@ -743,6 +744,10 @@ public partial class BrowserTab
         };
         // Pont des extensions (scripts de page → arrière-plan, stockage, messages)
         b.JavascriptMessageReceived += (_, e) => ExtensionHost.Receive(b, e.Frame, e.Message, this);
+        // Filet de sécurité : scripts du monde de la page relancés si un document leur a échappé (voir BrowserTab.Frames.cs)
+        b.RenderProcessMessageHandler = new PageScriptsHandler();
+        // Nouvelle page dans le cadre principal : les ports de l'ancienne (site autorisé, page d'extension) se ferment
+        b.FrameLoadStart += (_, e) => { if (e.Frame.IsMain) Engine.OnUi(() => ExtensionHost.PageNavigated(this)); };
         b.LoadingStateChanged += (_, e) => Engine.OnUi(() =>
         {
             bool loading = e.IsLoading;
@@ -778,9 +783,13 @@ public partial class BrowserTab
             await PrepareAsync(b);
         };
 
+        _prepared = false;
         Browser = b;
         WebView.Children.Add(b);
     }
+
+    // Les scripts de Plume sont enregistrés auprès du moteur : la première adresse peut partir (voir PrepareAsync)
+    bool _prepared;
 
     /// <summary>Page prête : scripts de Plume installés avant tout chargement, puis l'adresse demandée.</summary>
     async Task PrepareAsync(ChromiumWebBrowser b)
@@ -806,8 +815,10 @@ public partial class BrowserTab
             {
                 ["features"] = new object[] { new Dictionary<string, object> { ["name"] = "prefers-color-scheme", ["value"] = App.Settings.DarkSites ? "dark" : "light" } },
             }));
-            // Jamais plus de 700 ms : si le moteur ne répond pas à un réglage, la page s'ouvre quand même
-            try { await Task.WhenAny(Task.WhenAll(pending), Task.Delay(700)); } catch { }
+            // La première page attend que le moteur ait enregistré les scripts : sinon elle part sans eux (pont
+            // externally_connectable, scripts MAIN, scripts de contenu). Au plus 5 s si le moteur ne répond pas.
+            var all = Task.WhenAll(pending);
+            try { if (await Task.WhenAny(all, Task.Delay(5000)) != all) ChromeExtensions.Log($"Onglet {ExtId} : scripts de page pas encore enregistrés après 5 s, la page part quand même"); } catch { }
             if (youTube is { IsCompletedSuccessfully: true }) _youTubeScriptId = youTube.Result;
         }
         if (Browser != b) return;
@@ -815,6 +826,8 @@ public partial class BrowserTab
         ApplyBackgroundMode();
         if (App.Settings.NetworkLimiter) await ApplyNetworkLimitAsync();
         if (_savedZoom is double zoom) { ZoomFactor = zoom; _savedZoom = null; }
+        if (Browser != b) return;
+        _prepared = true;
         var url = _startUrl ?? PendingUrl;
         _startUrl = null;
         if (url != null)
@@ -839,7 +852,8 @@ public partial class BrowserTab
             await Task.Delay(400);
             var b = Browser;
             if (b == null) { if (PendingUrl == null) return; continue; }
-            if (!b.IsBrowserInitialized) continue;
+            // Jamais avant que les scripts de page soient enregistrés : PrepareAsync chargera l'adresse lui-même
+            if (!b.IsBrowserInitialized || (!_prepared && i < 11)) continue;
             var address = b.Address;
             if (!string.IsNullOrEmpty(address) && address != "about:blank") return;
             if (i < 2) continue; // laisse d'abord le chargement normal se faire
@@ -1171,8 +1185,8 @@ public partial class BrowserTab
     public void Navigate(string url)
     {
         LeaveInternal();
-        // Moteur pas encore prêt : l'adresse attend (chargée dès que la page est prête)
-        if (Browser == null || !Browser.IsBrowserInitialized)
+        // Moteur pas encore prêt, ou scripts de page pas encore enregistrés : l'adresse attend (chargée dès que la page est prête)
+        if (Browser == null || !Browser.IsBrowserInitialized || !_prepared)
         {
             if (Browser != null) _startUrl = url;
             else PendingUrl = url;

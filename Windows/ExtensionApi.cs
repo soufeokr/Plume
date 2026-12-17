@@ -21,6 +21,7 @@ public static class ExtensionApi
     public const string Core = """
 var __plx = (function(){
  var TOKEN = "__TOKEN__", DNAME = '__pxd___DISPATCH__';
+ var CLOSED = 'The message port closed before a response was received.';
  var CS = window.CefSharp || window.cefSharp;
  // Monde isolé (scripts de contenu) : liaison secrète du moteur, invisible pour la page ; sinon le pont de CefSharp
  var IP = typeof __plxIsoPost === 'function' ? __plxIsoPost : null;
@@ -43,8 +44,8 @@ var __plx = (function(){
  }
  function makePort(ext, ctx, id, name, sender) {
   var r = R(ext), p = { name: name || '', sender: sender, _id: id,
-   postMessage: function (m) { call(ext, ctx, 'port.post', [id, m]); },
-   disconnect: function () { delete r.ports[id]; call(ext, ctx, 'port.close', [id]); } };
+   postMessage: function (m) { if (p._closed) throw new Error('Attempting to use a disconnected port object'); call(ext, ctx, 'port.post', [id, m === undefined ? null : m]); },
+   disconnect: function () { if (p._closed) return; p._closed = true; delete r.ports[id]; call(ext, ctx, 'port.close', [id]); } };
   p.onMessage = evt(ext, 'port.' + id + '.msg'); p.onDisconnect = evt(ext, 'port.' + id + '.close');
   r.ports[id] = p; return p;
  }
@@ -57,22 +58,38 @@ var __plx = (function(){
  }
  function deliver(o) {
   try {
-   if (o.k === 'res') { var p = pending[o.cb]; if (!p) return; delete pending[o.cb]; if (o.error) p[1](new Error(o.error)); else p[0](o.value); return; }
+   if (o.k === 'res') { var p = pending[o.cb]; if (!p) return; delete pending[o.cb];
+    // Personne n'a répondu (Chrome : rappel sans valeur avec lastError, promesse résolue sans valeur ; voir wrap)
+    if (o.noResponse) { var nr = new Error(CLOSED); nr.plxNoResponse = true; p[1](nr); } else if (o.error) p[1](new Error(o.error)); else p[0](o.value); return; }
    var r = R(o.ext);
    if (o.k === 'msg') {
     var done = false, async = false;
     var respond = function (v) { if (done) return; done = true; call(o.ext, r.ctx, 'reply', [o.reply, v === undefined ? null : v, false]); };
     var ls = (r.ev[o.external ? 'runtime.onMessageExternal' : 'runtime.onMessage'] || []).slice();
+    // Aucun écouteur ici : ce contexte ne compte pas comme destinataire (s'il n'y en a aucun : « Could not establish connection »)
+    if (!ls.length) { call(o.ext, r.ctx, 'reply', [o.reply, null, true, true]); return; }
     for (var i = 0; i < ls.length; i++) {
-     try { var res = ls[i](o.msg, o.sender, respond); if (res === true) async = true; else if (res && typeof res.then === 'function') { async = true; res.then(respond, function () { respond(); }); } }
+     try {
+      var res = ls[i](o.msg, o.sender, respond);
+      if (res === true) async = true;
+      // Écouteur qui renvoie une promesse (webextension-polyfill, extensions écrites pour Firefox) : sa valeur est la réponse
+      else if (res && typeof res.then === 'function') { async = true; res.then(function (v) { respond(v); }, function () { respond(); }); }
+     }
      catch (e) { console.error('[Plume extension]', e); }
     }
     if (!async && !done) { done = true; call(o.ext, r.ctx, 'reply', [o.reply, null, true]); }
     return;
    }
-   if (o.k === 'port.open') { var port = makePort(o.ext, r.ctx, o.port, o.name, o.sender); fire(o.ext, 'runtime.onConnect', [port]); return; }
+   if (o.k === 'port.open') {
+    var evn = o.external ? 'runtime.onConnectExternal' : 'runtime.onConnect';
+    // Personne n'écoute ici : l'autre côté l'apprend (onDisconnect avec lastError si aucun contexte n'écoute)
+    if (!(r.ev[evn] || []).length) { call(o.ext, r.ctx, 'port.close', [o.port, 'nolistener']); return; }
+    var port = makePort(o.ext, r.ctx, o.port, o.name, o.sender); fire(o.ext, evn, [port]);
+    // Port accepté : les messages envoyés entre-temps par l'autre côté arrivent maintenant
+    if (!port._closed) call(o.ext, r.ctx, 'port.accept', [o.port]).catch(function () {}); return; }
    if (o.k === 'port.msg') { var pt = r.ports[o.port]; if (pt) fire(o.ext, 'port.' + o.port + '.msg', [o.msg, pt]); return; }
-   if (o.k === 'port.close') { var pc = r.ports[o.port]; if (pc) { delete r.ports[o.port]; fire(o.ext, 'port.' + o.port + '.close', [pc]); } return; }
+   if (o.k === 'port.close') { var pc = r.ports[o.port]; if (pc) { delete r.ports[o.port]; pc._closed = true;
+    if (o.error && r.le) r.le(o.error, function () { fire(o.ext, 'port.' + o.port + '.close', [pc]); }); else fire(o.ext, 'port.' + o.port + '.close', [pc]); } return; }
    if (o.k === 'event') { fire(o.ext, o.name, o.args || []); return; }
   } catch (e) { console.error('[Plume extension]', e); }
  }
@@ -94,10 +111,14 @@ var __plx = (function(){
   var api = {};
   function last(args) { for (var i = args.length - 1; i >= 0; i--) if (typeof args[i] === 'function') return args[i]; return null; }
   function plain(args) { return [].slice.call(args).filter(function (x) { return typeof x !== 'function'; }); }
+  // Comme Chrome : avec un rappel, rien n'est renvoyé et l'erreur passe par runtime.lastError (effacé après le rappel) ;
+  // sans rappel, une promesse. « Personne n'a répondu » : erreur pour le rappel, promesse résolue sans valeur.
+  function withError(msg, f) { api.runtime.lastError = { message: msg }; try { f(); } finally { api.runtime.lastError = undefined; } }
+  r.le = withError;
   function wrap(p, args) {
    var cb = last(args);
-   if (cb) p.then(function (v) { cb(v); }, function (e) { api.runtime.lastError = { message: String(e && e.message || e) }; try { cb(); } finally { api.runtime.lastError = undefined; } });
-   return p;
+   if (cb) { p.then(function (v) { cb(v); }, function (e) { withError(String(e && e.message || e), function () { cb(); }); }); return; }
+   return p.then(null, function (e) { if (e && e.plxNoResponse) return undefined; throw e; });
   }
   function op(name, map) { return function () { var a = plain(arguments); return wrap(call(ID, CTX, name, map ? map(a) : a), arguments); }; }
   function res(v) { return function () { return wrap(P.resolve(typeof v === 'function' ? v.apply(null, arguments) : v), arguments); }; }
@@ -120,7 +141,8 @@ var __plx = (function(){
    return a;
   }
   var url = function (p) { return BASE + String(p || '').replace(/^\//, ''); };
-  var tabMsg = function () { var a = plain(arguments); return wrap(call(ID, CTX, 'tabs.sendMessage', [a[0], a[1]]), arguments); };
+  // tabs.sendMessage(tabId, message, [{ frameId, documentId }], [rappel])
+  var tabMsg = function () { var a = plain(arguments), o = a[2] && typeof a[2] === 'object' ? a[2] : {}; return wrap(call(ID, CTX, 'tabs.sendMessage', [a[0], a[1] === undefined ? null : a[1], typeof o.frameId === 'number' ? o.frameId : null, typeof o.documentId === 'string' ? o.documentId : null]), arguments); };
   var exec = function () { var a = plain(arguments), d = a[0] || {}; return wrap(call(ID, CTX, 'scripting.exec', [d.target && d.target.tabId, d.func ? String(d.func) : null, d.args || [], d.files || [], !!(d.target && d.target.allFrames), d.world === 'MAIN' ? 'MAIN' : 'ISOLATED']), arguments); };
   var exec2 = function () { var a = plain(arguments), id = typeof a[0] === 'number' ? a[0] : null, d = (id === null ? a[0] : a[1]) || {}; return wrap(call(ID, CTX, 'scripting.exec', [id, d.code ? '()=>{' + d.code + '\n}' : null, [], d.file ? [d.file] : [], !!d.allFrames]).then(function (x) { return (x || []).map(function (y) { return y.result; }); }), arguments); };
   var css = function () { var a = plain(arguments), d = a[0] || {}; return wrap(call(ID, CTX, 'scripting.css', [d.target && d.target.tabId, d.css || null, d.files || []]), arguments); };
@@ -229,8 +251,11 @@ var __plx = (function(){
   })(MAN);
   api = {
    runtime: { id: ID, getURL: url, getManifest: function () { return parse(stringify(LMAN)); },
-    sendMessage: function () { var a = plain(arguments); if (a.length > 1 && typeof a[0] === 'string' && /^[a-z0-9_-]{6,}$/i.test(a[0]) && a[0] !== ID) a.shift(); else if (a.length > 1 && a[0] === ID) a.shift(); return wrap(call(ID, CTX, 'runtime.sendMessage', [a[0]]), arguments); },
-    connect: function () { var a = plain(arguments), info = a.find ? a.find(function (x) { return x && typeof x === 'object'; }) : null; var id = CTX + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2); var p = makePort(ID, CTX, id, info && info.name, { id: ID }); call(ID, CTX, 'port.open', [id, info && info.name || '', null]); return p; },
+    // sendMessage([idExtension], message, [options], [rappel]) : un premier argument chaîne n'est un identifiant que s'il en a la forme
+    // (32 lettres a→p) ou vaut celui de l'extension ; un autre identifiant vise une autre extension (runtime.onMessageExternal)
+    sendMessage: function () { var a = plain(arguments), to = null; if (a.length > 1 && typeof a[0] === 'string' && (a[0] === ID || /^[a-p]{32}$/.test(a[0]))) { to = a.shift(); if (to === ID) to = null; }
+     return wrap(call(ID, CTX, 'runtime.sendMessage', to ? [a[0] === undefined ? null : a[0], to] : [a[0] === undefined ? null : a[0]]), arguments); },
+    connect: function () { var a = plain(arguments), info = a.find ? a.find(function (x) { return x && typeof x === 'object'; }) : null; var id = CTX + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2); var p = makePort(ID, CTX, id, info && info.name, undefined); call(ID, CTX, 'port.open', [id, info && info.name || '', null]); return p; },
     onMessage: ev('runtime.onMessage'), onConnect: ev('runtime.onConnect'), onInstalled: ev('runtime.onInstalled'), onStartup: ev('runtime.onStartup'),
     onSuspend: ev('runtime.onSuspend'), onSuspendCanceled: ev('runtime.onSuspendCanceled'), onUpdateAvailable: ev('runtime.onUpdateAvailable'), onMessageExternal: ev('runtime.onMessageExternal'), onConnectExternal: ev('runtime.onConnectExternal'),
     openOptionsPage: op('runtime.options'), getPlatformInfo: res({ os: 'win', arch: 'x86-64', nacl_arch: 'x86-64' }), setUninstallURL: res(undefined),
@@ -243,7 +268,7 @@ var __plx = (function(){
     // Hors d'un onglet (popup, arrière-plan), Chrome renvoie undefined, pas null (Proton Pass s'y fie pour savoir s'il est dans la popup)
     getCurrent: function () { return wrap(call(ID, CTX, 'tabs.current', []).then(function (v) { return v == null ? undefined : v; }), arguments); }, create: op('tabs.create', function (x) { return [x[0] || {}]; }),
     update: op('tabs.update', function (x) { return typeof x[0] === 'number' ? [x[0], x[1] || {}] : [null, x[0] || {}]; }), remove: op('tabs.remove'), reload: op('tabs.reload'),
-    sendMessage: tabMsg, connect: function (tabId, info) { var id = CTX + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2); var p = makePort(ID, CTX, id, info && info.name, {}); call(ID, CTX, 'port.open', [id, info && info.name || '', tabId]); return p; },
+    sendMessage: tabMsg, connect: function (tabId, info) { var id = CTX + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2); var p = makePort(ID, CTX, id, info && info.name, undefined); call(ID, CTX, 'port.open', [id, info && info.name || '', tabId, info && typeof info.frameId === 'number' ? info.frameId : null, info && typeof info.documentId === 'string' ? info.documentId : null]); return p; },
     executeScript: exec2, insertCSS: css2, removeCSS: uncss2, captureVisibleTab: res(''), detectLanguage: res('und'), setZoom: res(undefined), getZoom: res(1),
     onUpdated: ev('tabs.onUpdated'), onActivated: ev('tabs.onActivated'), onRemoved: ev('tabs.onRemoved'), onCreated: ev('tabs.onCreated'), onReplaced: ev('tabs.onReplaced'), onHighlighted: ev('tabs.onHighlighted'),
     TAB_ID_NONE: -1 },
@@ -279,7 +304,7 @@ var __plx = (function(){
    management: { getSelf: res({ id: ID, name: MAN.name, version: MAN.version, enabled: true, installType: 'normal', type: 'extension' }), getAll: res([]), onEnabled: ev('management.onEnabled'), onDisabled: ev('management.onDisabled') },
    downloads: { download: op('downloads.download', function (x) { return [x[0] || {}]; }), search: res([]), onChanged: ev('downloads.onChanged'), onCreated: ev('downloads.onCreated') },
    cookies: { get: res(null), getAll: res([]), set: res(null), remove: res(null), getAllCookieStores: res([{ id: '0', tabIds: [] }]), onChanged: ev('cookies.onChanged') },
-   webNavigation: { getFrame: res(null), getAllFrames: res([]), onCommitted: ev('webNavigation.onCommitted'), onCompleted: ev('webNavigation.onCompleted'), onBeforeNavigate: ev('webNavigation.onBeforeNavigate'), onDOMContentLoaded: ev('webNavigation.onDOMContentLoaded'), onHistoryStateUpdated: ev('webNavigation.onHistoryStateUpdated'), onCreatedNavigationTarget: ev('webNavigation.onCreatedNavigationTarget') },
+   webNavigation: { getFrame: op('webNav.getFrame', function (x) { return [x[0] || {}]; }), getAllFrames: op('webNav.getAllFrames', function (x) { return [x[0] || {}]; }), onCommitted: ev('webNavigation.onCommitted'), onCompleted: ev('webNavigation.onCompleted'), onBeforeNavigate: ev('webNavigation.onBeforeNavigate'), onDOMContentLoaded: ev('webNavigation.onDOMContentLoaded'), onHistoryStateUpdated: ev('webNavigation.onHistoryStateUpdated'), onCreatedNavigationTarget: ev('webNavigation.onCreatedNavigationTarget') },
    commands: { getAll: res([]), onCommand: ev('commands.onCommand') },
    offscreen: { createDocument: function (o) { return wrap(call(ID, CTX, 'offscreen.create', [String((o && o.url) || '')]), arguments); }, closeDocument: function () { return wrap(call(ID, CTX, 'offscreen.close', []), arguments); },
     hasDocument: function () { return wrap(call(ID, CTX, 'offscreen.has', []), arguments); },
@@ -294,6 +319,136 @@ var __plx = (function(){
     onFocus: ev('sidebarAction.onFocus'), onBlur: ev('sidebarAction.onBlur') },
    identity: { getRedirectURL: function (p) { return 'https://' + ID + '.chromiumapp.org/' + (p || ''); }, launchWebAuthFlow: function () { return wrap(P.reject(new Error('Connexion par extension non prise en charge')), arguments); }, getAuthToken: function () { return wrap(P.reject(new Error('Non pris en charge')), arguments); } }
   };
+  // ───── Réseau et système (voir ExtensionNet.cs) : chrome.proxy et chrome.privacy reliés au moteur, webRequest.onAuthRequired
+  // (identifiants des proxys des VPN), notifications de Plume, permissions gardées, management.getSelf complet.
+  (function () {
+   var perms = (MAN.permissions || []).concat(MAN.optional_permissions || []);
+   function has(p) { return perms.indexOf(p) >= 0; }
+   // chrome.types.ChromeSetting : get / set / clear / onChange, état gardé par Plume (le dernier réglage posé l'emporte)
+   function setting(name) {
+    return {
+     get: function () { var a = plain(arguments); return wrap(call(ID, CTX, 'net.setting.get', [name, a[0] || {}]), arguments); },
+     set: function () { var a = plain(arguments), d = a[0] || {}; return wrap(call(ID, CTX, 'net.setting.set', [name, d.value === undefined ? null : d.value, d.scope || 'regular']).then(function () {}), arguments); },
+     clear: function () { var a = plain(arguments), d = a[0] || {}; return wrap(call(ID, CTX, 'net.setting.clear', [name, d.scope || 'regular']).then(function () {}), arguments); },
+     onChange: ev('setting.' + name + '.onChange')
+    };
+   }
+   function group(prefix, names) { var o = {}; names.forEach(function (n) { o[n] = setting(prefix + n); }); return o; }
+   // Sans permission, pas d'API (comme dans Chrome). Jamais de proxy.onRequest : il n'existe que dans Firefox, et les VPN
+   // (Proton VPN…) s'en servent pour reconnaître Firefox.
+   api.proxy = has('proxy') ? { settings: setting('proxy'), onProxyError: ev('proxy.onProxyError'),
+    Mode: { DIRECT: 'direct', AUTO_DETECT: 'auto_detect', PAC_SCRIPT: 'pac_script', FIXED_SERVERS: 'fixed_servers', SYSTEM: 'system' },
+    Scheme: { HTTP: 'http', HTTPS: 'https', QUIC: 'quic', SOCKS4: 'socks4', SOCKS5: 'socks5' } } : undefined;
+   if (has('privacy')) api.privacy = {
+    network: group('privacy.network.', ['networkPredictionEnabled', 'webRTCIPHandlingPolicy']),
+    services: group('privacy.services.', ['alternateErrorPagesEnabled', 'autofillEnabled', 'autofillAddressEnabled', 'autofillCreditCardEnabled', 'passwordSavingEnabled', 'safeBrowsingEnabled', 'safeBrowsingExtendedReportingEnabled', 'searchSuggestEnabled', 'spellingServiceEnabled', 'translationServiceEnabled']),
+    websites: group('privacy.websites.', ['thirdPartyCookiesAllowed', 'hyperlinkAuditingEnabled', 'referrersEnabled', 'doNotTrackEnabled', 'protectedContentEnabled', 'topicsEnabled', 'fledgeEnabled', 'adMeasurementEnabled', 'relatedWebsiteSetsEnabled']),
+    IPHandlingPolicy: { DEFAULT: 'default', DEFAULT_PUBLIC_AND_PRIVATE_INTERFACES: 'default_public_and_private_interfaces', DEFAULT_PUBLIC_INTERFACE_ONLY: 'default_public_interface_only', DISABLE_NON_PROXIED_UDP: 'disable_non_proxied_udp' } };
+   // webRequest.onAuthRequired : Plume transmet les demandes d'identifiants du moteur (sites et proxys) à l'arrière-plan
+   var authL = [];
+   function authSync() { call(ID, CTX, 'net.auth.listen', [authL.length > 0, authL.reduce(function (u, x) { return u.concat(x.urls); }, [])]).catch(function () {}); }
+   var onAuth = {
+    addListener: function (f, filter, spec) {
+     if (typeof f !== 'function' || onAuth.hasListener(f)) return;
+     authL.push({ f: f, urls: filter && filter.urls && filter.urls.length ? [].concat(filter.urls) : ['<all_urls>'], types: filter && filter.types, tabId: filter && filter.tabId, spec: [].concat(spec || []) });
+     authSync();
+    },
+    removeListener: function (f) { var n = authL.length; authL = authL.filter(function (x) { return x.f !== f; }); if (authL.length !== n) authSync(); },
+    hasListener: function (f) { return authL.some(function (x) { return x.f === f; }); }, hasListeners: function () { return authL.length > 0; },
+    addRules: function () {}, removeRules: function () {}, getRules: function (a, cb) { if (typeof cb === 'function') cb([]); }
+   };
+   function authMatch(x, d) {
+    if (x.tabId != null && x.tabId !== d.tabId) return false;
+    if (x.types && x.types.length && x.types.indexOf(d.type) < 0) return false;
+    return x.urls.some(function (u) {
+     if (u === '<all_urls>' || u === '*://*/*') return true;
+     var m = /^(\*|https?|wss?|ftp):\/\/([^\/]*)(\/.*)?$/.exec(u); if (!m) return false;
+     var h; try { h = new URL(d.url).hostname; } catch (e) { return false; }
+     var sch = (d.url.split(':')[0] || '').toLowerCase();
+     if (m[1] === '*' ? !/^(https?|wss?)$/.test(sch) : m[1] !== sch) return false;
+     return m[2] === '*' || h === m[2] || (m[2].indexOf('*.') === 0 && (h === m[2].slice(2) || h.slice(-(m[2].length - 1)) === m[2].slice(1)));
+    });
+   }
+   if (CTX === 'bg') ev('webRequest.__auth').addListener(function (d, key) {
+    if (!authL.length) { call(ID, CTX, 'net.auth.reply', [key, null, false, true]).catch(function () {}); return; }
+    var ls = authL.filter(function (x) { return authMatch(x, d); });
+    P.all(ls.map(function (x) {
+     return new P(function (ok) {
+      var async = x.spec.indexOf('asyncBlocking') >= 0, block = x.spec.indexOf('blocking') >= 0, done = false;
+      function cb(r) { if (!done) { done = true; ok(r && typeof r === 'object' ? r : {}); } }
+      var r;
+      try { r = x.f(parse(stringify(d)), async ? cb : undefined); } catch (e) { console.error('[Plume extension]', e); cb({}); return; }
+      // Promesse (style Firefox) acceptée aussi
+      if (r && typeof r.then === 'function') { r.then(cb, function () { cb({}); }); return; }
+      if (async && r === undefined) return;
+      cb(block || async ? r : {});
+     });
+    })).then(function (rs) {
+     var cred = null, cancel = false;
+     rs.forEach(function (r) { if (r.authCredentials && !cred) cred = r.authCredentials; if (r.cancel) cancel = true; });
+     call(ID, CTX, 'net.auth.reply', [key, cred ? { username: String(cred.username == null ? '' : cred.username), password: String(cred.password == null ? '' : cred.password) } : null, cancel && !cred, false]).catch(function () {});
+    });
+   });
+   var wr = api.webRequest || (api.webRequest = {});
+   ['onBeforeRequest', 'onBeforeSendHeaders', 'onSendHeaders', 'onHeadersReceived', 'onResponseStarted', 'onBeforeRedirect', 'onCompleted', 'onErrorOccurred', 'onActionIgnored'].forEach(function (n) { if (!wr[n]) wr[n] = ev('webRequest.' + n); });
+   wr.onAuthRequired = onAuth;
+   if (!wr.handlerBehaviorChanged) wr.handlerBehaviorChanged = res(undefined);
+   if (wr.MAX_HANDLER_BEHAVIOR_CHANGED_CALLS_PER_10_MINUTES == null) wr.MAX_HANDLER_BEHAVIOR_CHANGED_CALLS_PER_10_MINUTES = 20;
+   if (!wr.ResourceType) wr.ResourceType = { MAIN_FRAME: 'main_frame', SUB_FRAME: 'sub_frame', STYLESHEET: 'stylesheet', SCRIPT: 'script', IMAGE: 'image', FONT: 'font', OBJECT: 'object', XMLHTTPREQUEST: 'xmlhttprequest', PING: 'ping', CSP_REPORT: 'csp_report', MEDIA: 'media', WEBSOCKET: 'websocket', WEBBUNDLE: 'webbundle', OTHER: 'other' };
+   // chrome.notifications : vraies fenêtres de notification (clic, boutons, fermeture renvoyés à l'extension)
+   function img(u) { if (typeof u !== 'string' || !u || /^(data|https?|chrome-extension):/i.test(u)) return u || ''; if (u.charAt(0) === '/') return url(u); try { return new URL(u, location.href.indexOf(BASE) === 0 ? location.href : BASE).href; } catch (e) { return url(u); } }
+   function nopts(o) {
+    o = o || {}; var r = {};
+    ['type', 'title', 'message', 'contextMessage', 'requireInteraction', 'silent', 'priority', 'progress', 'eventTime'].forEach(function (k) { if (o[k] !== undefined) r[k] = o[k]; });
+    if (o.iconUrl) r.iconUrl = img(o.iconUrl); if (o.imageUrl) r.imageUrl = img(o.imageUrl);
+    if (o.items) r.items = [].concat(o.items).map(function (i) { return { title: String(i && i.title || ''), message: String(i && i.message || '') }; });
+    if (o.buttons) r.buttons = [].concat(o.buttons).map(function (b) { return { title: String(b && b.title || '') }; });
+    return r;
+   }
+   api.notifications = {
+    create: function () {
+     var a = plain(arguments), id = '';
+     if (typeof a[0] === 'string' || (a[0] == null && a.length > 1)) id = a.shift() || '';
+     if (!id) id = 'plume-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+     return wrap(call(ID, CTX, 'net.notif.create', [id, nopts(a[0]), false]).then(function () { return id; }), arguments);
+    },
+    update: function () { var a = plain(arguments); return wrap(call(ID, CTX, 'net.notif.create', [String(a[0]), nopts(a[1]), true]), arguments); },
+    clear: function () { var a = plain(arguments); return wrap(call(ID, CTX, 'net.notif.clear', [String(a[0])]), arguments); },
+    getAll: function () { return wrap(call(ID, CTX, 'net.notif.all', []), arguments); },
+    getPermissionLevel: res('granted'),
+    onClicked: ev('notifications.onClicked'), onClosed: ev('notifications.onClosed'), onButtonClicked: ev('notifications.onButtonClicked'),
+    onPermissionLevelChanged: ev('notifications.onPermissionLevelChanged'), onShowSettings: ev('notifications.onShowSettings'),
+    TemplateType: { BASIC: 'basic', IMAGE: 'image', LIST: 'list', PROGRESS: 'progress' }, PermissionLevel: { GRANTED: 'granted', DENIED: 'denied' }
+   };
+   // chrome.permissions : permissions du manifeste + facultatives accordées (gardées par Plume)
+   function pq(o) { o = o || {}; return { permissions: [].concat(o.permissions || []), origins: [].concat(o.origins || []) }; }
+   api.permissions = {
+    contains: function () { var a = plain(arguments); return wrap(call(ID, CTX, 'net.perm.contains', [pq(a[0])]), arguments); },
+    request: function () { var a = plain(arguments); return wrap(call(ID, CTX, 'net.perm.request', [pq(a[0])]), arguments); },
+    remove: function () { var a = plain(arguments); return wrap(call(ID, CTX, 'net.perm.remove', [pq(a[0])]), arguments); },
+    getAll: function () { return wrap(call(ID, CTX, 'net.perm.all', []), arguments); },
+    addHostAccessRequest: res(undefined), removeHostAccessRequest: res(undefined),
+    onAdded: ev('permissions.onAdded'), onRemoved: ev('permissions.onRemoved')
+   };
+   // chrome.management.getSelf : fiche complète de l'extension
+   var opt = MAN.options_ui && MAN.options_ui.page || MAN.options_page;
+   var self = { id: ID, name: LMAN.name, shortName: LMAN.short_name || LMAN.name, description: LMAN.description || '', version: MAN.version, versionName: MAN.version_name,
+    mayDisable: true, mayEnable: true, enabled: true, isApp: false, type: 'extension', installType: 'normal', offlineEnabled: !!MAN.offline_enabled,
+    homepageUrl: MAN.homepage_url || '', updateUrl: MAN.update_url || '', optionsUrl: opt ? url(opt) : '',
+    permissions: perms.filter(function (p) { return p.indexOf('://') < 0 && p !== '<all_urls>'; }),
+    hostPermissions: (MAN.host_permissions || []).concat((MAN.permissions || []).filter(function (p) { return p.indexOf('://') >= 0 || p === '<all_urls>'; })),
+    icons: Object.keys(MAN.icons || {}).map(function (s) { return { size: +s, url: url(MAN.icons[s]) }; }) };
+   api.management.getSelf = res(function () { return parse(stringify(self)); });
+   if (!api.management.getPermissionWarningsByManifest) api.management.getPermissionWarningsByManifest = res([]);
+   if (!api.management.getPermissionWarningsById) api.management.getPermissionWarningsById = res([]);
+   // chrome.i18n : messages prédéfinis (@@extension_id, @@ui_locale…) et vraies langues du navigateur
+   var getMsg = api.i18n.getMessage;
+   var pre = { '@@extension_id': ID, '@@ui_locale': String(navigator.language || 'fr').replace('-', '_'), '@@bidi_dir': 'ltr', '@@bidi_reversed_dir': 'rtl', '@@bidi_start_edge': 'left', '@@bidi_end_edge': 'right' };
+   api.i18n.getMessage = function (k, s) { return Object.prototype.hasOwnProperty.call(pre, k) ? pre[k] : getMsg(k, s); };
+   api.i18n.getAcceptLanguages = res(function () { var l = [].slice.call(navigator.languages || []); return l.length ? l : [navigator.language || 'fr']; });
+   api.runtime.getPlatformInfo = res(function () { return { os: 'win', arch: 'x86-64', nacl_arch: 'x86-64' }; });
+   if (!api.runtime.PlatformOs) { api.runtime.PlatformOs = { MAC: 'mac', WIN: 'win', ANDROID: 'android', CROS: 'cros', LINUX: 'linux', OPENBSD: 'openbsd', FUCHSIA: 'fuchsia' }; api.runtime.PlatformArch = { ARM: 'arm', ARM64: 'arm64', X86_32: 'x86-32', X86_64: 'x86-64', MIPS: 'mips', MIPS64: 'mips64' }; }
+  })();
   var full = new Proxy(api, { get: function (t, k) { if (k in t) return t[k]; if (probe(k)) return undefined; return stub(String(k)); } });
   // Service worker lu comme un script de page : importScripts, self.clients, skipWaiting…
   if (CTX === 'bg') {

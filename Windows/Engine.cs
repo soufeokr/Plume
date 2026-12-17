@@ -64,7 +64,8 @@ public static class Engine
             SchemeHandlerFactory = StartPageFactory(),
         });
         // Vie privée : pas d'adresse IP locale révélée par WebRTC (les appels vidéo marchent toujours)
-        var webrtc = s.WebRtcPolicy != "" ? s.WebRtcPolicy : (s.WebRtcProtection ? "default_public_interface_only" : "default");
+        // Une extension (VPN : privacy.network.webRTCIPHandlingPolicy) peut l'avoir rendue plus stricte (voir ExtensionNet)
+        var webrtc = ExtensionNet.StartupWebRtcPolicy();
         if (webrtc != "default") cef.CefCommandLineArgs["force-webrtc-ip-handling-policy"] = webrtc;
         // « Utiliser l'accélération graphique si disponible » (Paramètres → Système)
         if (!s.HardwareAcceleration)
@@ -77,6 +78,16 @@ public static class Engine
         cef.CefCommandLineArgs["enable-smooth-scrolling"] = "1";
         // Mode sombre forcé : fait par Dark Reader dans les pages (NightMode), plus fidèle que l'inversion du moteur
         cef.CefCommandLineArgs["enable-features"] = features;
+        // Extensions : leurs scripts de contenu (all_frames), leur API dans les mondes isolés et le pont externally_connectable
+        // doivent aussi atteindre les cadres d'autres sites (connexion dans un iframe, gestionnaires de mots de passe,
+        // bloqueurs). Avec l'isolation stricte des sites, ces cadres vivent dans un autre processus que la session du moteur
+        // ne voit pas : rien n'y tourne. Plume la désactive donc quand une extension est active (comme beaucoup de
+        // navigateurs CEF) ; sans extension, l'isolation de Chromium reste entière.
+        if (ChromeExtensions.Installed.Any(e => e.Enabled))
+        {
+            cef.CefCommandLineArgs["disable-site-isolation-trials"] = "1";
+            cef.CefCommandLineArgs["disable-features"] = "IsolateOrigins,site-per-process";
+        }
         var ok = Cef.Initialize(cef, performDependencyCheck: true, browserProcessHandler: new PlumeProcessHandler());
         // Comme dans Chrome, les pages d'extension (https://plume.local/ext/…) peuvent appeler les sites de leurs permissions
         // sans être bloquées par CORS (PreMiD, Proton…). Seules les pages servies par Plume ont cette origine.
@@ -106,9 +117,15 @@ public static class Engine
             var context = new RequestContext(new RequestContextSettings { CachePath = "", PersistSessionCookies = false });
             // Les pages internes (nouvel onglet, avertissement HTTPS) existent aussi en navigation privée
             context.RegisterSchemeHandlerFactory("https", BrowserTab.StartHost, StartPageFactory());
-            return _private = context;
+            _private = context;
+            // Proxy et réglages posés par les extensions (VPN…) : aussi en navigation privée, comme la portée « regular » de Chrome
+            try { ExtensionNet.ApplyTo(context); } catch { }
+            return context;
         }
     }
+
+    /// <summary>Contexte privé s'il existe déjà (sans le créer).</summary>
+    public static IRequestContext? PrivateIfCreated => _private;
 
     static ISchemeHandlerFactory StartPageFactory() =>
         new PlumeSchemeFactory(new FolderSchemeHandlerFactory(StartPage.Folder, hostName: BrowserTab.StartHost, defaultPage: "start.html"));
@@ -120,7 +137,12 @@ public static class Engine
         public PlumeSchemeFactory(ISchemeHandlerFactory inner) => _inner = inner;
         public IResourceHandler Create(IBrowser browser, IFrame frame, string schemeName, IRequest request)
         {
-            try { if (ExtensionHost.PageHandler(browser, request.Url) is { } page) return page; }
+            try
+            {
+                if (ExtensionHost.PageHandler(browser, request.Url) is { } page) return page;
+                // Page d'extension ouverte dans un onglet (onboarding, options) : ses fichiers demandés depuis la racine
+                if (ExtensionHost.TabPageFile(frame, request) is { } file) return file;
+            }
             catch (Exception ex) { ChromeExtensions.Log("Page d'extension : " + ex.Message); }
             return _inner.Create(browser, frame, schemeName, request);
         }
@@ -327,6 +349,16 @@ public sealed class PlumeRequestHandler : RequestHandler
     protected override void OnRenderProcessTerminated(IWebBrowser chromiumWebBrowser, IBrowser browser, CefTerminationStatus status, int errorCode, string errorMessage)
         => Crashed?.Invoke();
 
+    // Identifiants demandés (site ou proxy) : les extensions qui écoutent webRequest.onAuthRequired répondent
+    // (Proton VPN et les autres VPN donnent ainsi les identifiants de leur proxy). Sans elles, comportement habituel.
+    protected override bool GetAuthCredentials(IWebBrowser chromiumWebBrowser, IBrowser browser, string originUrl, bool isProxy, string host,
+        int port, string realm, string scheme, IAuthCallback callback)
+    {
+        if (ExtensionNet.GetAuthCredentials(DnrTabId, originUrl, isProxy, host, port, realm, scheme, callback)) return true;
+        callback.Dispose();
+        return false;
+    }
+
     internal bool Block(string url, CoreWebView2WebResourceContext context, string pageUrl)
     {
         if (ShouldBlock != null) return ShouldBlock(url, context, pageUrl);
@@ -382,6 +414,15 @@ public sealed class PlumeResourceHandler : ResourceRequestHandler
         }
         catch { }
         return CefReturnValue.Continue;
+    }
+
+    // Requête échouée : proxy.onProxyError et webRequest.onErrorOccurred des extensions (VPN : proxy injoignable…)
+    protected override void OnResourceLoadComplete(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request, IResponse response,
+        UrlRequestStatus status, long receivedContentLength)
+    {
+        if (status != UrlRequestStatus.Failed) return;
+        try { ExtensionNet.OnLoadFailed(response?.ErrorCode ?? CefErrorCode.Failed, request.Url, request.ResourceType, request.Method, _owner.DnrTabId, frame?.IsMain == true); }
+        catch { }
     }
 }
 

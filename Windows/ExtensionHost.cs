@@ -77,6 +77,31 @@ public static class ExtensionHost
         return ResourceHandler.FromByteArray(Encoding.UTF8.GetBytes(page), "text/html");
     }
 
+    /// <summary>
+    /// Page d'une extension ouverte dans un onglet (runtime.getURL → onboarding.html, options) : un fichier demandé depuis la
+    /// racine (« /chunk.js », webpack publicPath "/") vise, comme dans Chrome, la racine de l'extension. On le sert depuis son
+    /// dossier d'après l'adresse du cadre (ou de la page qui le demande). Les pages HTML restent servies normalement.
+    /// </summary>
+    public static IResourceHandler? TabPageFile(IFrame? frame, IRequest request)
+    {
+        var rootUrl = $"https://{BrowserTab.StartHost}/";
+        var url = request.Url ?? "";
+        if (!url.StartsWith(rootUrl, StringComparison.OrdinalIgnoreCase) || url[rootUrl.Length..].StartsWith("ext/", StringComparison.OrdinalIgnoreCase)) return null;
+        string from = "";
+        try { if (frame is { IsValid: true }) from = frame.Url ?? ""; } catch { }
+        if (!from.StartsWith(rootUrl + "ext/", StringComparison.OrdinalIgnoreCase)) from = request.ReferrerUrl ?? "";
+        var owner = ChromeExtensions.Installed.FirstOrDefault(e => e.Enabled && from.StartsWith(BaseUrl(e), StringComparison.OrdinalIgnoreCase));
+        if (owner == null) return null;
+        var rel = url[rootUrl.Length..];
+        int q = rel.IndexOfAny(new[] { '?', '#' });
+        if (q >= 0) rel = rel[..q];
+        rel = Uri.UnescapeDataString(rel);
+        if (rel.Length == 0 || rel.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || rel.EndsWith(".htm", StringComparison.OrdinalIgnoreCase)) return null;
+        var full = Path.GetFullPath(Path.Combine(owner.Folder, rel));
+        if (!full.StartsWith(Path.GetFullPath(owner.Folder), StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return null;
+        return ResourceHandler.FromByteArray(File.ReadAllBytes(full), MimeOf(full));
+    }
+
     /// <summary>Type d'un fichier de l'extension servi par PageHandler.</summary>
     static string MimeOf(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
@@ -105,6 +130,8 @@ public static class ExtensionHost
     /// <summary>Un endroit où envoyer une réponse : une page (et si possible le cadre qui a parlé).</summary>
     sealed record Endpoint(ChromiumWebBrowser Browser, IFrame? Frame, string Ext, string Ctx, BrowserTab? Tab, int Context = 0)
     {
+        /// <summary>Adresse réelle du cadre qui parle (expéditeur des messages : sender.url).</summary>
+        public string? Url { get; init; }
         public void Send(object payload)
         {
             var json = JsonSerializer.Serialize(payload);
@@ -131,7 +158,30 @@ public static class ExtensionHost
         public required long Callback;
         public required Endpoint[] Targets;
         public int Remaining;
+        public int NoListener;
         public bool Done;
+        /// <summary>Destinataires (indices dans Targets) déjà comptés : réponse, « rien », ou disparus.</summary>
+        public readonly HashSet<int> Counted = new();
+    }
+
+    const string NoConnection = "Could not establish connection. Receiving end does not exist.";
+    const string AsyncClosed = "A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received";
+    /// <summary>Ports dont l'autre côté n'a pas encore accepté : destinataires suivants à essayer (Chrome ouvre le port chez qui écoute).</summary>
+    static readonly Dictionary<string, Queue<Endpoint>> PortCandidates = new();
+    /// <summary>Ports ouverts par une page web (externally_connectable) : identifiant interne → identifiant choisi par la page.</summary>
+    static readonly Dictionary<string, string> ExternalPortIds = new();
+
+    /// <summary>Identifiant de port tel que le connaît ce destinataire (une page web garde le sien).</summary>
+    static string PortIdFor(Endpoint e, string key) => e.Ctx == "external" && ExternalPortIds.TryGetValue(key, out var local) ? local : key;
+
+    static void ClosePort(string key, Endpoint? to, string? error = null)
+    {
+        PortCandidates.Remove(key);
+        var id = to != null ? PortIdFor(to, key) : key;
+        ExternalPortIds.Remove(key);
+        if (to == null) return;
+        if (error != null) to.Send(new { k = "port.close", ext = to.Ext, port = id, error });
+        else to.Send(new { k = "port.close", ext = to.Ext, port = id });
     }
 
     static readonly Dictionary<string, PendingReply> Replies = new();
@@ -147,6 +197,8 @@ public static class ExtensionHost
         ChromeExtensions.Changed += () => Engine.OnUi(RestartBackgrounds);
         // Règles réseau (declarativeNetRequest) : chargées avant que les arrière-plans ne démarrent
         DeclarativeNetRequest.Start();
+        // Réglages des extensions (proxy, WebRTC…) réappliqués au moteur, avant que les arrière-plans ne démarrent
+        ExtensionNet.Start();
         RestartBackgrounds();
     }
 
@@ -176,6 +228,8 @@ public static class ExtensionHost
                 b.BrowserSettings = new BrowserSettings { WindowlessFrameRate = 1 };
                 var id = ext.Id;
                 b.JavascriptMessageReceived += (_, e) => Receive(b, e.Frame, e.Message, null, id);
+                // Arrière-plan (re)chargé : ses écouteurs d'identifiants (onAuthRequired) sont à réinscrire
+                b.FrameLoadStart += (_, e) => { if (e.Frame.IsMain) ExtensionNet.BackgroundReset(id); };
                 b.FrameLoadEnd += (_, e) =>
                 {
                     if (!e.Frame.IsMain) return;
@@ -192,6 +246,19 @@ public static class ExtensionHost
             }
             catch (Exception ex) { ChromeExtensions.Log($"Arrière-plan {ext.Id} en échec : {ex.Message}"); }
         }
+    }
+
+    /// <summary>Évènement envoyé aux pages ouvertes d'une extension (arrière-plan, popup, hors écran) ; false si aucune (fil de l'interface).</summary>
+    public static bool Emit(string extId, string name, object[] args, bool backgroundOnly = false)
+    {
+        var any = false;
+        foreach (var page in ExtensionPages(extId).ToList())
+        {
+            if (backgroundOnly && page.Ctx != "bg") continue;
+            page.Send(new { k = "event", ext = extId, name, args });
+            any = true;
+        }
+        return any;
     }
 
     static void Fire(string ext, string name, object[] args, ChromiumWebBrowser target, bool really = true)
@@ -302,6 +369,7 @@ public static class ExtensionHost
     {
         if (!Offscreens.Remove(extId, out var b)) return;
         PageOwners.Remove(b);
+        BrowserGone(b);
         _layer?.Children.Remove(b);
         try { b.Dispose(); } catch { }
     }
@@ -351,6 +419,7 @@ public static class ExtensionHost
         popup.Closed += (_, _) =>
         {
             PageOwners.Remove(view);
+            BrowserGone(view);
             try { view.Dispose(); } catch { }
             if (_popup == popup) _popup = null;
         };
@@ -403,23 +472,58 @@ public static class ExtensionHost
                 using var doc = JsonDocument.Parse(text);
                 var m = doc.RootElement;
                 if (m.TryGetProperty("diag", out var dg)) { ChromeExtensions.Log($"externe (page {frameUrl.Split('?')[0]}) : {dg.GetString()}"); return; }
-                var extId = m.GetProperty("ext").GetString() ?? "";
+                var extId = m.TryGetProperty("ext", out var xe) && xe.ValueKind == JsonValueKind.String ? xe.GetString() ?? "" : "";
                 var ext = ChromeExtensions.Installed.FirstOrDefault(e => e.Enabled && e.Id == extId);
+                var kind = m.TryGetProperty("k", out var ke) && ke.ValueKind == JsonValueKind.String ? ke.GetString() ?? "msg" : "msg";
                 long cb = m.TryGetProperty("cb", out var c) && c.TryGetInt64(out var cv) ? cv : 0;
+                var local = m.TryGetProperty("port", out var pe) && pe.ValueKind == JsonValueKind.String ? pe.GetString() ?? "" : "";
                 // L'adresse réelle du cadre doit figurer dans externally_connectable de l'extension
                 bool allowed = ext != null && ext.ExternalMatches.Select(ChromeExtensions.PatternRegex).Any(r => r != null && Regex.IsMatch(frameUrl, r));
-                var me = new Endpoint(source, frame, extId, "external", tab);
+                var me = new Endpoint(source, frame, extId, "external", tab) { Url = frameUrl };
                 // Journal : le type du message seulement (un « fork » de Proton transporte la clé du compte)
-                if (TraceOn)
+                if (TraceOn && kind is "msg" or "connect")
                 {
-                    string kind = m.TryGetProperty("msg", out var km) && km.ValueKind == JsonValueKind.Object && km.TryGetProperty("type", out var kt) && kt.ValueKind == JsonValueKind.String ? kt.GetString() ?? "?" : "?";
-                    ChromeExtensions.Log($"externe [{extId}] depuis {frameUrl} : {(allowed ? "accepté" : "refusé")} type={kind}");
+                    string type = m.TryGetProperty("msg", out var km) && km.ValueKind == JsonValueKind.Object && km.TryGetProperty("type", out var kt) && kt.ValueKind == JsonValueKind.String ? kt.GetString() ?? "?" : "?";
+                    ChromeExtensions.Log($"externe [{extId}] {kind} depuis {frameUrl.Split('?')[0]} : {(allowed ? "accepté" : "refusé")} type={type}");
                 }
-                if (!allowed) { me.Send(new { k = "res", cb, error = "Could not establish connection. Receiving end does not exist." }); return; }
-                var targets = ExtensionPages(extId).ToArray();
-                if (targets.Length == 0) { me.Send(new { k = "res", cb, error = "Could not establish connection. Receiving end does not exist." }); return; }
-                var sender = new { url = frameUrl, origin = Origin(frameUrl), tab = TabInfo(tab), frameId = 0 };
-                Ask(me, cb, targets, m.TryGetProperty("msg", out var msg) ? msg.Clone() : default, sender, external: true);
+                var sender = new { url = frameUrl, origin = Origin(frameUrl), tab = TabInfo(tab), frameId = FrameIdOf(tab, frame), documentLifecycle = "active" };
+                switch (kind)
+                {
+                    case "msg":
+                    {
+                        var targets = allowed ? ExtensionPages(extId).ToArray() : Array.Empty<Endpoint>();
+                        if (targets.Length == 0) { me.Send(new { k = "res", cb, error = NoConnection }); return; }
+                        Ask(me, cb, targets, m.TryGetProperty("msg", out var msg) ? msg.Clone() : default, sender, external: true);
+                        return;
+                    }
+                    case "connect":
+                    {
+                        if (local.Length == 0 || local.Length > 64) return;
+                        var key = "x" + Interlocked.Increment(ref _seq) + "-" + local;
+                        ExternalPortIds[key] = local;
+                        var name = m.TryGetProperty("name", out var ne) && ne.ValueKind == JsonValueKind.String ? ne.GetString() ?? "" : "";
+                        var candidates = allowed ? new Queue<Endpoint>(ExtensionPages(extId)) : new Queue<Endpoint>();
+                        if (candidates.Count == 0) { ClosePort(key, me, NoConnection); return; }
+                        var first = candidates.Dequeue();
+                        Ports[key] = (me, first);
+                        PortCandidates[key] = candidates;
+                        PortOpen[key] = (name, sender, true);
+                        first.Send(new { k = "port.open", ext = extId, port = key, name, sender, external = true });
+                        return;
+                    }
+                    case "post":
+                    case "close":
+                    {
+                        var key = Ports.FirstOrDefault(p => p.Value.A.Ctx == "external" && p.Value.A.Browser == source && p.Value.A.Ext == extId &&
+                                                            ExternalPortIds.TryGetValue(p.Key, out var l) && l == local).Key;
+                        if (key == null || !Ports.TryGetValue(key, out var pair)) return;
+                        if (kind == "post") { if (pair.B != null && !PortCandidates.ContainsKey(key)) pair.B.Send(new { k = "port.msg", ext = extId, port = key, msg = m.TryGetProperty("msg", out var pm) ? pm.Clone() : default }); else QueuePortMessage(key, m.TryGetProperty("msg", out var qm) ? qm.Clone() : default); return; }
+                        Ports.Remove(key);
+                        PortOpen.Remove(key);
+                        ClosePort(key, pair.B);
+                        return;
+                    }
+                }
             }
             catch { }
         });
@@ -453,12 +557,47 @@ public static class ExtensionHost
     {
         foreach (var (key, set) in IsoContexts) if (key.Tab == tab.ExtId) set.Remove(contextId);
         DropDeadPorts(tab);
+        ForgetTarget(t => t.Tab == tab && t.Context == contextId);
     }
 
     public static void ContextsCleared(BrowserTab tab)
     {
         foreach (var key in IsoContexts.Keys.Where(k => k.Tab == tab.ExtId).ToList()) IsoContexts.Remove(key);
         DropDeadPorts(tab);
+        ForgetTarget(t => t.Tab == tab && t.Context != 0);
+    }
+
+    /// <summary>
+    /// Le cadre principal d'un onglet change de page : les ports et réponses attendues de l'ancienne page (page web autorisée,
+    /// page d'extension en onglet) sont fermés, comme dans Chrome quand le document disparaît.
+    /// </summary>
+    public static void PageNavigated(BrowserTab tab)
+    {
+        bool Gone(Endpoint e) => e.Tab == tab && e.Context == 0 && e.Ctx is "external" or "page";
+        foreach (var (id, pair) in Ports.ToList())
+        {
+            if (!Gone(pair.A) && !(pair.B != null && Gone(pair.B))) continue;
+            Ports.Remove(id);
+            PortOpen.Remove(id);
+            PendingPortMessages.Remove(id);
+            ClosePort(id, Gone(pair.A) ? pair.B : pair.A);
+        }
+        ForgetTarget(Gone);
+    }
+
+    /// <summary>Une page de l'extension (popup, document hors écran) est fermée : ses ports et réponses attendues aussi.</summary>
+    static void BrowserGone(ChromiumWebBrowser b)
+    {
+        foreach (var (id, pair) in Ports.ToList())
+        {
+            bool a = pair.A.Browser == b && pair.A.Context == 0, bb = pair.B != null && pair.B.Browser == b && pair.B.Context == 0;
+            if (!a && !bb) continue;
+            Ports.Remove(id);
+            PortOpen.Remove(id);
+            PendingPortMessages.Remove(id);
+            ClosePort(id, a ? pair.B : pair.A);
+        }
+        ForgetTarget(t => t.Browser == b && t.Context == 0);
     }
 
     /// <summary>Ports ouverts avec un monde isolé qui n'existe plus : l'autre côté apprend la fermeture.</summary>
@@ -470,17 +609,27 @@ public static class ExtensionHost
                 !(IsoContexts.TryGetValue((tab.ExtId, e.Ext), out var s) && s.Contains(e.Context));
             if (!Dead(pair.A) && !Dead(pair.B)) continue;
             Ports.Remove(id);
-            var alive = Dead(pair.A) ? pair.B : pair.A;
-            alive?.Send(new { k = "port.close", ext = pair.A.Ext, port = id });
+            PortOpen.Remove(id);
+            PendingPortMessages.Remove(id);
+            ClosePort(id, Dead(pair.A) ? pair.B : pair.A);
         }
     }
 
-    /// <summary>Scripts de contenu d'une extension dans un onglet : ses mondes isolés, sinon la page (ancien mode).</summary>
-    static Endpoint[] ContentEndpoints(BrowserTab tab, string extId)
+    /// <summary>
+    /// Scripts de contenu d'une extension dans un onglet : ses mondes isolés (cadre principal d'abord), filtrés par frameId /
+    /// documentId si demandé (tabs.sendMessage, tabs.connect) ; sans monde isolé connu, la page (ancien mode).
+    /// </summary>
+    static Endpoint[] ContentEndpoints(BrowserTab tab, string extId, int? frameId = null, string? documentId = null)
     {
         if (tab.Browser == null) return Array.Empty<Endpoint>();
         if (IsoContexts.TryGetValue((tab.ExtId, extId), out var set) && set.Count > 0)
-            return set.Select(c => new Endpoint(tab.Browser, null, extId, "content", tab, c)).ToArray();
+        {
+            var list = set.Select(c => (c, f: tab.ContextFrame(c))).ToList();
+            if (frameId != null) list = list.Where(x => (x.f?.Id ?? 0) == frameId).ToList();
+            if (documentId != null) list = list.Where(x => x.f?.DocumentId == documentId).ToList();
+            return list.OrderBy(x => x.f?.Id ?? 0).Select(x => new Endpoint(tab.Browser, null, extId, "content", tab, x.c) { Url = x.f?.Url ?? tab.Url }).ToArray();
+        }
+        if ((frameId ?? 0) != 0 || documentId != null) return Array.Empty<Endpoint>();
         return new[] { new Endpoint(tab.Browser, null, extId, "content", tab) };
     }
 
@@ -507,7 +656,7 @@ public static class ExtensionHost
     /// <summary>Ce qu'un script de page a le droit de demander (comme dans Chrome).</summary>
     static readonly HashSet<string> ContentOps = new()
     {
-        "storage.get", "storage.set", "storage.remove", "storage.clear", "runtime.sendMessage", "port.open", "port.post", "port.close", "reply", "content.hello",
+        "storage.get", "storage.set", "storage.remove", "storage.clear", "runtime.sendMessage", "port.open", "port.post", "port.close", "port.accept", "reply", "content.hello",
     };
 
     static void Handle(ChromiumWebBrowser source, IFrame? frame, string text, BrowserTab? tab, string? ownerExt, string frameUrl, bool isMain,
@@ -534,7 +683,7 @@ public static class ExtensionHost
         if (ctx == "content" && !ContentOps.Contains(op)) { if (m.TryGetProperty("cb", out var dc) && dc.TryGetInt64(out var dcv)) new Endpoint(source, frame, extId, ctx, tab, isoContext).Send(new { k = "res", cb = dcv, error = "Non disponible depuis un script de page." }); return; }
         var args = m.TryGetProperty("a", out var a) && a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().Select(x => x.Clone()).ToArray() : Array.Empty<JsonElement>();
         long cb = m.TryGetProperty("cb", out var c) && c.TryGetInt64(out var cv) ? cv : 0;
-        var me = new Endpoint(source, frame, extId, ctx, tab, isoContext);
+        var me = new Endpoint(source, frame, extId, ctx, tab, isoContext) { Url = isoContext != 0 && tab?.ContextFrame(isoContext) is { } cf ? cf.Url : frameUrl };
 
         // Jamais le contenu des messages (mots de passe saisis, clés…) : seulement l'opération
         if (TraceOn) ChromeExtensions.Log($"op [{extId} {ctx}{(isoContext != 0 ? " iso" + isoContext : "")}] {op}");
@@ -544,6 +693,8 @@ public static class ExtensionHost
 
         // chrome.declarativeNetRequest : voir DeclarativeNetRequest.cs
         if (op.StartsWith("dnr.", StringComparison.Ordinal)) { DeclarativeNetRequest.Handle(ext, op, args, Ok, Err); return; }
+        // chrome.proxy, privacy, webRequest.onAuthRequired, notifications, permissions : voir ExtensionNet.cs
+        if (op.StartsWith("net.", StringComparison.Ordinal)) { ExtensionNet.Handle(ext, ctx, op, args, Ok, Err); return; }
 
         switch (op)
         {
@@ -553,25 +704,42 @@ public static class ExtensionHost
             case "storage.remove": Ok(null); Storage.Remove(extId, Arg(0).GetString() ?? "local", Arg(1)); break;
             case "storage.clear": Ok(null); Storage.Clear(extId, Arg(0).GetString() ?? "local"); break;
 
-            case "runtime.sendMessage": SendRuntimeMessage(me, ext, cb, Arg(0)); break;
+            case "runtime.sendMessage": SendRuntimeMessage(me, ext, cb, Arg(0), Arg(1).ValueKind == JsonValueKind.String ? Arg(1).GetString() : null); break;
             case "tabs.sendMessage":
             {
                 var target = Arg(0).ValueKind == JsonValueKind.Number ? _main?.ExtFindTab(Arg(0).GetInt32()) : null;
-                if (target?.Browser == null) { Err("Could not establish connection. Receiving end does not exist."); break; }
-                Ask(me, cb, ContentEndpoints(target, extId), Arg(1), SenderOf(me, ext));
+                int? toFrame = Arg(2).ValueKind == JsonValueKind.Number ? Arg(2).GetInt32() : null;
+                string? toDoc = Arg(3).ValueKind == JsonValueKind.String ? Arg(3).GetString() : null;
+                var endpoints = target?.Browser == null ? Array.Empty<Endpoint>() : ContentEndpoints(target, extId, toFrame, toDoc);
+                if (endpoints.Length == 0) { Err(NoConnection); break; }
+                Ask(me, cb, endpoints, Arg(1), SenderOf(me, ext));
                 break;
             }
             case "reply":
             {
                 var key = Arg(0).GetString() ?? "";
-                if (!Replies.TryGetValue(key, out var pr) || pr.Done || !pr.Targets.Any(t => t.Same(me))) break;
+                if (!Replies.TryGetValue(key, out var pr) || pr.Done) break;
+                int who = -1;
+                for (int i = 0; i < pr.Targets.Length && who < 0; i++) if (!pr.Counted.Contains(i) && pr.Targets[i].Same(me)) who = i;
+                if (who < 0) break;
                 bool none = Arg(2).ValueKind == JsonValueKind.True;
+                pr.Counted.Add(who);
                 pr.Remaining--;
-                if (!none || pr.Remaining <= 0)
+                if (Arg(3).ValueKind == JsonValueKind.True) pr.NoListener++;
+                if (!none)
                 {
                     pr.Done = true;
                     Replies.Remove(key);
-                    pr.Asker.Send(new { k = "res", cb = pr.Callback, value = none ? (object?)null : Arg(1) });
+                    pr.Asker.Send(new { k = "res", cb = pr.Callback, value = Arg(1) });
+                }
+                else if (pr.Remaining <= 0)
+                {
+                    // Comme Chrome : aucun écouteur nulle part → « Could not establish connection » ; des écouteurs mais
+                    // aucune réponse → « The message port closed… » (rappel) / promesse résolue sans valeur
+                    pr.Done = true;
+                    Replies.Remove(key);
+                    if (pr.NoListener >= pr.Targets.Length) pr.Asker.Send(new { k = "res", cb = pr.Callback, error = NoConnection });
+                    else pr.Asker.Send(new { k = "res", cb = pr.Callback, noResponse = true });
                 }
                 break;
             }
@@ -581,16 +749,23 @@ public static class ExtensionHost
                 var portId = Arg(0).GetString() ?? "";
                 var name = Arg(1).GetString() ?? "";
                 if (portId == "" || Ports.ContainsKey(portId)) break;
-                Endpoint? other = null;
+                var candidates = new Queue<Endpoint>();
                 if (Arg(2).ValueKind == JsonValueKind.Number && ctx != "content")
                 {
+                    // tabs.connect(tabId, { frameId, documentId }) : scripts de contenu de l'onglet (cadre principal d'abord)
                     var t = _main?.ExtFindTab(Arg(2).GetInt32());
-                    if (t?.Browser != null) other = ContentEndpoints(t, extId).FirstOrDefault();
+                    int? toFrame = Arg(3).ValueKind == JsonValueKind.Number ? Arg(3).GetInt32() : null;
+                    string? toDoc = Arg(4).ValueKind == JsonValueKind.String ? Arg(4).GetString() : null;
+                    if (t?.Browser != null) foreach (var e in ContentEndpoints(t, extId, toFrame, toDoc)) candidates.Enqueue(e);
                 }
-                else other = ExtensionPages(extId).FirstOrDefault(p => !p.Same(me));
+                else foreach (var e in ExtensionPages(extId).Where(p => !p.Same(me))) candidates.Enqueue(e);
+                if (candidates.Count == 0) { me.Send(new { k = "port.close", ext = extId, port = portId, error = NoConnection }); break; }
+                var other = candidates.Dequeue();
+                var portSender = SenderOf(me, ext);
                 Ports[portId] = (me, other);
-                other?.Send(new { k = "port.open", ext = extId, port = portId, name, sender = SenderOf(me, ext) });
-                if (other == null) me.Send(new { k = "port.close", ext = extId, port = portId });
+                PortCandidates[portId] = candidates;
+                PortOpen[portId] = (name, portSender, false);
+                other.Send(new { k = "port.open", ext = extId, port = portId, name, sender = portSender });
                 break;
             }
             case "port.post":
@@ -598,20 +773,56 @@ public static class ExtensionHost
                 var portId = Arg(0).GetString() ?? "";
                 if (!Ports.TryGetValue(portId, out var pair) || pair.A.Ext != extId || !(pair.A.Same(me) || pair.B?.Same(me) == true)) break;
                 var to = pair.A.Same(me) ? pair.B : pair.A;
-                to?.Send(new { k = "port.msg", ext = extId, port = portId, msg = Arg(1) });
+                // Port pas encore accepté de l'autre côté : le message attend (Chrome les garde aussi jusqu'à l'ouverture)
+                if (to == pair.B && PortCandidates.ContainsKey(portId)) { QueuePortMessage(portId, Arg(1)); break; }
+                if (to == pair.A) AcceptPort(portId);
+                to?.Send(new { k = "port.msg", ext = extId, port = to != null ? PortIdFor(to, portId) : portId, msg = Arg(1) });
                 break;
             }
             case "port.close":
             {
                 var portId = Arg(0).GetString() ?? "";
                 if (!Ports.TryGetValue(portId, out var owned) || !(owned.A.Same(me) || owned.B?.Same(me) == true)) break;
+                // Le destinataire n'écoute pas onConnect : on essaie le suivant ; personne → erreur pour celui qui a ouvert
+                if (Arg(1).ValueKind == JsonValueKind.String && Arg(1).GetString() == "nolistener" && owned.B?.Same(me) == true)
+                {
+                    if (PortCandidates.TryGetValue(portId, out var rest) && rest.Count > 0 && PortOpen.TryGetValue(portId, out var info))
+                    {
+                        var next = rest.Dequeue();
+                        Ports[portId] = (owned.A, next);
+                        next.Send(new { k = "port.open", ext = next.Ext, port = portId, name = info.Name, sender = info.Sender, external = info.External });
+                        break;
+                    }
+                    Ports.Remove(portId);
+                    PortOpen.Remove(portId);
+                    PendingPortMessages.Remove(portId);
+                    ClosePort(portId, owned.A, NoConnection);
+                    break;
+                }
                 if (!Ports.Remove(portId, out var pair)) break;
-                var to = pair.A.Same(me) ? pair.B : pair.A;
-                to?.Send(new { k = "port.close", ext = extId, port = portId });
+                PortOpen.Remove(portId);
+                PendingPortMessages.Remove(portId);
+                ClosePort(portId, pair.A.Same(me) ? pair.B : pair.A);
                 break;
             }
+            case "port.accept":
+                if (Ports.TryGetValue(Arg(0).GetString() ?? "", out var accepted) && accepted.B?.Same(me) == true) AcceptPort(Arg(0).GetString()!);
+                break;
 
             case "tabs.query": Ok(QueryTabs(Arg(0))); break;
+            // webNavigation.getFrame / getAllFrames : cadres suivis par l'onglet (Proton Pass vérifie ainsi le cadre d'un message)
+            case "webNav.getFrame":
+            case "webNav.getAllFrames":
+            {
+                var d = Arg(0);
+                var wt = d.ValueKind == JsonValueKind.Object && d.TryGetProperty("tabId", out var wti) && wti.ValueKind == JsonValueKind.Number ? _main?.ExtFindTab(wti.GetInt32()) : null;
+                if (wt == null) { Ok(null); break; }
+                if (op == "webNav.getAllFrames") { Ok(wt.WebNavFrames()); break; }
+                int? wf = d.TryGetProperty("frameId", out var wfi) && wfi.ValueKind == JsonValueKind.Number ? wfi.GetInt32() : null;
+                string? wd = d.TryGetProperty("documentId", out var wdi) && wdi.ValueKind == JsonValueKind.String ? wdi.GetString() : null;
+                Ok(wt.WebNavFrame(wf, wd));
+                break;
+            }
             case "tabs.get": Ok(Arg(0).ValueKind == JsonValueKind.Number && _main?.ExtFindTab(Arg(0).GetInt32()) is { } tg ? TabInfo(tg) : null); break;
             case "tabs.current": Ok(tab != null ? TabInfo(tab) : null); break;
             case "tabs.create":
@@ -726,7 +937,7 @@ public static class ExtensionHost
             case "idle.query":
             {
                 double threshold = Arg(0).ValueKind == JsonValueKind.Number ? Math.Max(15, Arg(0).GetDouble()) : 60;
-                Ok(IdleSeconds() >= threshold ? "idle" : "active");
+                Ok(ExtensionNet.Locked ? "locked" : IdleSeconds() >= threshold ? "idle" : "active");
                 break;
             }
 
@@ -772,25 +983,72 @@ public static class ExtensionHost
         ok(TabInfo(tab));
     }
 
-    /// <summary>Toutes les pages ouvertes de l'extension (arrière-plan, popup) sauf les onglets.</summary>
+    /// <summary>
+    /// Toutes les pages ouvertes de l'extension : arrière-plan, popup, documents hors écran, puis ses pages ouvertes dans
+    /// un onglet (options, onboarding…), qui reçoivent aussi runtime.sendMessage dans Chrome.
+    /// </summary>
     static IEnumerable<Endpoint> ExtensionPages(string extId)
     {
         if (Backgrounds.TryGetValue(extId, out var bg)) yield return new Endpoint(bg, null, extId, "bg", null);
         foreach (var (view, owner) in PageOwners) if (owner == extId) yield return new Endpoint(view, null, extId, "popup", null);
+        if (_main == null || ChromeExtensions.Installed.FirstOrDefault(e => e.Id == extId) is not { } info) yield break;
+        var baseUrl = BaseUrl(info);
+        foreach (var t in _main.ExtTabs())
+            if (t.Browser != null && t.Url.StartsWith(baseUrl, StringComparison.OrdinalIgnoreCase))
+                yield return new Endpoint(t.Browser, null, extId, "page", t) { Url = t.Url };
     }
 
-    static object SenderOf(Endpoint from, ChromeExtension ext) => from.Tab != null
-        ? new { id = ext.Id, tab = TabInfo(from.Tab), frameId = 0, url = from.Tab.Url, origin = Origin(from.Tab.Url) }
-        : new { id = ext.Id, url = BaseUrl(ext), origin = $"https://{BrowserTab.StartHost}" };
+    /// <summary>sender des messages, comme Chrome : id, url du cadre, origin, et pour un onglet tab, frameId, documentId.</summary>
+    static object SenderOf(Endpoint from, ChromeExtension ext)
+    {
+        if (from.Tab == null)
+        {
+            var url = from.Url is { Length: > 0 } u ? u : BaseUrl(ext);
+            return new { id = ext.Id, url, origin = $"https://{BrowserTab.StartHost}" };
+        }
+        if (from.Context != 0 && from.Tab.ContextFrame(from.Context) is { } f)
+            return new { id = ext.Id, tab = TabInfo(from.Tab), frameId = f.Id, documentId = f.DocumentId, documentLifecycle = "active", url = f.Url, origin = Origin(f.Url) };
+        var pageUrl = from.Url is { Length: > 0 } pu ? pu : from.Tab.Url;
+        return new { id = ext.Id, tab = TabInfo(from.Tab), frameId = from.Frame is { } fr ? FrameIdOf(from.Tab, fr) : 0, documentId = from.Tab.MainDocumentId, documentLifecycle = "active", url = pageUrl, origin = Origin(pageUrl) };
+    }
+
+    /// <summary>frameId (Chrome) d'un cadre CEF : 0 pour le cadre principal, sinon celui que Plume a noté pour ce cadre.</summary>
+    static int FrameIdOf(BrowserTab tab, IFrame? frame)
+    {
+        try { if (frame == null || !frame.IsValid || frame.IsMain) return 0; return tab.FrameIdForUrl(frame.Url ?? "", frame.Identifier); }
+        catch { return 0; }
+    }
 
     static string Origin(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.GetLeftPart(UriPartial.Authority) : "";
 
-    static void SendRuntimeMessage(Endpoint me, ChromeExtension ext, long cb, JsonElement msg)
+    static void SendRuntimeMessage(Endpoint me, ChromeExtension ext, long cb, JsonElement msg, string? toExt = null)
     {
-        // Comme Chrome : un message de page arrive aux pages de l'extension (arrière-plan, popup), pas aux onglets
+        // Vers une autre extension : son runtime.onMessageExternal, si elle accepte les extensions (externally_connectable.ids)
+        if (toExt != null && toExt != ext.Id)
+        {
+            var other = ChromeExtensions.Installed.FirstOrDefault(e => e.Enabled && e.Id == toExt);
+            var otherTargets = other != null && AcceptsExtension(other, ext.Id) ? ExtensionPages(other.Id).ToArray() : Array.Empty<Endpoint>();
+            if (otherTargets.Length == 0) { me.Send(new { k = "res", cb, error = NoConnection }); return; }
+            Ask(me, cb, otherTargets, msg, SenderOf(me, ext), external: true);
+            return;
+        }
+        // Comme Chrome : un message arrive aux pages de l'extension (arrière-plan, popup, pages en onglet), pas aux scripts de contenu
         var targets = ExtensionPages(ext.Id).Where(p => !p.Same(me)).ToArray();
-        if (targets.Length == 0) { me.Send(new { k = "res", cb, error = "Could not establish connection. Receiving end does not exist." }); return; }
+        if (targets.Length == 0) { me.Send(new { k = "res", cb, error = NoConnection }); return; }
         Ask(me, cb, targets, msg, SenderOf(me, ext));
+    }
+
+    /// <summary>externally_connectable.ids : absent → toutes les extensions ; « * » → toutes ; sinon la liste.</summary>
+    static bool AcceptsExtension(ChromeExtension target, string fromId)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(target.ManifestJson, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+            if (!doc.RootElement.TryGetProperty("externally_connectable", out var ec) || ec.ValueKind != JsonValueKind.Object) return true;
+            if (!ec.TryGetProperty("ids", out var ids) || ids.ValueKind != JsonValueKind.Array) return false;
+            return ids.EnumerateArray().Any(x => x.ValueKind == JsonValueKind.String && (x.GetString() == "*" || x.GetString() == fromId));
+        }
+        catch { return false; }
     }
 
     static void Ask(Endpoint asker, long cb, Endpoint[] targets, JsonElement msg, object sender, bool external = false)
@@ -801,8 +1059,47 @@ public static class ExtensionHost
         // Personne ne répond jamais (page fermée…) : on libère l'attente au bout de 5 minutes
         _ = Task.Delay(TimeSpan.FromMinutes(5)).ContinueWith(_ => Engine.OnUi(() =>
         {
-            if (Replies.Remove(key, out var pr) && !pr.Done) pr.Asker.Send(new { k = "res", cb = pr.Callback, value = (object?)null });
+            if (Replies.Remove(key, out var pr) && !pr.Done) pr.Asker.Send(new { k = "res", cb = pr.Callback, error = AsyncClosed });
         }));
+    }
+
+    /// <summary>Un destinataire (popup fermée, monde isolé détruit) ne répondra plus : on ne l'attend plus.</summary>
+    static void ForgetTarget(Func<Endpoint, bool> gone)
+    {
+        foreach (var (key, pr) in Replies.ToList())
+        {
+            if (pr.Done) continue;
+            // Seuls les destinataires qui n'ont pas encore répondu comptent : ils attendaient une réponse asynchrone
+            int n = 0;
+            for (int i = 0; i < pr.Targets.Length; i++)
+                if (!pr.Counted.Contains(i) && gone(pr.Targets[i])) { pr.Counted.Add(i); n++; }
+            if (n == 0) continue;
+            pr.Remaining -= n;
+            if (pr.Remaining > 0) continue;
+            pr.Done = true;
+            Replies.Remove(key);
+            // Un destinataire avait promis une réponse (return true) puis a disparu : erreur de Chrome pour ce cas
+            pr.Asker.Send(new { k = "res", cb = pr.Callback, error = AsyncClosed });
+        }
+    }
+
+    // Ports : informations d'ouverture (pour essayer le destinataire suivant) et messages en attente d'acceptation
+    static readonly Dictionary<string, (string Name, object Sender, bool External)> PortOpen = new();
+    static readonly Dictionary<string, List<JsonElement>> PendingPortMessages = new();
+
+    static void QueuePortMessage(string portId, JsonElement msg)
+    {
+        if (!PendingPortMessages.TryGetValue(portId, out var list)) PendingPortMessages[portId] = list = new List<JsonElement>();
+        if (list.Count < 500) list.Add(msg);
+    }
+
+    /// <summary>Le destinataire a accepté le port (il écoute onConnect) : les messages en attente partent.</summary>
+    static void AcceptPort(string portId)
+    {
+        if (!PortCandidates.Remove(portId)) return;
+        if (!Ports.TryGetValue(portId, out var pair) || pair.B == null) return;
+        if (PendingPortMessages.Remove(portId, out var list))
+            foreach (var msg in list) pair.B.Send(new { k = "port.msg", ext = pair.B.Ext, port = portId, msg });
     }
 
     static object TabInfo(BrowserTab t) => new
@@ -1204,7 +1501,7 @@ public static class ExtensionHost
             var payloadArgs = new object[] { JsonSerializer.Deserialize<JsonElement>(json), area };
             var areaArgs = new object[] { JsonSerializer.Deserialize<JsonElement>(json) };
             // Toutes les parties de l'extension l'apprennent : pages, popup, onglets
-            var endpoints = ExtensionPages(ext).Select(p => p.Browser).Distinct().Select(b => new Endpoint(b, null, ext, "", null)).ToList();
+            var endpoints = ExtensionPages(ext).Where(p => p.Tab == null).Select(p => p.Browser).Distinct().Select(b => new Endpoint(b, null, ext, "", null)).ToList();
             // … et les onglets où ses scripts tournent (leurs mondes isolés), ou ses pages ouvertes dans un onglet
             var extInfo = ChromeExtensions.Installed.FirstOrDefault(e => e.Id == ext);
             if (_main != null && extInfo != null)

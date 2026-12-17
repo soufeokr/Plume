@@ -1,0 +1,52 @@
+# Outil de développement : télécharge des extensions Chrome/Opera (sources dépaquetées) en artefact,
+# pour analyser leur code et tester Plume. Rien n'est commité ni publié.
+name: Fetch extensions
+
+on:
+  workflow_dispatch:
+    inputs:
+      ids:
+        description: "Identifiants Chrome Web Store (séparés par des espaces)"
+        required: false
+        default: ""
+      opera:
+        description: "Slugs addons.opera.com (séparés par des espaces)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Télécharger
+        env:
+          IDS: ${{ inputs.ids }}
+          OPERA: ${{ inputs.opera }}
+        run: |
+          set -u
+          mkdir -p ext crx
+          ok=0; ko=0
+          for id in $IDS; do
+            [[ "$id" =~ ^[a-p]{32}$ ]] || { echo "id invalide: $id"; continue; }
+            url="https://clients2.google.com/service/update2/crx?response=redirect&prodversion=150.0.0.0&acceptformat=crx2,crx3&x=id%3D${id}%26installsource%3Dondemand%26uc"
+            if curl -sfL --retry 3 -o "crx/$id.crx" "$url" && [ -s "crx/$id.crx" ]; then
+              mkdir -p "ext/$id"; unzip -qo "crx/$id.crx" -d "ext/$id" 2>/dev/null || true
+              if [ -f "ext/$id/manifest.json" ]; then ok=$((ok+1)); echo "OK $id"; else ko=$((ko+1)); echo "ÉCHEC dépaquetage $id"; fi
+            else ko=$((ko+1)); echo "ÉCHEC téléchargement $id"; fi
+          done
+          for slug in $OPERA; do
+            [[ "$slug" =~ ^[a-z0-9-]+$ ]] || { echo "slug invalide: $slug"; continue; }
+            if curl -sfL --retry 3 -o "crx/opera-$slug.crx" "https://addons.opera.com/extensions/download/$slug/" && [ -s "crx/opera-$slug.crx" ]; then
+              mkdir -p "ext/opera-$slug"; unzip -qo "crx/opera-$slug.crx" -d "ext/opera-$slug" 2>/dev/null || true
+              [ -f "ext/opera-$slug/manifest.json" ] && { ok=$((ok+1)); echo "OK opera-$slug"; } || { ko=$((ko+1)); echo "ÉCHEC opera-$slug"; }
+            else ko=$((ko+1)); echo "ÉCHEC téléchargement opera-$slug"; fi
+          done
+          echo "$ok OK, $ko échecs"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extensions
+          path: ext
+          retention-days: 14

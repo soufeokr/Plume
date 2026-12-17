@@ -18,6 +18,11 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Banc de test : extensions à tester seulement (clés séparées par des virgules, vide = toutes)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -138,16 +143,23 @@ jobs:
 
       - name: Banc de test
         shell: pwsh
+        env:
+          ONLY: ${{ inputs.only }}
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
           $exe = (Resolve-Path plume/Plume.exe).Path
           # Plume est une application fenêtrée : on attend sa fin explicitement (délai global borné)
-          $p = Start-Process -FilePath $exe -ArgumentList @('--selftest', (Resolve-Path out).Path, '--parallel', '3', '--timeout-min', '24') -PassThru
+          $argv = @('--selftest', (Resolve-Path out).Path, '--parallel', '3', '--timeout-min', '24')
+          # Clés d'extensions (lettres, chiffres, tirets, virgules) : jamais autre chose dans la ligne de commande
+          if ($env:ONLY -match '^[a-z0-9,-]+$') { $argv += @('--only', $env:ONLY) }
+          $p = Start-Process -FilePath $exe -ArgumentList $argv -PassThru
           if (-not $p.WaitForExit(28 * 60 * 1000)) { Write-Warning "Banc de test arrêté (délai dépassé)"; $p.Kill($true) }
           Get-Process Plume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           if (Test-Path out/summary.md) { Get-Content out/summary.md -Encoding utf8 | Out-String | Write-Output; Get-Content out/summary.md -Encoding utf8 -Raw | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY }
           else { Write-Warning "Pas de summary.md" }
           if (Test-Path out/selftest.log) { Get-Content out/selftest.log -Encoding utf8 }
+          # Banc restreint (only) : journaux complets des extensions testées, pour le diagnostic
+          if ($env:ONLY -match '^[a-z0-9,-]+$') { Get-ChildItem out -Recurse -Filter ext-install.log | ForEach-Object { Write-Output "===== $($_.FullName) ====="; Get-Content $_.FullName -Encoding utf8 -Tail 400 } }
           # Rapport complet aussi dans le journal du job (lisible sans télécharger l'artefact)
           if (Test-Path out/report.json) { Write-Output "===== report.json ====="; Get-Content out/report.json -Encoding utf8 }
 
@@ -157,6 +169,35 @@ jobs:
           name: selftest
           path: out/
           if-no-files-found: warn
+
+  # DIAG TEMPORAIRE (f2) : extraits du code d'extensions (non commités), retiré avant livraison
+  diag:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          mkdir x && cd x
+          for id in kbfnbcaeplbcioakkpcpgfkobkghlhen aapbdbdomjkkjkaonfhkkikfgjllcleb jplgfhpmjnbigmhklmmbgecoobifkmpa; do
+            curl -sL -o $id.crx "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=140.0&acceptformat=crx2,crx3&x=id%3D$id%26uc"
+            mkdir $id; (cd $id && unzip -qo ../$id.crx 2>/dev/null; true); ls $id | head -30
+          done
+          cat > g.py <<'PY'
+          import os,re,sys
+          root,pats,w,maxn=sys.argv[1],sys.argv[2].split('|'),int(sys.argv[3]),int(sys.argv[4])
+          for dp,dn,fn in os.walk(root):
+            for f in fn:
+              if not f.endswith(('.js','.html','.json','.css')): continue
+              t=open(os.path.join(dp,f),encoding='utf-8',errors='replace').read()
+              for p in pats:
+                n=0
+                for m in re.finditer(re.escape(p),t):
+                  print('---',os.path.join(dp,f)[len(root):],p,m.start()); print(t[max(0,m.start()-w):m.end()+w].replace('\n',' ')); n+=1
+                  if n>=maxn: break
+          PY
+          python3 g.py kbfnbcaeplbcioakkpcpgfkobkghlhen 'CSRFToken|csrf-token|oranonymous|Iterable client access token|cookies.get' 500 3
+          python3 g.py aapbdbdomjkkjkaonfhkkikfgjllcleb 'fonts.googleapis|json+protobuf|Content-Type|SupportedLanguages' 300 3
+          python3 g.py jplgfhpmjnbigmhklmmbgecoobifkmpa 'onAuthRequired|asyncBlocking' 600 3
+          cat jplgfhpmjnbigmhklmmbgecoobifkmpa/manifest.json aapbdbdomjkkjkaonfhkkikfgjllcleb/manifest.json kbfnbcaeplbcioakkpcpgfkobkghlhen/manifest.json
 
   android:
     name: Android

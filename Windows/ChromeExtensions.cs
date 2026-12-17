@@ -29,7 +29,7 @@ public sealed class ChromeExtension
     public string? Options { get; init; }
     /// <summary>manifest.json tel quel (rendu par chrome.runtime.getManifest()).</summary>
     public string ManifestJson { get; init; } = "{}";
-    /// <summary>Elle filtre le réseau par webRequest bloquant : pas disponible dans Plume (declarativeNetRequest l'est).</summary>
+    /// <summary>Elle filtre le réseau par webRequest bloquant (relié au réseau du moteur, voir WebRequest.cs).</summary>
     public bool NeedsNetworkBlocking { get; init; }
     public bool HasBackground => Background != null;
     public bool HasPopup => Popup != null;
@@ -38,7 +38,7 @@ public sealed class ChromeExtension
 
     /// <summary>Ce que Plume sait faire tourner de cette extension.</summary>
     public string Support => NeedsNetworkBlocking
-        ? "Compatible en partie : tout fonctionne sauf le filtrage du réseau (le bloqueur de pubs de Plume s'en charge)."
+        ? "Compatible : filtrage du réseau (webRequest), scripts de page, fenêtre, arrière-plan, stockage et messages."
         : Scripts.Count == 0 && !HasBackground && !HasPopup
             ? "Rien à faire tourner : cette extension ne contient ni script, ni fenêtre."
             : "Compatible : scripts de page, fenêtre, arrière-plan, stockage et messages.";

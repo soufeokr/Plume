@@ -36,7 +36,39 @@ var __plx = (function(){
    catch (e) { delete pending[id]; ko(e); }
   });
  }
- function R(ext) { return reg[ext] || (reg[ext] = { ev: {}, ports: {}, ctx: 'content' }); }
+ // Envoi sans réponse attendue (réponses de webRequest bloquant : traitées par Plume sans passer par l'interface)
+ function raw(ext, ctx, op, args) {
+  if (!post) return;
+  try { post('{"p":"plx","t":"' + TOKEN + '","ext":' + stringify(String(ext)) + ',"ctx":' + stringify(String(ctx)) + ',"op":"' + op + '","a":' + stringify(args) + ',"cb":0}'); } catch (e) {}
+ }
+ function R(ext) { return reg[ext] || (reg[ext] = { ev: {}, ports: {}, wr: {}, ctx: 'content' }); }
+ // chrome.webRequest : Plume envoie la requête (détails) avec la liste des écouteurs concernés ;
+ // phase de la requête = onBeforeRequest, puis onBeforeSendHeaders (en-têtes modifiables), puis onSendHeaders, en un seul aller-retour
+ function hcopy(a) { return Array.isArray(a) ? a.map(function (h) { return { name: h && h.name, value: h && h.value }; }) : []; }
+ function wrCall(f, d) { try { return f(d); } catch (e) { console.error('[Plume webRequest]', e); return null; } }
+ function wrDeliver(o) {
+  var r = R(o.ext), wr = r.wr, d = o.d || {}, out = null, i, v, f;
+  if (o.t === 'e') { var l = o.l || []; for (i = 0; i < l.length; i++) { f = wr[l[i]]; if (f) wrCall(f, Object.assign({}, d)); } return; }
+  var b = o.b || [];
+  for (i = 0; i < b.length && !out; i++) {
+   f = wr[b[i]]; if (!f) continue;
+   v = wrCall(f, Object.assign({}, d));
+   if (v && typeof v === 'object') { if (v.cancel === true) out = { cancel: true }; else if (typeof v.redirectUrl === 'string' && v.redirectUrl) out = { redirectUrl: v.redirectUrl }; }
+  }
+  if (!out) {
+   var h = o.h || [], changed = false, s = o.s || [], n = o.n || [];
+   for (i = 0; i < s.length && !out; i++) {
+    f = wr[s[i]]; if (!f) continue;
+    v = wrCall(f, Object.assign({}, d, { requestHeaders: hcopy(h) }));
+    if (v && typeof v === 'object') { if (v.cancel === true) out = { cancel: true }; else if (Array.isArray(v.requestHeaders)) { h = v.requestHeaders; changed = true; } }
+   }
+   if (!out) {
+    for (i = 0; i < n.length; i++) { f = wr[n[i]]; if (f) wrCall(f, Object.assign({}, d, { requestHeaders: hcopy(h) })); }
+    if (changed) out = { requestHeaders: hcopy(h) };
+   }
+  }
+  if (o.id) raw(o.ext, r.ctx, 'wr.r', [o.id, out]);
+ }
  function fire(ext, name, args) {
   var l = (R(ext).ev[name] || []).slice();
   for (var i = 0; i < l.length; i++) { try { l[i].apply(null, args); } catch (e) { console.error('[Plume extension]', e); } }
@@ -54,6 +86,12 @@ var __plx = (function(){
   return { addListener: function (f) { if (l().indexOf(f) < 0) l().push(f); }, removeListener: function (f) { var a = l(), i = a.indexOf(f); if (i >= 0) a.splice(i, 1); },
    hasListener: function (f) { return l().indexOf(f) >= 0; }, hasListeners: function () { return l().length > 0; },
    addRules: function () {}, removeRules: function () {}, getRules: function (a, cb) { if (typeof cb === 'function') cb([]); } };
+ }
+ // Écouteurs de chrome.storage.onChanged : Plume n'envoie les changements (parfois volumineux) qu'aux parties qui écoutent
+ function evtWatched(ext, name) {
+  var e = evt(ext, name), add = e.addListener, r = R(ext);
+  e.addListener = function (f) { add(f); if (!r.sw) { r.sw = 1; call(ext, r.ctx, 'storage.watch', []).catch(function () {}); } };
+  return e;
  }
  function deliver(o) {
   try {
@@ -74,6 +112,7 @@ var __plx = (function(){
    if (o.k === 'port.msg') { var pt = r.ports[o.port]; if (pt) fire(o.ext, 'port.' + o.port + '.msg', [o.msg, pt]); return; }
    if (o.k === 'port.close') { var pc = r.ports[o.port]; if (pc) { delete r.ports[o.port]; fire(o.ext, 'port.' + o.port + '.close', [pc]); } return; }
    if (o.k === 'event') { fire(o.ext, o.name, o.args || []); return; }
+   if (o.k === 'wr') { wrDeliver(o); return; }
   } catch (e) { console.error('[Plume extension]', e); }
  }
  // Un seul répartiteur par page (nom secret, sans le jeton) ; un second exemplaire de l'API (scripting.executeScript)
@@ -85,7 +124,9 @@ var __plx = (function(){
   Object.defineProperty(window, DNAME, { value: function (s) {
    var o = typeof s === 'string' ? parse(s) : s;
    if (o && o.k === '__reg') { if (o.t === TOKEN && typeof o.fn === 'function') extra.push(o.fn); return; }
-   deliver(o); for (var i = 0; i < extra.length; i++) { try { extra[i](o); } catch (e) {} }
+   // Lot d'évènements (webRequest) : livrés dans l'ordre
+   var list = Array.isArray(o) ? o : [o];
+   for (var j = 0; j < list.length; j++) { deliver(list[j]); for (var i = 0; i < extra.length; i++) { try { extra[i](list[j]); } catch (e) {} } }
   }, enumerable: false, configurable: false, writable: false });
  }
 
@@ -108,24 +149,31 @@ var __plx = (function(){
   function probe(k) { return typeof k === 'symbol' || k === 'then' || k === 'default' || k === '__esModule' || k === 'toJSON' || k === 'constructor' || k === 'prototype'; }
   function stub(path) {
    return new Proxy(function () {}, {
-    get: function (t, k) { if (probe(k)) return undefined; if (/^on[A-Z]/.test(k)) return ev(path + '.' + k); return stub(path + '.' + k); },
+    // Lue comme un nombre ou un texte (constante inconnue : « X.MAX - 1 », `${X}`) : NaN ou '' plutôt qu'une erreur
+    get: function (t, k) { if (k === Symbol.toPrimitive) return function (hint) { return hint === 'number' ? NaN : ''; };
+     if (probe(k)) return undefined; if (/^on[A-Z]/.test(k)) return ev(path + '.' + k); return stub(path + '.' + k); },
     apply: function (t, self, args) { var cb = last(args); if (cb) setTimeout(function () { cb(); }, 0); return P.resolve(); }
    });
   }
   function area(n) {
    var a = { get: op('storage.get', function (x) { return [n, x.length ? x[0] : null]; }), set: op('storage.set', function (x) { return [n, x[0] || {}]; }),
     remove: op('storage.remove', function (x) { return [n, x[0]]; }), clear: op('storage.clear', function () { return [n]; }),
-    getBytesInUse: res(0), setAccessLevel: res(undefined), onChanged: ev('storage.' + n + '.onChanged'),
-    QUOTA_BYTES: 10485760 };
+    getBytesInUse: op('storage.bytes', function (x) { return [n, x.length ? x[0] : null]; }), setAccessLevel: res(undefined), onChanged: evtWatched(ID, 'storage.' + n + '.onChanged'),
+    QUOTA_BYTES: n === 'sync' ? 102400 : 10485760 };
+   if (n === 'sync') { a.QUOTA_BYTES_PER_ITEM = 8192; a.MAX_ITEMS = 512; a.MAX_WRITE_OPERATIONS_PER_HOUR = 1800; a.MAX_WRITE_OPERATIONS_PER_MINUTE = 120; a.MAX_SUSTAINED_WRITE_OPERATIONS_PER_MINUTE = 1000000; }
    return a;
   }
   var url = function (p) { return BASE + String(p || '').replace(/^\//, ''); };
   var tabMsg = function () { var a = plain(arguments); return wrap(call(ID, CTX, 'tabs.sendMessage', [a[0], a[1]]), arguments); };
   var exec = function () { var a = plain(arguments), d = a[0] || {}; return wrap(call(ID, CTX, 'scripting.exec', [d.target && d.target.tabId, d.func ? String(d.func) : null, d.args || [], d.files || [], !!(d.target && d.target.allFrames), d.world === 'MAIN' ? 'MAIN' : 'ISOLATED']), arguments); };
-  var exec2 = function () { var a = plain(arguments), id = typeof a[0] === 'number' ? a[0] : null, d = (id === null ? a[0] : a[1]) || {}; return wrap(call(ID, CTX, 'scripting.exec', [id, d.code ? '()=>{' + d.code + '\n}' : null, [], d.file ? [d.file] : [], !!d.allFrames]).then(function (x) { return (x || []).map(function (y) { return y.result; }); }), arguments); };
+  // tabs.executeScript (MV2) : code ou fichier, dans le monde isolé de l'extension, cadre choisi (frameId) ou tous (allFrames) ;
+  // renvoie la valeur de la dernière expression de chaque cadre, comme Chrome
+  function tdet(a) { var id = typeof a[0] === 'number' ? a[0] : null, d = (id === null ? a[0] : a[1]) || {}; return [id, d]; }
+  var exec2 = function () { var t = tdet(plain(arguments)), d = t[1]; return wrap(call(ID, CTX, 'tabs.exec', [t[0], d.code != null ? String(d.code) : null, d.file ? String(d.file) : null, !!d.allFrames, typeof d.frameId === 'number' ? d.frameId : null, d.runAt || 'document_idle', !!d.matchAboutBlank]), arguments); };
   var css = function () { var a = plain(arguments), d = a[0] || {}; return wrap(call(ID, CTX, 'scripting.css', [d.target && d.target.tabId, d.css || null, d.files || []]), arguments); };
   var uncss = function () { var a = plain(arguments), d = a[0] || {}; return wrap(call(ID, CTX, 'scripting.uncss', [d.target && d.target.tabId, d.css || null, d.files || []]), arguments); };
-  var uncss2 = function () { var a = plain(arguments), id = typeof a[0] === 'number' ? a[0] : null, d = (id === null ? a[0] : a[1]) || {}; return wrap(call(ID, CTX, 'scripting.uncss', [id, d.code || null, d.file ? [d.file] : []]), arguments); };
+  function cssOp(remove) { return function () { var t = tdet(plain(arguments)), d = t[1]; return wrap(call(ID, CTX, 'tabs.css', [t[0], d.code != null ? String(d.code) : null, d.file ? String(d.file) : null, !!d.allFrames, typeof d.frameId === 'number' ? d.frameId : null, remove, !!d.matchAboutBlank]).then(function () {}), arguments); }; }
+  var uncss2 = cssOp(true);
   // chrome.declarativeNetRequest : règles réseau appliquées par Plume aux onglets (voir DeclarativeNetRequest.cs)
   function dnrOp(name) { return op('dnr.' + name, function (x) { return [x.length && x[0] != null ? x[0] : null]; }); }
   var dnr = {
@@ -147,11 +195,63 @@ var __plx = (function(){
    HeaderOperation: { APPEND: 'append', SET: 'set', REMOVE: 'remove' },
    UnsupportedRegexReason: { SYNTAX_ERROR: 'syntaxError', MEMORY_LIMIT_EXCEEDED: 'memoryLimitExceeded' }
   };
-  var css2 = function () { var a = plain(arguments), id = typeof a[0] === 'number' ? a[0] : null, d = (id === null ? a[0] : a[1]) || {}; return wrap(call(ID, CTX, 'scripting.css', [id, d.code || null, d.file ? [d.file] : []]), arguments); };
+  var css2 = cssOp(false);
+  // chrome.webRequest : écouteurs inscrits chez Plume avec leur filtre (adresses, types, onglet) ; les requêtes des onglets
+  // leur parviennent depuis le moteur réseau, et les réponses bloquantes (annuler, rediriger, en-têtes) y sont appliquées
+  var wrSeq = 0, wrPre = CTX + '-' + Math.random().toString(36).slice(2, 8) + '-';
+  function wrEv(name) {
+   var list = [];
+   function find(f) { for (var i = 0; i < list.length; i++) if (list[i].f === f) return i; return -1; }
+   return {
+    addListener: function (f, filter, spec) {
+     if (typeof f !== 'function' || find(f) >= 0) return;
+     var lid = wrPre + (++wrSeq); list.push({ f: f, lid: lid }); r.wr[lid] = f;
+     call(ID, CTX, 'webRequest.add', [name, lid, filter && typeof filter === 'object' ? filter : {}, Array.isArray(spec) ? spec : []]).catch(function (e) { console.warn('[Plume webRequest]', e && e.message || e); });
+    },
+    removeListener: function (f) { var i = find(f); if (i < 0) return; var lid = list[i].lid; list.splice(i, 1); delete r.wr[lid]; call(ID, CTX, 'webRequest.remove', [lid]).catch(function () {}); },
+    hasListener: function (f) { return find(f) >= 0; }, hasListeners: function () { return list.length > 0; },
+    addRules: function () {}, removeRules: function () {}, getRules: function (a, cb) { if (typeof cb === 'function') cb([]); }
+   };
+  }
+  function opts(names) { var o = {}; names.forEach(function (n) { o[n.replace(/[A-Z]/g, function (c) { return '_' + c; }).toUpperCase()] = n; }); return o; }
+  var webRequest = {
+   onBeforeRequest: wrEv('onBeforeRequest'), onBeforeSendHeaders: wrEv('onBeforeSendHeaders'), onSendHeaders: wrEv('onSendHeaders'),
+   onHeadersReceived: wrEv('onHeadersReceived'), onAuthRequired: wrEv('onAuthRequired'), onResponseStarted: wrEv('onResponseStarted'),
+   onBeforeRedirect: wrEv('onBeforeRedirect'), onCompleted: wrEv('onCompleted'), onErrorOccurred: wrEv('onErrorOccurred'), onActionIgnored: ev('webRequest.onActionIgnored'),
+   // Plume n'a pas de cache de décisions : rien à vider
+   handlerBehaviorChanged: res(undefined),
+   MAX_HANDLER_BEHAVIOR_CHANGED_CALLS_PER_10_MINUTES: 20,
+   ResourceType: { MAIN_FRAME: 'main_frame', SUB_FRAME: 'sub_frame', STYLESHEET: 'stylesheet', SCRIPT: 'script', IMAGE: 'image', FONT: 'font', OBJECT: 'object', XMLHTTPREQUEST: 'xmlhttprequest', PING: 'ping', CSP_REPORT: 'csp_report', MEDIA: 'media', WEBSOCKET: 'websocket', WEBBUNDLE: 'webbundle', OTHER: 'other' },
+   OnBeforeRequestOptions: opts(['blocking', 'requestBody', 'extraHeaders']), OnBeforeSendHeadersOptions: opts(['requestHeaders', 'blocking', 'extraHeaders']),
+   OnSendHeadersOptions: opts(['requestHeaders', 'extraHeaders']), OnHeadersReceivedOptions: opts(['blocking', 'responseHeaders', 'extraHeaders']),
+   OnAuthRequiredOptions: opts(['responseHeaders', 'blocking', 'asyncBlocking', 'extraHeaders']), OnResponseStartedOptions: opts(['responseHeaders', 'extraHeaders']),
+   OnBeforeRedirectOptions: opts(['responseHeaders', 'extraHeaders']), OnCompletedOptions: opts(['responseHeaders', 'extraHeaders']), OnErrorOccurredOptions: opts(['extraHeaders'])
+  };
+  // chrome.privacy : réglages appliqués au moteur quand Plume sait le faire (prédiction réseau, WebRTC, ping des liens)
+  function setting(key, def) {
+   return { get: function () { return wrap(call(ID, CTX, 'privacy.get', [key]).then(function (v) { return { value: v === null || v === undefined ? def : v, levelOfControl: 'controllable_by_this_extension' }; }), arguments); },
+    set: function () { var a = plain(arguments); return wrap(call(ID, CTX, 'privacy.set', [key, a[0] && a[0].value !== undefined ? a[0].value : null]).then(function () {}), arguments); },
+    clear: function () { return wrap(call(ID, CTX, 'privacy.set', [key, null]).then(function () {}), arguments); },
+    onChange: ev('privacy.' + key + '.onChange') };
+  }
+  var privacy = {
+   network: { networkPredictionEnabled: setting('network.networkPredictionEnabled', true), webRTCIPHandlingPolicy: setting('network.webRTCIPHandlingPolicy', 'default'),
+    webRTCMultipleRoutesEnabled: setting('network.webRTCMultipleRoutesEnabled', true), webRTCNonProxiedUdpEnabled: setting('network.webRTCNonProxiedUdpEnabled', true) },
+   services: { alternateErrorPagesEnabled: setting('services.alternateErrorPagesEnabled', false), autofillEnabled: setting('services.autofillEnabled', true),
+    autofillAddressEnabled: setting('services.autofillAddressEnabled', true), autofillCreditCardEnabled: setting('services.autofillCreditCardEnabled', true),
+    passwordSavingEnabled: setting('services.passwordSavingEnabled', true), safeBrowsingEnabled: setting('services.safeBrowsingEnabled', false),
+    safeBrowsingExtendedReportingEnabled: setting('services.safeBrowsingExtendedReportingEnabled', false), searchSuggestEnabled: setting('services.searchSuggestEnabled', true),
+    spellingServiceEnabled: setting('services.spellingServiceEnabled', false), translationServiceEnabled: setting('services.translationServiceEnabled', false) },
+   websites: { hyperlinkAuditingEnabled: setting('websites.hyperlinkAuditingEnabled', true), thirdPartyCookiesAllowed: setting('websites.thirdPartyCookiesAllowed', true),
+    referrersEnabled: setting('websites.referrersEnabled', true), doNotTrackEnabled: setting('websites.doNotTrackEnabled', false),
+    protectedContentEnabled: setting('websites.protectedContentEnabled', true), topicsEnabled: setting('websites.topicsEnabled', false),
+    fledgeEnabled: setting('websites.fledgeEnabled', false), adMeasurementEnabled: setting('websites.adMeasurementEnabled', false) },
+   IPHandlingPolicy: { DEFAULT: 'default', DEFAULT_PUBLIC_AND_PRIVATE_INTERFACES: 'default_public_and_private_interfaces', DEFAULT_PUBLIC_INTERFACE_ONLY: 'default_public_interface_only', DISABLE_NON_PROXIED_UDP: 'disable_non_proxied_udp' }
+  };
   var action = { setBadgeText: op('action.set', function (x) { return ['badge', x[0] || {}]; }), setBadgeBackgroundColor: op('action.set', function (x) { return ['color', x[0] || {}]; }),
    setBadgeTextColor: res(undefined), setTitle: op('action.set', function (x) { return ['title', x[0] || {}]; }), setIcon: res(undefined),
-   getBadgeText: op('action.get', function () { return ['badge']; }), getTitle: op('action.get', function () { return ['title']; }),
-   setPopup: op('action.set', function (x) { return ['popup', x[0] || {}]; }), getPopup: op('action.get', function () { return ['popup']; }),
+   getBadgeText: op('action.get', function (x) { return ['badge', x[0] || {}]; }), getTitle: op('action.get', function (x) { return ['title', x[0] || {}]; }),
+   setPopup: op('action.set', function (x) { return ['popup', x[0] || {}]; }), getPopup: op('action.get', function (x) { return ['popup', x[0] || {}]; }),
    enable: res(undefined), disable: res(undefined), openPopup: op('action.open'), getUserSettings: res({ isOnToolbar: true }), onClicked: ev('action.onClicked') };
   var alarms = {}, alarmEv = ev('alarms.onAlarm');
   // chrome.idle : activité réelle de l'utilisateur (dernière saisie clavier/souris, lue par Plume)
@@ -236,7 +336,7 @@ var __plx = (function(){
     openOptionsPage: op('runtime.options'), getPlatformInfo: res({ os: 'win', arch: 'x86-64', nacl_arch: 'x86-64' }), setUninstallURL: res(undefined),
     reload: op('runtime.reload'), requestUpdateCheck: res(['no_update']), getContexts: res([]), lastError: undefined,
     getBackgroundPage: res(function () { return CTX === 'bg' ? window : null; }), sendNativeMessage: function () { return wrap(P.reject(new Error('Messages natifs non pris en charge')), arguments); } },
-   storage: { local: area('local'), sync: area('sync'), session: area('session'), managed: { get: res({}), onChanged: ev('storage.managed.onChanged') }, onChanged: ev('storage.onChanged') },
+   storage: { local: area('local'), sync: area('sync'), session: area('session'), managed: { get: res({}), getBytesInUse: res(0), onChanged: ev('storage.managed.onChanged') }, onChanged: evtWatched(ID, 'storage.onChanged') },
    i18n: { getMessage: function (k, s) { var m = MSGS[k] || MSGS[String(k).toLowerCase()] || ''; if (s != null) [].concat(s).forEach(function (v, i) { m = m.split('$' + (i + 1)).join(v); }); return m; },
     getUILanguage: function () { return navigator.language; }, getAcceptLanguages: res([navigator.language]), detectLanguage: res({ isReliable: false, languages: [] }) },
    tabs: { query: op('tabs.query', function (x) { return [x[0] || {}]; }), get: op('tabs.get'),
@@ -275,11 +375,13 @@ var __plx = (function(){
     clear: res(true), update: res(true), getAll: res({}), onClicked: ev('notifications.onClicked'), onClosed: ev('notifications.onClosed'), onButtonClicked: ev('notifications.onButtonClicked') },
    contextMenus: { create: function (p, cb) { if (typeof cb === 'function') setTimeout(cb, 0); return (p && p.id) || Date.now(); }, update: res(undefined), remove: res(undefined), removeAll: res(undefined), onClicked: ev('contextMenus.onClicked') },
    permissions: { contains: res(true), request: res(true), remove: res(true), getAll: res({ permissions: (MAN.permissions || []).filter(function (x) { return x.indexOf('://') < 0; }), origins: ['<all_urls>'] }), onAdded: ev('permissions.onAdded'), onRemoved: ev('permissions.onRemoved') },
-   extension: { getURL: url, getBackgroundPage: function () { return CTX === 'bg' ? window : null; }, getViews: function () { return []; }, isAllowedIncognitoAccess: res(false), isAllowedFileSchemeAccess: res(false), inIncognitoContext: false, onRequest: ev('extension.onRequest'), sendRequest: function () {} },
+   extension: { getURL: url, getBackgroundPage: function () { return CTX === 'bg' ? window : null; }, getViews: function (o) { var t = o && o.type; return (CTX === 'bg' && (!t || t === 'background')) || (CTX === 'popup' && (!t || t === 'popup')) || (CTX === 'page' && (!t || t === 'tab')) ? [window] : []; }, isAllowedIncognitoAccess: res(false), isAllowedFileSchemeAccess: res(false), inIncognitoContext: false, onRequest: ev('extension.onRequest'), sendRequest: function () {} },
    management: { getSelf: res({ id: ID, name: MAN.name, version: MAN.version, enabled: true, installType: 'normal', type: 'extension' }), getAll: res([]), onEnabled: ev('management.onEnabled'), onDisabled: ev('management.onDisabled') },
    downloads: { download: op('downloads.download', function (x) { return [x[0] || {}]; }), search: res([]), onChanged: ev('downloads.onChanged'), onCreated: ev('downloads.onCreated') },
    cookies: { get: res(null), getAll: res([]), set: res(null), remove: res(null), getAllCookieStores: res([{ id: '0', tabIds: [] }]), onChanged: ev('cookies.onChanged') },
-   webNavigation: { getFrame: res(null), getAllFrames: res([]), onCommitted: ev('webNavigation.onCommitted'), onCompleted: ev('webNavigation.onCompleted'), onBeforeNavigate: ev('webNavigation.onBeforeNavigate'), onDOMContentLoaded: ev('webNavigation.onDOMContentLoaded'), onHistoryStateUpdated: ev('webNavigation.onHistoryStateUpdated'), onCreatedNavigationTarget: ev('webNavigation.onCreatedNavigationTarget') },
+   webRequest: webRequest, privacy: privacy,
+   webNavigation: { getFrame: op('webNavigation.getFrame', function (x) { return [x[0] || {}]; }), getAllFrames: op('webNavigation.getAllFrames', function (x) { return [x[0] || {}]; }),
+    onErrorOccurred: ev('webNavigation.onErrorOccurred'), onReferenceFragmentUpdated: ev('webNavigation.onReferenceFragmentUpdated'), onTabReplaced: ev('webNavigation.onTabReplaced'), onCommitted: ev('webNavigation.onCommitted'), onCompleted: ev('webNavigation.onCompleted'), onBeforeNavigate: ev('webNavigation.onBeforeNavigate'), onDOMContentLoaded: ev('webNavigation.onDOMContentLoaded'), onHistoryStateUpdated: ev('webNavigation.onHistoryStateUpdated'), onCreatedNavigationTarget: ev('webNavigation.onCreatedNavigationTarget') },
    commands: { getAll: res([]), onCommand: ev('commands.onCommand') },
    offscreen: { createDocument: function (o) { return wrap(call(ID, CTX, 'offscreen.create', [String((o && o.url) || '')]), arguments); }, closeDocument: function () { return wrap(call(ID, CTX, 'offscreen.close', []), arguments); },
     hasDocument: function () { return wrap(call(ID, CTX, 'offscreen.has', []), arguments); },

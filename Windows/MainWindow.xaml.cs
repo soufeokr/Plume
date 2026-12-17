@@ -169,7 +169,7 @@ public partial class MainWindow : Window
 
     // ───────────────────────── Onglets ─────────────────────────
 
-    async Task<BrowserTab> NewTab(string? url, bool activate = true, bool isPrivate = false, int? index = null)
+    async Task<BrowserTab> NewTab(string? url, bool activate = true, bool isPrivate = false, int? index = null, BrowserTab? opener = null)
     {
         var tab = new BrowserTab(isPrivate) { Workspace = ActiveWorkspace };
         tab.Changed += t =>
@@ -189,6 +189,8 @@ public partial class MainWindow : Window
 
         // À la fin de la liste, ou à la place demandée (« Nouvel onglet en dessous », « Dupliquer »)
         _tabs.Insert(Math.Clamp(index ?? _tabs.Count, PinnedCount, _tabs.Count), tab);
+        // Extensions : tabs.onCreated (et webNavigation.onCreatedNavigationTarget pour une fenêtre ouverte par une page)
+        ExtensionHost.TabCreated(tab, opener, url);
         tab.SetCompact(TabsCompact);
         HookTabHeader(tab);
         SyncTabStrips();

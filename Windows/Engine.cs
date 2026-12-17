@@ -77,6 +77,16 @@ public static class Engine
         cef.CefCommandLineArgs["enable-smooth-scrolling"] = "1";
         // Mode sombre forcé : fait par Dark Reader dans les pages (NightMode), plus fidèle que l'inversion du moteur
         cef.CefCommandLineArgs["enable-features"] = features;
+        // Extensions : leurs scripts de contenu (all_frames), leur API dans les mondes isolés et le pont externally_connectable
+        // doivent aussi atteindre les cadres d'autres sites (connexion dans un iframe, gestionnaires de mots de passe,
+        // bloqueurs). Avec l'isolation stricte des sites, ces cadres vivent dans un autre processus que la session du moteur
+        // ne voit pas : rien n'y tourne. Plume la désactive donc quand une extension est active (comme beaucoup de
+        // navigateurs CEF) ; sans extension, l'isolation de Chromium reste entière.
+        if (ChromeExtensions.Installed.Any(e => e.Enabled))
+        {
+            cef.CefCommandLineArgs["disable-site-isolation-trials"] = "1";
+            cef.CefCommandLineArgs["disable-features"] = "IsolateOrigins,site-per-process";
+        }
         var ok = Cef.Initialize(cef, performDependencyCheck: true, browserProcessHandler: new PlumeProcessHandler());
         // Comme dans Chrome, les pages d'extension (https://plume.local/ext/…) peuvent appeler les sites de leurs permissions
         // sans être bloquées par CORS (PreMiD, Proton…). Seules les pages servies par Plume ont cette origine.

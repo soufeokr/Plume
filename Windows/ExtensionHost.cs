@@ -588,9 +588,10 @@ public static partial class ExtensionHost
 
     static void ReceiveExternal(ChromiumWebBrowser source, IFrame? frame, string text, BrowserTab tab)
     {
-        var (frameUrl, _) = FrameUrlOf(source, frame);
+        var (frameUrl, isMainFrame) = FrameUrlOf(source, frame);
         Engine.OnUi(() =>
         {
+            if (frameUrl.Length == 0 && isMainFrame) frameUrl = MainUrlOf(tab);
             try
             {
                 using var doc = JsonDocument.Parse(text);
@@ -774,6 +775,8 @@ public static partial class ExtensionHost
         var (frameUrl, isMain) = FrameUrlOf(source, frame);
         Engine.OnUi(() =>
         {
+            // Cadre principal d'un onglet sans adresse lisible : celle de l'onglet
+            if (frameUrl.Length == 0 && isMain && tab != null) frameUrl = MainUrlOf(tab);
             try { Handle(source, frame, text, tab, ownerExt, frameUrl, isMain); }
             catch { }
         });
@@ -789,6 +792,7 @@ public static partial class ExtensionHost
     {
         string url = "";
         bool isMain = true;
+        string diag = frame == null ? "cadre absent" : "";
         try
         {
             if (frame is { IsValid: true })
@@ -797,15 +801,25 @@ public static partial class ExtensionHost
                 isMain = frame.IsMain;
                 if (url.Length == 0)
                 {
+                    diag = "adresse vide (principal=" + isMain + ")";
                     var b = source.GetBrowser();
                     using (var same = b?.GetFrameByIdentifier(frame.Identifier)) if (same is { IsValid: true }) url = same.Url ?? "";
                     if (url.Length == 0 && isMain && b?.MainFrame is { IsValid: true } mf) url = mf.Url ?? "";
                 }
             }
-            else if (frame == null && source.GetBrowser()?.MainFrame is { IsValid: true } mf) url = mf.Url ?? "";
+            else if (frame != null) diag = "cadre invalide";
+            if (frame == null && source.GetBrowser()?.MainFrame is { IsValid: true } mf0) url = mf0.Url ?? "";
         }
-        catch { }
+        catch (Exception ex) { diag += " exception " + ex.GetType().Name; }
+        if (url.Length == 0 && TraceOn) ChromeExtensions.Log("message d'une page sans adresse de cadre : " + diag);
         return (url, isMain);
+    }
+
+    /// <summary>Adresse du document principal d'un onglet (fil de l'interface).</summary>
+    static string MainUrlOf(BrowserTab tab)
+    {
+        try { if (tab.Browser?.GetBrowser()?.MainFrame is { IsValid: true } mf && !string.IsNullOrEmpty(mf.Url)) return mf.Url; } catch { }
+        try { return tab.Browser?.Address ?? tab.Url ?? ""; } catch { return ""; }
     }
 
     /// <summary>Ce qu'un script de page a le droit de demander (comme dans Chrome).</summary>

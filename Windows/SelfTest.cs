@@ -109,7 +109,7 @@ public static class SelfTest
             if (!u) return { ok: false, msg: 'µBlock absent de l\'arrière-plan' };
             for (var i = 0; i < 40 && !u.readyToFilter; i++) await new Promise(function (r) { setTimeout(r, 500); });
             var sel = (u.selectedFilterLists || []).length, avail = Object.keys(u.availableFilterLists || {}).length;
-            return { ok: !!u.readyToFilter && sel > 0, msg: 'prêt : ' + !!u.readyToFilter + ', listes choisies ' + sel + '/' + avail + ', onglets suivis ' + (u.pageStores ? u.pageStores.size : '?') + ', ' + JSON.stringify(u.supportStats || {}).slice(0, 300) };
+            return { ok: !!u.readyToFilter && sel > 0, msg: 'prêt : ' + !!u.readyToFilter + ', listes choisies ' + sel + '/' + avail + ', onglets suivis ' + (u.pageStores ? Array.from(u.pageStores.keys()).join('/') : '?') + ', requêtes ' + JSON.stringify(u.requestStats || null) + ', ' + JSON.stringify(u.supportStats || {}).slice(0, 300) };
             """),
         // Dark Reader : fond de la page sombre
         ["dark-page"] = new("main", Example, """
@@ -259,6 +259,22 @@ public static class SelfTest
         r["problems"] = problems;
         if (!finished || killed || startError != null) r["status"] = r["installed"]?.GetValue<bool>() == true ? "PLANTAGE/BLOCAGE" : "ÉCHEC";
         r.Remove("finished");
+        // Diagnostic (PLUME_SELFTEST_KEEPEXT) : les fichiers de l'extension installée sont gardés dans <sortie>/<clé>/ext
+        if (Environment.GetEnvironmentVariable("PLUME_SELFTEST_KEEPEXT") is { Length: > 0 })
+        {
+            try
+            {
+                var extRoot = Directory.EnumerateFiles(profile, "manifest.json", SearchOption.AllDirectories).Select(Path.GetDirectoryName).FirstOrDefault(d => d != null && Path.GetFileName(Path.GetDirectoryName(d)!) == "ext");
+                if (extRoot != null)
+                    foreach (var f in Directory.EnumerateFiles(extRoot, "*", SearchOption.AllDirectories))
+                    {
+                        var dest = Path.Combine(dir, "ext", Path.GetRelativePath(extRoot, f));
+                        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                        File.Copy(f, dest, true);
+                    }
+            }
+            catch { }
+        }
         // Le profil (cache du moteur : des centaines de Mo) n'est pas gardé dans l'artefact
         for (int i = 0; i < 5; i++)
         {
@@ -953,6 +969,7 @@ public static class SelfTest
             Result["extensionPageErrors"] = Entries(errors, 60);
             Result["extensionPageWarnings"] = Entries(warnings, 30);
             Result["unhandledOps"] = new JsonArray(unhandledOps.Select(o => (JsonNode?)JsonValue.Create(o)).ToArray());
+            Result["webRequest"] = WebRequest.SelfTestStats();
             Result["ops"] = new JsonObject(ops.OrderByDescending(kv => kv.Value).Take(80).Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)JsonValue.Create(kv.Value))));
             if (other.Count > 0) Result["logNotes"] = new JsonArray(other.Take(20).Select(o => (JsonNode?)JsonValue.Create(o)).ToArray());
             Result["note"] = "Erreurs des pages d'extension relevées dans ext-install.log (200 messages au plus par page) ; popup et options relevées directement.";

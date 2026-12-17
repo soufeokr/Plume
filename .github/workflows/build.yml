@@ -150,6 +150,7 @@ jobs:
         env:
           ONLY: ${{ inputs.only }}
           DUMP: ${{ inputs.dump }}
+          PLUME_SELFTEST_KEEPEXT: ${{ inputs.only }}
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
           $exe = (Resolve-Path plume/Plume.exe).Path
@@ -168,8 +169,8 @@ jobs:
           # Banc restreint : journaux d'extension complets dans le journal du job (diagnostic sans artefact)
           if ($env:ONLY) { Get-ChildItem out -Directory | ForEach-Object { $l = Join-Path $_.FullName 'ext-install.log'; if (Test-Path $l) { Write-Output "===== $($_.Name)/ext-install.log ====="; Get-Content $l -Encoding utf8 -Tail 3000 } } }
           # Fichiers des extensions installées (diagnostic) : liste, puis ceux demandés par l'entrée « dump »
-          if ($env:ONLY) { Get-ChildItem out -Directory | ForEach-Object { $m = Get-ChildItem $_.FullName -Recurse -Filter manifest.json -ErrorAction SilentlyContinue | Select-Object -First 1; if ($m) { Write-Output "===== $($_.Name)/fichiers ====="; Get-ChildItem $m.DirectoryName -Recurse -File | Select-Object -First 400 | ForEach-Object { "$($_.FullName.Substring($m.DirectoryName.Length + 1)) $($_.Length)" }; Write-Output "===== $($_.Name)/manifest.json ====="; Get-Content $m.FullName -Raw -Encoding utf8 } } }
-          if ($env:DUMP) { foreach ($d in $env:DUMP.Split(',')) { $k, $rel = $d.Split(':', 2); if ($k -notmatch '^[A-Za-z0-9_-]+$' -or -not $rel -or $rel -match '\.\.') { continue }; $m = Get-ChildItem (Join-Path out $k) -Recurse -Filter manifest.json -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $m) { continue }; $f = Join-Path $m.DirectoryName $rel; if (Test-Path $f) { Write-Output "===== $k/$rel ====="; $t = Get-Content $f -Raw -Encoding utf8; if ($t.Length -gt 60000) { $t = $t.Substring(0, 60000) }; Write-Output $t } } }
+          if ($env:ONLY) { Get-ChildItem out -Directory | ForEach-Object { $m = Get-Item (Join-Path $_.FullName 'ext/manifest.json') -ErrorAction SilentlyContinue; if ($m) { Write-Output "===== $($_.Name)/fichiers ====="; Get-ChildItem $m.DirectoryName -Recurse -File | Select-Object -First 400 | ForEach-Object { "$($_.FullName.Substring($m.DirectoryName.Length + 1)) $($_.Length)" }; Write-Output "===== $($_.Name)/manifest.json ====="; Get-Content $m.FullName -Raw -Encoding utf8 } } }
+          if ($env:DUMP) { foreach ($d in $env:DUMP.Split(',')) { $k, $rel = $d.Split(':', 2); if ($k -notmatch '^[A-Za-z0-9_-]+$' -or -not $rel -or $rel -match '\.\.') { continue }; $m = Get-Item (Join-Path out "$k/ext/manifest.json") -ErrorAction SilentlyContinue; if (-not $m) { continue }; $f = Join-Path $m.DirectoryName $rel; if (Test-Path $f) { Write-Output "===== $k/$rel ====="; $t = Get-Content $f -Raw -Encoding utf8; if ($t.Length -gt 60000) { $t = $t.Substring(0, 60000) }; Write-Output $t } } }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

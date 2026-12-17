@@ -181,6 +181,11 @@ public static class WebRequest
 
     static readonly ConcurrentDictionary<long, Pending> Waiting = new();
     static long _seq;
+    /// <summary>Compteurs (banc de test) : requêtes envoyées aux écouteurs, en attente d'une décision, réponses, annulations, délais dépassés.</summary>
+    static long _statSent, _statBlocking, _statReplies, _statCancels, _statRedirects, _statTimeouts;
+    internal static string SelfTestStats() =>
+        $"envoyées {Interlocked.Read(ref _statSent)}, bloquantes {Interlocked.Read(ref _statBlocking)}, réponses {Interlocked.Read(ref _statReplies)}, " +
+        $"annulées {Interlocked.Read(ref _statCancels)}, redirigées {Interlocked.Read(ref _statRedirects)}, sans réponse à temps {Interlocked.Read(ref _statTimeouts)}, écouteurs {Volatile.Read(ref _all).Length}";
     /// <summary>Requêtes annulées par une extension (signalées net::ERR_BLOCKED_BY_CLIENT dans onErrorOccurred).</summary>
     static readonly ConcurrentDictionary<ulong, byte> Cancelled = new();
     /// <summary>Réponses servies à la place du réseau (redirection vers data: ou vers un fichier de l'extension).</summary>
@@ -219,6 +224,8 @@ public static class WebRequest
 
         var details = Details(browser, frame, request, tabId, type, null, null);
         string? hdrs = headers ? HeadersJson(request.Headers) : null;
+        Interlocked.Increment(ref _statSent);
+        if (blocking) Interlocked.Increment(ref _statBlocking);
         if (!blocking)
         {
             foreach (var g in groups.Values) Post(g.Ext, g.Browser, PhaseMessage(g, 0, details, hdrs), false);
@@ -265,6 +272,7 @@ public static class WebRequest
             var a = m.GetProperty("a");
             if (a.GetArrayLength() < 2 || !a[0].TryGetInt64(out var id) || !Waiting.TryGetValue(id, out var p)) return true;
             var r = a[1];
+            Interlocked.Increment(ref _statReplies);
             bool done;
             lock (p)
             {
@@ -291,6 +299,12 @@ public static class WebRequest
     {
         if (Interlocked.Exchange(ref p.Done, 1) == 1) return;
         Waiting.TryRemove(p.Id, out _);
+        lock (p)
+        {
+            if (p.Cancel) Interlocked.Increment(ref _statCancels);
+            else if (!string.IsNullOrEmpty(p.Redirect)) Interlocked.Increment(ref _statRedirects);
+            else if (p.Waiting.Count > 0) Interlocked.Increment(ref _statTimeouts);
+        }
         try { p.Timer?.Dispose(); } catch { }
         var cb = p.Callback;
         bool allow = true;

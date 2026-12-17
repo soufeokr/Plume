@@ -358,7 +358,11 @@ var __plx = (function(){
     getCurrent: function () { return wrap(call(ID, CTX, 'tabs.current', []).then(function (v) { return v == null ? undefined : v; }), arguments); }, create: op('tabs.create', function (x) { return [x[0] || {}]; }),
     update: op('tabs.update', function (x) { return typeof x[0] === 'number' ? [x[0], x[1] || {}] : [null, x[0] || {}]; }), remove: op('tabs.remove'), reload: op('tabs.reload'),
     sendMessage: tabMsg, connect: function (tabId, info) { var id = CTX + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2); var p = makePort(ID, CTX, id, info && info.name, {}); call(ID, CTX, 'port.open', [id, info && info.name || '', tabId]); return p; },
-    executeScript: exec2, insertCSS: css2, removeCSS: uncss2, captureVisibleTab: res(''), detectLanguage: res('und'), setZoom: res(undefined), getZoom: res(1),
+    executeScript: exec2, insertCSS: css2, removeCSS: uncss2,
+    // Anciennes API MV2 des onglets
+    getSelected: function () { return wrap(call(ID, CTX, 'tabs.query', [{ active: true }]).then(function (t) { return t && t[0]; }), arguments); },
+    getAllInWindow: function () { return wrap(call(ID, CTX, 'tabs.query', [{}]), arguments); },
+    sendRequest: function () { return tabMsg.apply(null, arguments); }, captureVisibleTab: res(''), detectLanguage: res('und'), setZoom: res(undefined), getZoom: res(1),
     onUpdated: ev('tabs.onUpdated'), onActivated: ev('tabs.onActivated'), onRemoved: ev('tabs.onRemoved'), onCreated: ev('tabs.onCreated'), onReplaced: ev('tabs.onReplaced'), onHighlighted: ev('tabs.onHighlighted'),
     TAB_ID_NONE: -1 },
    windows: { getCurrent: res({ id: 1, focused: true, type: 'normal', state: 'normal' }), getLastFocused: res({ id: 1, focused: true, type: 'normal' }), getAll: res([{ id: 1, focused: true, type: 'normal' }]),
@@ -389,7 +393,11 @@ var __plx = (function(){
     clear: res(true), update: res(true), getAll: res({}), onClicked: ev('notifications.onClicked'), onClosed: ev('notifications.onClosed'), onButtonClicked: ev('notifications.onButtonClicked') },
    contextMenus: contextMenus,
    permissions: { contains: res(true), request: res(true), remove: res(true), getAll: res({ permissions: (MAN.permissions || []).filter(function (x) { return x.indexOf('://') < 0; }), origins: ['<all_urls>'] }), onAdded: ev('permissions.onAdded'), onRemoved: ev('permissions.onRemoved') },
-   extension: { getURL: url, getBackgroundPage: function () { return CTX === 'bg' ? window : null; }, getViews: function (o) { var t = o && o.type; return (CTX === 'bg' && (!t || t === 'background')) || (CTX === 'popup' && (!t || t === 'popup')) || (CTX === 'page' && (!t || t === 'tab')) ? [window] : []; }, isAllowedIncognitoAccess: res(false), isAllowedFileSchemeAccess: res(false), inIncognitoContext: false, onRequest: ev('extension.onRequest'), sendRequest: function () {} },
+   extension: { getURL: url, getBackgroundPage: function () { return CTX === 'bg' ? window : null; }, getViews: function (o) { var t = o && o.type; return (CTX === 'bg' && (!t || t === 'background')) || (CTX === 'popup' && (!t || t === 'popup')) || (CTX === 'page' && (!t || t === 'tab')) ? [window] : []; }, isAllowedIncognitoAccess: res(false), isAllowedFileSchemeAccess: res(false), inIncognitoContext: false,
+    // Anciennes API MV2 (sendRequest / onRequest) : par les messages de runtime
+    onRequest: ev('runtime.onMessage'), onRequestExternal: ev('runtime.onMessageExternal'), sendRequest: function () { return api.runtime.sendMessage.apply(null, arguments); },
+    connect: function () { return api.runtime.connect.apply(null, arguments); }, onConnect: ev('runtime.onConnect'),
+    setUpdateUrlData: function () {}, getExtensionTabs: function () { return []; } },
    management: { getSelf: res({ id: ID, name: MAN.name, version: MAN.version, enabled: true, installType: 'normal', type: 'extension' }), getAll: res([]), onEnabled: ev('management.onEnabled'), onDisabled: ev('management.onDisabled') },
    downloads: { download: op('downloads.download', function (x) { return [x[0] || {}]; }), search: res([]), onChanged: ev('downloads.onChanged'), onCreated: ev('downloads.onCreated') },
    cookies: { get: res(null), getAll: res([]), set: res(null), remove: res(null), getAllCookieStores: res([{ id: '0', tabIds: [] }]), onChanged: ev('cookies.onChanged') },
@@ -414,6 +422,7 @@ var __plx = (function(){
   // publicSuffix, menus, dns…) vaut undefined, comme dans Chrome : sinon la détection « browser.publicSuffix ? … » se trompe
   // (uBlock Origin croyait avoir l'API publicSuffix de Firefox et recevait des promesses au lieu de noms de domaine)
   var CHROME_NS = /^(accessibilityFeatures|audio|bookmarks|browsingData|certificateProvider|contentSettings|debugger|declarativeContent|desktopCapture|devtools|documentScan|enterprise|events|extensionTypes|fileBrowserHandler|fileSystemProvider|fontSettings|gcm|history|input|instanceID|loginState|omnibox|pageCapture|platformKeys|power|printerProvider|printing|printingMetrics|processes|proxy|readingList|search|sessions|system|systemLog|tabGroups|topSites|tts|ttsEngine|types|vpnProvider|wallpaper|webAuthenticationProxy|app|csi|loadTimes)$/;
+  try { Object.defineProperty(api.extension, 'lastError', { get: function () { return api.runtime.lastError; }, enumerable: true }); } catch (e) {}
   var full = new Proxy(api, { get: function (t, k) { if (k in t) return t[k]; if (probe(k) || typeof k !== 'string' || !CHROME_NS.test(k)) return undefined; return stub(k); } });
   // Service worker lu comme un script de page : importScripts, self.clients, skipWaiting…
   if (CTX === 'bg') {

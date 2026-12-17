@@ -43,8 +43,6 @@ public static class WebRequest
 
     static Listener[] _all = Array.Empty<Listener>();
     static readonly object Gate = new();
-    /// <summary>Arrière-plan de chaque extension qui écoute (pour vérifier d'où viennent les réponses).</summary>
-    static readonly ConcurrentDictionary<string, ChromiumWebBrowser> Owners = new();
 
     /// <summary>Une extension écoute le réseau : sinon aucun coût pour les requêtes.</summary>
     public static bool Active => Volatile.Read(ref _all).Length > 0;
@@ -83,7 +81,6 @@ public static class WebRequest
                     ResponseHeaders = spec.Contains("responseHeaders"),
                     Hosts = perms.Hosts,
                 };
-                Owners[ext.Id] = source;
                 lock (Gate) _all = _all.Where(x => !(x.Ext == ext.Id && x.Lid == lid)).Append(l).ToArray();
                 ok(null);
                 return;
@@ -99,12 +96,16 @@ public static class WebRequest
         err("Opération inconnue.");
     }
 
+    static void Drop(ChromiumWebBrowser owner)
+    {
+        lock (Gate) _all = _all.Where(x => x.Owner != owner).ToArray();
+    }
+
     /// <summary>L'arrière-plan de l'extension a été fermé ou rechargé : ses écouteurs disparaissent.</summary>
     public static void Forget(string extId)
     {
         lock (Gate) _all = _all.Where(x => x.Ext != extId).ToArray();
-        Owners.TryRemove(extId, out _);
-        Outboxes.TryRemove(extId, out _);
+        foreach (var k in Outboxes.Keys.Where(k => k.StartsWith(extId + "|", StringComparison.Ordinal)).ToList()) Outboxes.TryRemove(k, out _);
     }
 
     /// <summary>Motifs d'adresses (« *://*/* », « &lt;all_urls&gt; »…) → une seule expression régulière.</summary>
@@ -176,6 +177,8 @@ public static class WebRequest
         {
             if (l.Event != "onBeforeRequest" && l.Event != "onBeforeSendHeaders" && l.Event != "onSendHeaders") continue;
             if (!l.Matches(url, type, tabId)) continue;
+            // Page de l'extension fermée (popup) : ses écouteurs partent avec elle
+            if (l.Owner.IsDisposed) { Drop(l.Owner); continue; }
             groups ??= new();
             if (!groups.TryGetValue(l.Ext, out var g)) groups[l.Ext] = g = new Group { Ext = l.Ext, Browser = l.Browser };
             switch (l.Event)
@@ -232,7 +235,7 @@ public static class WebRequest
             if (m.GetProperty("t").GetString() != ExtensionHost.Token || m.GetProperty("op").GetString() != "wr.r") return true;
             var ext = m.GetProperty("ext").GetString() ?? "";
             // Seul l'arrière-plan qui a inscrit les écouteurs peut répondre pour cette extension
-            if (!Owners.TryGetValue(ext, out var owner) || owner != source) return true;
+            if (!Volatile.Read(ref _all).Any(l => l.Ext == ext && l.Owner == source)) return true;
             var a = m.GetProperty("a");
             if (a.GetArrayLength() < 2 || !a[0].TryGetInt64(out var id) || !Waiting.TryGetValue(id, out var p)) return true;
             var r = a[1];
@@ -405,6 +408,7 @@ public static class WebRequest
         foreach (var l in all)
         {
             if (l.Event != ev || !l.Matches(url, type, tabId)) continue;
+            if (l.Owner.IsDisposed) { Drop(l.Owner); continue; }
             hit ??= new();
             if (!hit.TryGetValue(l.Ext, out var h)) h = (l.Browser, new List<string>(), false);
             h.Lids.Add(l.Lid);
@@ -572,7 +576,10 @@ public static class WebRequest
     /// </summary>
     internal static void Post(string ext, IBrowser browser, string message, bool now)
     {
-        var box = Outboxes.GetOrAdd(ext, _ => new Outbox());
+        // Une file par page destinataire (arrière-plan, popup…) : l'ordre est gardé pour chacune
+        int bid;
+        try { bid = browser.Identifier; } catch { return; }
+        var box = Outboxes.GetOrAdd(ext + "|" + bid, _ => new Outbox());
         string? script = null;
         lock (box.Gate)
         {

@@ -29,8 +29,31 @@ static class ExtensionCors
         return !u.Host.Equals(BrowserTab.StartHost, StringComparison.OrdinalIgnoreCase);
     }
 
-    public sealed class Handler : ResourceHandler
+    public sealed class Handler : ResourceHandler, IResourceHandler
     {
+        /// <summary>Erreur réseau à rendre à la page (fetch rejeté, comme Chrome), ou None.</summary>
+        CefErrorCode _error = CefErrorCode.None;
+
+        // Réponse : celle de ResourceHandler, ou une vraie erreur réseau. (Annuler par le rappel ne suffit pas : le moteur
+        // en fait une réponse 404, voire relance la requête sans passer par ici.)
+        void IResourceHandler.GetResponseHeaders(IResponse response, out long responseLength, out string redirectUrl)
+        {
+            redirectUrl = null!;
+            if (_error != CefErrorCode.None)
+            {
+                response.ErrorCode = _error;
+                responseLength = 0;
+                return;
+            }
+            response.MimeType = MimeType;
+            response.StatusCode = StatusCode;
+            response.StatusText = StatusText;
+            response.Headers = Headers;
+            if (!string.IsNullOrEmpty(Charset)) response.Charset = Charset;
+            responseLength = ResponseLength ?? Stream?.Length ?? 0;
+            if (Stream is { CanSeek: true }) Stream.Position = 0;
+        }
+
         public override CefReturnValue ProcessRequestAsync(IRequest request, ICallback callback)
         {
             var url = request.Url;
@@ -65,15 +88,14 @@ static class ExtensionCors
             {
                 using (callback)
                 {
-                    bool ok;
-                    try { ok = await Run(url, method, headers, body, origin, cache); }
+                    try { await Run(url, method, headers, body, origin, cache); }
                     catch (Exception ex)
                     {
                         ChromeExtensions.Log($"Réseau d'extension raté ({method} {url}) : {ex.Message}");
-                        ok = false;
+                        _error = CefErrorCode.Failed;
                     }
                     // Échec réseau (proxy injoignable, DNS, connexion refusée…) : erreur réseau pour la page (fetch rejeté), comme Chrome
-                    if (ok) callback.Continue(); else callback.Cancel();
+                    callback.Continue();
                 }
             });
             return CefReturnValue.ContinueAsync;
@@ -89,8 +111,8 @@ static class ExtensionCors
             Headers["Access-Control-Max-Age"] = "600";
         }
 
-        /// <summary>Requête par le réseau du moteur ; false si elle a échoué (aucune réponse HTTP).</summary>
-        async Task<bool> Run(string url, string method, NameValueCollection reqHeaders, byte[]? body, string origin, UrlRequestFlags cache)
+        /// <summary>Requête par le réseau du moteur ; sans réponse HTTP, _error reçoit l'erreur du moteur.</summary>
+        async Task Run(string url, string method, NameValueCollection reqHeaders, byte[]? body, string origin, UrlRequestFlags cache)
         {
             var client = new Client(url);
             await Cef.UIThreadTaskFactory.StartNew(() =>
@@ -122,7 +144,8 @@ static class ExtensionCors
             if (status != UrlRequestStatus.Success || resp == null || resp.StatusCode <= 0)
             {
                 ChromeExtensions.Log($"Réseau d'extension : {method} {url} → {resp?.ErrorCode.ToString() ?? status.ToString()}");
-                return false;
+                _error = resp is { ErrorCode: not CefErrorCode.None } ? resp.ErrorCode : CefErrorCode.Failed;
+                return;
             }
             if (ExtensionHost.TraceOn)
             {
@@ -141,7 +164,6 @@ static class ExtensionCors
             Cors(origin, reqHeaders);
             Stream = new MemoryStream(data);
             ResponseLength = data.Length;
-            return true;
         }
     }
 

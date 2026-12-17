@@ -529,8 +529,14 @@ public static class SelfTest
         }
         bgReport["offscreen"] = ExtensionHost.SelfTestHasOffscreen(ext.Id);
         Set("background", bgReport);
-        // Onglets ouverts tout seuls par l'extension (page de bienvenue…) : notés puis fermés
+        // Onglets ouverts tout seuls par l'extension (page de bienvenue…) : chargés comme chez un utilisateur (la page de
+        // bienvenue peut créer la session anonyme de l'extension : cookies de Grammarly…), notés puis fermés
         var opened = main.ExtTabs().Where(t => !tabsBefore.Contains(t)).ToList();
+        if (opened.Count > 0)
+        {
+            await WaitUntil(() => opened.All(t => t.RawUrl != "" && !t.IsLoading), 25_000, 300);
+            await Task.Delay(3000);
+        }
         Set("tabsOpenedByExtension", new JsonArray(opened.Select(t => (JsonNode?)JsonValue.Create(t.RawUrl)).ToArray()));
         foreach (var t in opened) { try { if (main.ExtTabs().Count() > 1) main.ExtClose(t); } catch { } }
 

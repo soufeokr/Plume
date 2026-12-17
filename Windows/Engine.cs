@@ -130,7 +130,12 @@ public static class Engine
         public PlumeSchemeFactory(ISchemeHandlerFactory inner) => _inner = inner;
         public IResourceHandler Create(IBrowser browser, IFrame frame, string schemeName, IRequest request)
         {
-            try { if (ExtensionHost.PageHandler(browser, request.Url) is { } page) return page; }
+            try
+            {
+                if (ExtensionHost.PageHandler(browser, request.Url) is { } page) return page;
+                // Page d'extension ouverte dans un onglet (onboarding, options) : ses fichiers demandés depuis la racine
+                if (ExtensionHost.TabPageFile(frame, request) is { } file) return file;
+            }
             catch (Exception ex) { ChromeExtensions.Log("Page d'extension : " + ex.Message); }
             return _inner.Create(browser, frame, schemeName, request);
         }

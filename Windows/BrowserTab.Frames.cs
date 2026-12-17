@@ -14,7 +14,7 @@ namespace Plume;
 public partial class BrowserTab
 {
     /// <summary>Un cadre : frameId de Chrome, adresse du document, documentId (identifiant du document chargé).</summary>
-    public sealed record FrameInfo(int Id, string Url, string? DocumentId);
+    public sealed record FrameInfo(int Id, int ParentId, string Url, string? DocumentId);
 
     readonly ConcurrentDictionary<string, FrameInfo> _frames = new();     // identifiant du moteur → cadre
     readonly ConcurrentDictionary<int, string> _contextFrames = new();    // contexte JavaScript → identifiant du moteur
@@ -39,6 +39,32 @@ public partial class BrowserTab
         return id;
     }
 
+    /// <summary>webNavigation.getAllFrames : les cadres connus (au moins le cadre principal).</summary>
+    public List<object> WebNavFrames()
+    {
+        var list = _frames.Values.OrderBy(f => f.Id).Select(f => WebNavFrame(f)).ToList();
+        if (!_frames.Values.Any(f => f.Id == 0)) list.Insert(0, WebNavFrame(new FrameInfo(0, -1, Url, null)));
+        return list;
+    }
+
+    /// <summary>webNavigation.getFrame : un cadre par frameId ou documentId, ou null.</summary>
+    public object? WebNavFrame(int? frameId, string? documentId)
+    {
+        var f = _frames.Values.FirstOrDefault(x => (frameId == null || x.Id == frameId) && (documentId == null || x.DocumentId == documentId));
+        if (f == null && (frameId ?? 0) == 0 && documentId == null) f = new FrameInfo(0, -1, Url, null);
+        return f == null ? null : WebNavFrame(f);
+    }
+
+    object WebNavFrame(FrameInfo f)
+    {
+        var parentDoc = f.ParentId >= 0 ? _frames.Values.FirstOrDefault(x => x.Id == f.ParentId)?.DocumentId : null;
+        return new
+        {
+            errorOccurred = false, frameId = f.Id, parentFrameId = f.ParentId, url = f.Url, documentId = f.DocumentId, parentDocumentId = parentDoc,
+            documentLifecycle = "active", frameType = f.Id == 0 ? "outermost_frame" : "sub_frame", processId = 0,
+        };
+    }
+
     /// <summary>Suivi des cadres sur ce client du moteur (une fois par client).</summary>
     void HookFrames(DevToolsClient client)
     {
@@ -55,15 +81,16 @@ public partial class BrowserTab
                 if (f == null || string.IsNullOrEmpty(f.Id)) return;
                 bool main = string.IsNullOrEmpty(f.ParentId);
                 int id = main ? 0 : _frames.TryGetValue(f.Id, out var old) ? old.Id : Interlocked.Increment(ref _nextFrameId);
-                _frames[f.Id] = new FrameInfo(id, (f.Url ?? "") + (f.UrlFragment ?? ""), f.LoaderId);
+                int parent = main ? -1 : _frames.TryGetValue(f.ParentId!, out var pf) ? pf.Id : 0;
+                _frames[f.Id] = new FrameInfo(id, parent, (f.Url ?? "") + (f.UrlFragment ?? ""), f.LoaderId);
                 if (main)
                 {
                     // Nouvelle page : les sous-cadres de l'ancienne disparaissent
-                    foreach (var (k, v) in _frames) if (v.Id != 0 && k != f.Id) _frames.TryRemove(k, out _);
+                    foreach (var (k, v) in _frames) if (v.Id != 0 && k != f.Id) _frames.TryRemove(k, out var _gone);
                     _cefFrameIds.Clear();
                 }
             };
-            client.Page.FrameDetached += (_, e) => { if (e.FrameId != null && _frames.TryGetValue(e.FrameId, out var f) && f.Id != 0) _frames.TryRemove(e.FrameId, out _); };
+            client.Page.FrameDetached += (_, e) => { if (e.FrameId != null && _frames.TryGetValue(e.FrameId, out var f) && f.Id != 0) _frames.TryRemove(e.FrameId, out var _gone); };
             client.Runtime.ExecutionContextCreated += (_, e) =>
             {
                 var c = e.Context;
@@ -74,7 +101,7 @@ public partial class BrowserTab
                 else if (c.AuxData is IDictionary<string, object> dict && dict.TryGetValue("frameId", out var o)) frameId = o?.ToString();
                 if (!string.IsNullOrEmpty(frameId)) _contextFrames[c.Id] = frameId;
             };
-            client.Runtime.ExecutionContextDestroyed += (_, e) => _contextFrames.TryRemove(e.ExecutionContextId, out _);
+            client.Runtime.ExecutionContextDestroyed += (_, e) => _contextFrames.TryRemove(e.ExecutionContextId, out var _gone);
             client.Runtime.ExecutionContextsCleared += (_, _) => _contextFrames.Clear();
         }
         catch (Exception ex) { ChromeExtensions.Log("Suivi des cadres : " + ex.Message); }

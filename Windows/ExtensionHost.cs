@@ -77,6 +77,31 @@ public static class ExtensionHost
         return ResourceHandler.FromByteArray(Encoding.UTF8.GetBytes(page), "text/html");
     }
 
+    /// <summary>
+    /// Page d'une extension ouverte dans un onglet (runtime.getURL → onboarding.html, options) : un fichier demandé depuis la
+    /// racine (« /chunk.js », webpack publicPath "/") vise, comme dans Chrome, la racine de l'extension. On le sert depuis son
+    /// dossier d'après l'adresse du cadre (ou de la page qui le demande). Les pages HTML restent servies normalement.
+    /// </summary>
+    public static IResourceHandler? TabPageFile(IFrame? frame, IRequest request)
+    {
+        var rootUrl = $"https://{BrowserTab.StartHost}/";
+        var url = request.Url ?? "";
+        if (!url.StartsWith(rootUrl, StringComparison.OrdinalIgnoreCase) || url[rootUrl.Length..].StartsWith("ext/", StringComparison.OrdinalIgnoreCase)) return null;
+        string from = "";
+        try { if (frame is { IsValid: true }) from = frame.Url ?? ""; } catch { }
+        if (!from.StartsWith(rootUrl + "ext/", StringComparison.OrdinalIgnoreCase)) from = request.ReferrerUrl ?? "";
+        var owner = ChromeExtensions.Installed.FirstOrDefault(e => e.Enabled && from.StartsWith(BaseUrl(e), StringComparison.OrdinalIgnoreCase));
+        if (owner == null) return null;
+        var rel = url[rootUrl.Length..];
+        int q = rel.IndexOfAny(new[] { '?', '#' });
+        if (q >= 0) rel = rel[..q];
+        rel = Uri.UnescapeDataString(rel);
+        if (rel.Length == 0 || rel.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || rel.EndsWith(".htm", StringComparison.OrdinalIgnoreCase)) return null;
+        var full = Path.GetFullPath(Path.Combine(owner.Folder, rel));
+        if (!full.StartsWith(Path.GetFullPath(owner.Folder), StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return null;
+        return ResourceHandler.FromByteArray(File.ReadAllBytes(full), MimeOf(full));
+    }
+
     /// <summary>Type d'un fichier de l'extension servi par PageHandler.</summary>
     static string MimeOf(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
@@ -755,9 +780,24 @@ public static class ExtensionHost
                 ClosePort(portId, pair.A.Same(me) ? pair.B : pair.A);
                 break;
             }
-            case "port.accept": AcceptPort(Arg(0).GetString() ?? ""); break;
+            case "port.accept":
+                if (Ports.TryGetValue(Arg(0).GetString() ?? "", out var accepted) && accepted.B?.Same(me) == true) AcceptPort(Arg(0).GetString()!);
+                break;
 
             case "tabs.query": Ok(QueryTabs(Arg(0))); break;
+            // webNavigation.getFrame / getAllFrames : cadres suivis par l'onglet (Proton Pass vérifie ainsi le cadre d'un message)
+            case "webNav.getFrame":
+            case "webNav.getAllFrames":
+            {
+                var d = Arg(0);
+                var wt = d.ValueKind == JsonValueKind.Object && d.TryGetProperty("tabId", out var wti) && wti.ValueKind == JsonValueKind.Number ? _main?.ExtFindTab(wti.GetInt32()) : null;
+                if (wt == null) { Ok(null); break; }
+                if (op == "webNav.getAllFrames") { Ok(wt.WebNavFrames()); break; }
+                int? wf = d.TryGetProperty("frameId", out var wfi) && wfi.ValueKind == JsonValueKind.Number ? wfi.GetInt32() : null;
+                string? wd = d.TryGetProperty("documentId", out var wdi) && wdi.ValueKind == JsonValueKind.String ? wdi.GetString() : null;
+                Ok(wt.WebNavFrame(wf, wd));
+                break;
+            }
             case "tabs.get": Ok(Arg(0).ValueKind == JsonValueKind.Number && _main?.ExtFindTab(Arg(0).GetInt32()) is { } tg ? TabInfo(tg) : null); break;
             case "tabs.current": Ok(tab != null ? TabInfo(tab) : null); break;
             case "tabs.create":
@@ -1434,7 +1474,7 @@ public static class ExtensionHost
             var payloadArgs = new object[] { JsonSerializer.Deserialize<JsonElement>(json), area };
             var areaArgs = new object[] { JsonSerializer.Deserialize<JsonElement>(json) };
             // Toutes les parties de l'extension l'apprennent : pages, popup, onglets
-            var endpoints = ExtensionPages(ext).Select(p => p.Browser).Distinct().Select(b => new Endpoint(b, null, ext, "", null)).ToList();
+            var endpoints = ExtensionPages(ext).Where(p => p.Tab == null).Select(p => p.Browser).Distinct().Select(b => new Endpoint(b, null, ext, "", null)).ToList();
             // … et les onglets où ses scripts tournent (leurs mondes isolés), ou ses pages ouvertes dans un onglet
             var extInfo = ChromeExtensions.Installed.FirstOrDefault(e => e.Id == ext);
             if (_main != null && extInfo != null)

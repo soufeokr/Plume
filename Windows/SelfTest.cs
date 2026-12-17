@@ -494,7 +494,7 @@ public static class SelfTest
                     await Task.Delay(500);
                 }
                 await Task.Delay(4000); // initialisation de l'extension (stockage, règles…)
-                var probe = await EvalAsync(bg!, "({ready: document.readyState, url: location.href, id: (window.chrome && chrome.runtime && chrome.runtime.id) || null, manifest: !!(window.chrome && chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().name)})", 8000);
+                var probe = await EvalAsync(bg!, "({ready: document.readyState, url: location.href, chrome: typeof window.chrome, runtime: typeof (window.chrome && chrome.runtime), id: (window.chrome && chrome.runtime && chrome.runtime.id) || null, browserId: (window.browser && browser.runtime && browser.runtime.id) || null, manifest: !!(window.chrome && chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().name)})", 8000);
                 bgReport["probe"] = probe.Value?.DeepClone();
                 if (probe.Error != null) bgReport["probeError"] = probe.Error;
                 bool ok = probe.Value is JsonObject po && po["ready"]?.ToString() == "complete" && po["id"]?.ToString() == ext.Id && po["manifest"]?.GetValue<bool>() == true;

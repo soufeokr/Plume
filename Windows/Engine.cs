@@ -349,10 +349,28 @@ public sealed class PlumeResourceHandler : ResourceRequestHandler
         return null;
     }
 
+    // Extensions : webRequest (observation) et webNavigation.onBeforeNavigate (voir ExtensionHost.More)
+    protected override bool OnResourceResponse(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request, IResponse response)
+    {
+        ExtensionHost.WebRequest("headers", _owner.DnrTabId ?? -1, frame, request, response, null);
+        return false;
+    }
+
+    protected override void OnResourceLoadComplete(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request, IResponse response,
+        UrlRequestStatus status, long receivedContentLength)
+    {
+        string? error = status == UrlRequestStatus.Success ? null : status == UrlRequestStatus.Canceled ? "net::ERR_ABORTED" : "net::ERR_FAILED";
+        ExtensionHost.WebRequest("complete", _owner.DnrTabId ?? -1, frame, request, response, error);
+        if (error != null && _owner.DnrTabId is int t && request.ResourceType == ResourceType.MainFrame && status != UrlRequestStatus.Canceled)
+            ExtensionHost.MainFrameNavigation(t, request.Url, error);
+    }
+
     protected override CefReturnValue OnBeforeResourceLoad(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request, IRequestCallback callback)
     {
         try
         {
+            if (_owner.DnrTabId is int navTab && request.ResourceType == ResourceType.MainFrame) ExtensionHost.MainFrameNavigation(navTab, request.Url, null);
+            ExtensionHost.WebRequest("before", _owner.DnrTabId ?? -1, frame, request, null, null);
             if (App.Settings.GlobalPrivacyControl)
             {
                 request.SetHeaderByName("Sec-GPC", "1", true);

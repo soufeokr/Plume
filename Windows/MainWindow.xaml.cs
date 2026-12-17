@@ -195,6 +195,7 @@ public partial class MainWindow : Window
         WebHost.Children.Add(tab.WebView);
         tab.SetActive(false);
         if (_sessionRestored) GxSounds.Play("TAB_INSERT");
+        ExtensionHost.TabCreated(tab);
         if (activate) Select(tab);
 
         // Onglet ouvert, ou fenêtre demandée par une page (elle a besoin de son moteur tout de suite)
@@ -754,7 +755,8 @@ public partial class MainWindow : Window
         else if (ctrl && shift && key == Key.I) _active?.ShowDevTools();
         else if (ctrl && shift && key == Key.E) OpenExtensionsPage();
         else if (ctrl && !shift && key == Key.P) _active?.Print();
-        else handled = false;
+        // Raccourcis déclarés par les extensions (manifeste « commands »)
+        else handled = ExtensionHost.TryCommand(ctrl, shift, alt, key);
 
         if (handled) e.Handled = true;
     }

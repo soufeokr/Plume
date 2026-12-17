@@ -46,7 +46,9 @@ public sealed class ChromeExtension
 
 public sealed record BackgroundInfo(string? Page, string? ServiceWorker, bool Module, string[] Scripts);
 
-public sealed record ContentScript(string[] Matches, string[] Excludes, string[] Js, string[] Css, string RunAt, bool AllFrames, string World = "ISOLATED");
+/// <param name="World">« ISOLATED » (monde de l'extension), « MAIN » (la page) ou « USER_SCRIPT » (chrome.userScripts).</param>
+/// <param name="Inline">userScripts : fichiers (« f:chemin ») et code (« c:texte ») dans l'ordre donné ; remplace Js.</param>
+public sealed record ContentScript(string[] Matches, string[] Excludes, string[] Js, string[] Css, string RunAt, bool AllFrames, string World = "ISOLATED", string[]? Inline = null);
 
 /// <summary>
 /// Extensions Chrome (Chrome Web Store, Opera addons, fichier .crx / .zip, ou dossier non empaqueté).
@@ -414,6 +416,9 @@ public static class ChromeExtensions
         try { Directory.Delete(ext.Folder, true); } catch { }
         lock (DynamicLock) Dynamic.Remove(ext.Id);
         try { File.Delete(DynamicFile(ext.Id)); } catch { }
+        lock (DynamicLock) UserDynamic.Remove(ext.Id);
+        try { File.Delete(UserScriptFile(ext.Id)); } catch { }
+        ExtensionHost.OnUninstalled(ext.Id);
         App.Settings.DisabledExtensions.Remove(ext.Id);
         App.Settings.Save();
         Load();
@@ -489,6 +494,8 @@ public static class ChromeExtensions
     public static string IsolatedBootstrap(ChromeExtension ext) =>
         "var __plxIsoPost=globalThis[" + Json(BindingName(ext)) + "];if(!globalThis.__plxC&&typeof __plxIsoPost==='function'){" + ExtensionApi.For() +
         "globalThis.__plxC=__plx.api(" + Json(ext.Id) + ",'content'," + Json(BaseUrl(ext)) + "," + JsonSerializer.Serialize(ext.Messages) + "," + ext.ManifestJson + ");" +
+        // Scripts utilisateur (chrome.userScripts) : leurs messages arrivent à runtime.onUserScriptMessage / onUserScriptConnect
+        "globalThis.__plxU=__plx.api(" + Json(ext.Id) + ",'userscript'," + Json(BaseUrl(ext)) + "," + JsonSerializer.Serialize(ext.Messages) + "," + ext.ManifestJson + ");" +
         "try{Object.defineProperty(globalThis,'chrome',{value:globalThis.__plxC,configurable:true,writable:true});}catch(e){globalThis.chrome=globalThis.__plxC;}globalThis.browser=globalThis.__plxC;}";
 
     /// <summary>Liaisons à créer dans chaque onglet (une par extension active) : nom de la liaison, nom du monde.</summary>
@@ -612,7 +619,20 @@ if(typeof window.browser==='object'&&window.browser&&window.browser!==window.chr
                   .Append(string.Join(',', match.Select(Json))).Append("],[").Append(string.Join(',', exclude.Select(Json))).Append("])){");
                 foreach (var css in s.Css)
                     if (ReadFile(ext.Folder, css) is { } text) sb.Append("__plumeCss(").Append(Json(text)).Append(");");
-                if (s.Js.Length > 0)
+                if (s.Inline != null)
+                {
+                    // chrome.userScripts : fichiers et code dans l'ordre ; monde USER_SCRIPT = monde isolé avec l'API des scripts utilisateur
+                    sb.Append("__plumeRun(").Append(Json(s.RunAt)).Append(",function(){");
+                    foreach (var part in s.Inline)
+                    {
+                        var code = part.StartsWith("f:") ? ReadFile(ext.Folder, part[2..]) : part.StartsWith("c:") ? part[2..] : null;
+                        if (code == null) continue;
+                        sb.Append(mainWorld ? "try{(function(){\n" : "try{(function(chrome,browser){\n").Append(code)
+                          .Append(mainWorld ? "\n}).call(window);}catch(e){console.warn('[Plume] script utilisateur :',e);}" : "\n}).call(window,globalThis.__plxU||c,globalThis.__plxU||c);}catch(e){console.warn('[Plume] script utilisateur :',e);}");
+                    }
+                    sb.Append("});");
+                }
+                else if (s.Js.Length > 0)
                 {
                     sb.Append("__plumeRun(").Append(Json(s.RunAt)).Append(",function(){");
                     foreach (var js in s.Js)
@@ -697,8 +717,123 @@ function __plumeRun(at,f){if(at==='document_start')return __plumeRoot(f);if(at==
     static List<ContentScript> AllScripts(ChromeExtension ext)
     {
         var all = new List<ContentScript>(ext.Scripts);
-        lock (DynamicLock) all.AddRange(DynamicOf(ext.Id).Select(d => d.Script));
+        lock (DynamicLock)
+        {
+            all.AddRange(DynamicOf(ext.Id).Select(d => d.Script));
+            all.AddRange(UserScriptsOf(ext.Id).Select(d => d.Script));
+        }
         return all;
+    }
+
+    // ───────── Scripts utilisateur (chrome.userScripts), gardés comme ceux de registerContentScripts ─────────
+
+    static readonly Dictionary<string, List<DynamicScript>> UserDynamic = new();
+    static string UserScriptFile(string extId) => Path.Combine(Settings.Folder, "extdata", extId + ".userscripts.json");
+
+    static List<DynamicScript> UserScriptsOf(string extId)
+    {
+        lock (DynamicLock)
+        {
+            if (UserDynamic.TryGetValue(extId, out var list)) return list;
+            list = new List<DynamicScript>();
+            try
+            {
+                var file = UserScriptFile(extId);
+                if (File.Exists(file))
+                {
+                    using var doc = JsonDocument.Parse(File.ReadAllText(file));
+                    if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                        foreach (var e in doc.RootElement.EnumerateArray())
+                            if (ParseUserScript(e.Clone()) is { } d) list.Add(d);
+                }
+            }
+            catch { }
+            UserDynamic[extId] = list;
+            return list;
+        }
+    }
+
+    static DynamicScript? ParseUserScript(JsonElement e)
+    {
+        if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty("id", out var idEl) || idEl.ValueKind != JsonValueKind.String) return null;
+        var id = idEl.GetString() ?? "";
+        if (id.Length == 0) return null;
+        string[] Arr(string key) => e.TryGetProperty(key, out var a) && a.ValueKind == JsonValueKind.Array
+            ? a.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToArray() : Array.Empty<string>();
+        var parts = new List<string>();
+        if (e.TryGetProperty("js", out var js) && js.ValueKind == JsonValueKind.Array)
+            foreach (var j in js.EnumerateArray())
+            {
+                if (j.ValueKind != JsonValueKind.Object) continue;
+                if (j.TryGetProperty("file", out var f) && f.ValueKind == JsonValueKind.String) parts.Add("f:" + f.GetString());
+                else if (j.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.String) parts.Add("c:" + c.GetString());
+            }
+        var runAt = e.TryGetProperty("runAt", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() ?? "document_idle" : "document_idle";
+        var allFrames = e.TryGetProperty("allFrames", out var af) && af.ValueKind == JsonValueKind.True;
+        var world = e.TryGetProperty("world", out var wd) && wd.ValueKind == JsonValueKind.String && wd.GetString() == "MAIN" ? "MAIN" : "USER_SCRIPT";
+        // includeGlobs / excludeGlobs : ajoutés aux motifs (même effet pour les cas courants « * »)
+        var matches = Arr("matches").Concat(Arr("includeGlobs").Select(GlobToPattern).OfType<string>()).ToArray();
+        var excludes = Arr("excludeMatches").Concat(Arr("excludeGlobs").Select(GlobToPattern).OfType<string>()).ToArray();
+        return new DynamicScript(id, new ContentScript(matches, excludes, Array.Empty<string>(), Array.Empty<string>(), runAt, allFrames, world, parts.ToArray()), e.Clone(), true);
+    }
+
+    static string? GlobToPattern(string glob) => glob == "*" ? "<all_urls>" : Regex.IsMatch(glob, @"^(\*|https?)://[^/]*/.*$") ? glob : null;
+
+    /// <summary>userScripts.register (update = false) ou update (update = true). Renvoie l'erreur, ou null.</summary>
+    public static string? RegisterUserScripts(string extId, JsonElement scripts, bool update)
+    {
+        if (scripts.ValueKind != JsonValueKind.Array) return "Invalid scripts.";
+        bool changed;
+        lock (DynamicLock)
+        {
+            var list = UserScriptsOf(extId);
+            var next = new List<DynamicScript>(list);
+            foreach (var e in scripts.EnumerateArray())
+            {
+                var id = e.ValueKind == JsonValueKind.Object && e.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() ?? "" : "";
+                if (id.Length == 0 || id.StartsWith('_')) return "Invalid user script id.";
+                int at = next.FindIndex(d => d.Id == id);
+                if (update && at < 0) return $"User script with ID '{id}' does not exist.";
+                if (!update && at >= 0) return $"Duplicate script ID '{id}'";
+                var parsed = ParseUserScript(update ? Merge(next[at].Raw, e) : e);
+                if (parsed == null || parsed.Script.Matches.Length == 0) return $"Script with ID '{id}' must specify 'matches' or 'includeGlobs'.";
+                if (parsed.Script.Inline == null || parsed.Script.Inline.Length == 0) return $"Script with ID '{id}' must specify at least one js source.";
+                if (at >= 0) next[at] = parsed; else next.Add(parsed);
+            }
+            changed = !next.Select(d => d.Raw.GetRawText()).SequenceEqual(list.Select(d => d.Raw.GetRawText()));
+            if (changed) { list.Clear(); list.AddRange(next); SaveUserScripts(extId, list); }
+        }
+        if (changed) DynamicChanged();
+        return null;
+    }
+
+    public static void UnregisterUserScripts(string extId, JsonElement filter)
+    {
+        var ids = FilterIds(filter);
+        bool changed;
+        lock (DynamicLock)
+        {
+            var list = UserScriptsOf(extId);
+            changed = list.RemoveAll(d => ids == null || ids.Contains(d.Id)) > 0;
+            if (changed) SaveUserScripts(extId, list);
+        }
+        if (changed) DynamicChanged();
+    }
+
+    public static JsonElement[] RegisteredUserScripts(string extId, JsonElement filter)
+    {
+        var ids = FilterIds(filter);
+        lock (DynamicLock) return UserScriptsOf(extId).Where(d => ids == null || ids.Contains(d.Id)).Select(d => d.Raw).ToArray();
+    }
+
+    static void SaveUserScripts(string extId, List<DynamicScript> list)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(UserScriptFile(extId))!);
+            File.WriteAllText(UserScriptFile(extId), "[" + string.Join(",", list.Select(d => d.Raw.GetRawText())) + "]");
+        }
+        catch { }
     }
 
     static List<DynamicScript> DynamicOf(string extId)

@@ -25,7 +25,7 @@ namespace Plume;
 /// Le pont : chaque partie appelle CefSharp.PostMessage avec un jeton tiré au hasard à chaque lancement (une page
 /// web ne peut donc pas se faire passer pour une extension), et reçoit les réponses par une fonction au nom secret.
 /// </summary>
-public static class ExtensionHost
+public static partial class ExtensionHost
 {
     public static readonly string Token = Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
     /// <summary>Nom (secret aussi, mais distinct du jeton) de la fonction qui reçoit les réponses dans les pages.</summary>
@@ -179,13 +179,8 @@ public static class ExtensionHost
                 b.FrameLoadEnd += (_, e) =>
                 {
                     if (!e.Frame.IsMain) return;
-                    var first = !App.Settings.ExtensionsStarted.Contains(id);
-                    Engine.OnUi(() =>
-                    {
-                        if (first) { App.Settings.ExtensionsStarted.Add(id); App.Settings.Save(); }
-                        Fire(id, "runtime.onInstalled", first ? new object[] { new { reason = "install" } } : Array.Empty<object>(), b, first);
-                        Fire(id, "runtime.onStartup", Array.Empty<object>(), b, !first);
-                    });
+                    // onInstalled (installation, mise à jour) ou onStartup, puis les alarmes en retard (voir ExtensionHost.More)
+                    Engine.OnUi(() => FireStartupEvents(ext, b));
                 };
                 _layer.Children.Add(b);
                 Backgrounds[ext.Id] = b;
@@ -262,6 +257,9 @@ public static class ExtensionHost
             ChromeExtensions.Log($"[{ext.Id} {ctx}] {e.Level}: {msg} @ {e.Source}:{e.Line}");
         };
         b.LoadError += (_, e) => ChromeExtensions.Log($"[{ext.Id} {ctx}] chargement raté {e.ErrorCode} {e.FailedUrl}");
+        // Fenêtre d'action, panneau, document hors écran : la page a été « activée » (comme après le clic qui l'ouvre dans
+        // Chrome) ; sans cela, un AudioContext créé par l'extension reste suspendu (Shazam n'entend rien)
+        if (ctx != "bg") b.FrameLoadEnd += (_, e) => { if (e.Frame.IsMain) _ = ActivateAsync(b); };
         b.IsBrowserInitializedChanged += (_, _) =>
         {
             if (!b.IsBrowserInitialized) return;
@@ -317,11 +315,18 @@ public static class ExtensionHost
     public static void OpenAction(ChromeExtension ext, UIElement anchor, bool panel = false)
     {
         ActionState.TryGetValue(ext.Id, out var st);
-        var sidePanel = st != null && st.TryGetValue("sidepanel", out var sp) && sp != "" ? sp : ext.SidePanel;
-        var popupPage = panel ? sidePanel : st != null && st.TryGetValue("popup", out var p) && p != "" ? p : ext.Popup;
+        var activeId = _main?.ExtActiveTab()?.ExtId;
+        // Réglages propres à l'onglet actif (setPopup / sidePanel.setOptions avec tabId) d'abord
+        var tabPanel = TabAction(ext.Id, activeId, "sidepanel");
+        var tabPopup = TabAction(ext.Id, activeId, "popup");
+        var sidePanel = tabPanel != null ? (tabPanel != "" ? tabPanel : null) : st != null && st.TryGetValue("sidepanel", out var sp) && sp != "" ? sp : ext.SidePanel;
+        var popupPage = panel ? sidePanel : tabPopup != null ? (tabPopup != "" ? tabPopup : null) : st != null && st.TryGetValue("popup", out var p) && p != "" ? p : ext.Popup;
+        // sidePanel.setPanelBehavior({ openPanelOnActionClick: true }) : le clic ouvre le panneau
+        if (!panel && sidePanel != null && PanelOnClick.Contains(ext.Id)) { popupPage = sidePanel; panel = true; }
         // Pas de fenêtre d'action, mais un panneau latéral (Chrome side_panel, barre latérale d'Opera) : on l'ouvre
         bool isPanel = panel || (popupPage == null && sidePanel != null);
         if (popupPage == null && sidePanel != null) popupPage = sidePanel;
+        if (!panel && !ActionEnabled(ext.Id)) return; // action.disable() pour cet onglet
         if (popupPage == null)
         {
             if (Backgrounds.TryGetValue(ext.Id, out var b) && _main?.ExtActiveTab() is { } tab)
@@ -331,6 +336,7 @@ public static class ExtensionHost
         var url = PageUrl(ext, popupPage);
         if (url == null) return;
         _popup?.SetValue(Popup.IsOpenProperty, false);
+        _popupIsPanel = isPanel;
         var view = CreateExtensionBrowser(ext, "popup", url);
         view.Width = isPanel ? 400 : 360;
         view.Height = isPanel ? 640 : 480;
@@ -553,12 +559,19 @@ public static class ExtensionHost
             case "storage.remove": Ok(null); Storage.Remove(extId, Arg(0).GetString() ?? "local", Arg(1)); break;
             case "storage.clear": Ok(null); Storage.Clear(extId, Arg(0).GetString() ?? "local"); break;
 
-            case "runtime.sendMessage": SendRuntimeMessage(me, ext, cb, Arg(0)); break;
+            case "runtime.sendMessage": SendRuntimeMessage(me, ext, cb, Arg(0), Arg(1).ValueKind == JsonValueKind.True); break;
             case "tabs.sendMessage":
             {
                 var target = Arg(0).ValueKind == JsonValueKind.Number ? _main?.ExtFindTab(Arg(0).GetInt32()) : null;
                 if (target?.Browser == null) { Err("Could not establish connection. Receiving end does not exist."); break; }
-                Ask(me, cb, ContentEndpoints(target, extId), Arg(1), SenderOf(me, ext));
+                // options.frameId : seulement les scripts de ce cadre
+                var eps = ContentEndpoints(target, extId);
+                if (Arg(2).ValueKind == JsonValueKind.Object && Arg(2).TryGetProperty("frameId", out var fid) && fid.ValueKind == JsonValueKind.Number)
+                {
+                    var only = eps.Where(ep => FrameIdOf(ep) == fid.GetInt32()).ToArray();
+                    if (only.Length > 0) eps = only;
+                }
+                Ask(me, cb, eps, Arg(1), SenderOf(me, ext));
                 break;
             }
             case "reply":
@@ -589,7 +602,7 @@ public static class ExtensionHost
                 }
                 else other = ExtensionPages(extId).FirstOrDefault(p => !p.Same(me));
                 Ports[portId] = (me, other);
-                other?.Send(new { k = "port.open", ext = extId, port = portId, name, sender = SenderOf(me, ext) });
+                other?.Send(new { k = "port.open", ext = extId, port = portId, name, sender = SenderOf(me, ext), us = Arg(3).ValueKind == JsonValueKind.True });
                 if (other == null) me.Send(new { k = "port.close", ext = extId, port = portId });
                 break;
             }
@@ -730,11 +743,14 @@ public static class ExtensionHost
                 break;
             }
 
-            case "tabCapture.start": _ = CaptureStartAsync(extId, Arg(0), Ok, Err); break;
-            case "tabCapture.read": _ = CaptureReadAsync(extId, Arg(0).ValueKind == JsonValueKind.String ? Arg(0).GetString() ?? "" : "", Ok, Err); break;
-            case "tabCapture.stop": CaptureStop(extId, Arg(0).ValueKind == JsonValueKind.String ? Arg(0).GetString() ?? "" : ""); Ok(null); break;
+            // Vrai son de l'onglet par le moteur (ExtensionHost.Audio.cs), le relais des lecteurs de la page en secours
+            case "tabCapture.start": _ = CaptureStartCefAsync(extId, Arg(0), Ok, Err); break;
+            case "tabCapture.read": if (!CaptureReadCef(extId, Arg(0).ValueKind == JsonValueKind.String ? Arg(0).GetString() ?? "" : "", Ok, Err)) _ = CaptureReadAsync(extId, Arg(0).ValueKind == JsonValueKind.String ? Arg(0).GetString() ?? "" : "", Ok, Err); break;
+            case "tabCapture.stop": if (!CaptureStopCef(extId, Arg(0).ValueKind == JsonValueKind.String ? Arg(0).GetString() ?? "" : "")) CaptureStop(extId, Arg(0).ValueKind == JsonValueKind.String ? Arg(0).GetString() ?? "" : ""); Ok(null); break;
+            case "tabCapture.replay": CaptureReplay(extId, Arg(0).ValueKind == JsonValueKind.String ? Arg(0).GetString() ?? "" : "", Arg(1).ValueKind == JsonValueKind.True); Ok(null); break;
             case "tabCapture.list":
-                Ok(Captures.Values.Where(cap => cap.Ext == extId).Select(cap => (object)new { tabId = cap.Tab.ExtId, status = "active", fullscreen = false }).ToArray());
+                Ok(Captures.Values.Where(cap => cap.Ext == extId).Select(cap => cap.Tab.ExtId).Concat(CefCaptureTabs(extId)).Distinct()
+                    .Select(t => (object)new { tabId = t, status = "active", fullscreen = false }).ToArray());
                 break;
 
             case "offscreen.create": Ok(null); CreateOffscreen(ext, Arg(0).ValueKind == JsonValueKind.String ? Arg(0).GetString() : null); break;
@@ -747,13 +763,17 @@ public static class ExtensionHost
                     pv.Height = Math.Clamp(Arg(1).ValueKind == JsonValueKind.Number ? Arg(1).GetDouble() : 480, 25, 600);
                 }
                 break;
-            default: ChromeExtensions.Log($"[{extId}] opération non gérée : {op}"); Ok(null); break;
+            default:
+                // Suite de l'API (ExtensionHost.More.cs)
+                if (!HandleMore(me, ext, tab, source, op, args, Ok, Err)) { ChromeExtensions.Log($"[{extId}] opération non gérée : {op}"); Ok(null); }
+                break;
         }
     }
 
     /// <summary>Le badge ou la fenêtre d'une extension a changé (barre d'outils).</summary>
     public static event Action? ActionChanged;
-    public static string Badge(string extId) => ActionState.TryGetValue(extId, out var st) && st.TryGetValue("badge", out var b) ? b : "";
+    public static string Badge(string extId) => TabAction(extId, _main?.ExtActiveTab()?.ExtId, "badge") is { } tb ? tb
+        : ActionState.TryGetValue(extId, out var st) && st.TryGetValue("badge", out var b) ? b : "";
 
     static string? Absolute(ChromeExtension ext, string? url)
     {
@@ -780,24 +800,24 @@ public static class ExtensionHost
     }
 
     static object SenderOf(Endpoint from, ChromeExtension ext) => from.Tab != null
-        ? new { id = ext.Id, tab = TabInfo(from.Tab), frameId = 0, url = from.Tab.Url, origin = Origin(from.Tab.Url) }
+        ? new { id = ext.Id, tab = TabInfo(from.Tab), frameId = FrameIdOf(from), url = FrameUrlOf(from) ?? from.Tab.Url, origin = Origin(FrameUrlOf(from) ?? from.Tab.Url), documentId = DocumentIdOf(from) }
         : new { id = ext.Id, url = BaseUrl(ext), origin = $"https://{BrowserTab.StartHost}" };
 
     static string Origin(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.GetLeftPart(UriPartial.Authority) : "";
 
-    static void SendRuntimeMessage(Endpoint me, ChromeExtension ext, long cb, JsonElement msg)
+    static void SendRuntimeMessage(Endpoint me, ChromeExtension ext, long cb, JsonElement msg, bool userScript = false)
     {
         // Comme Chrome : un message de page arrive aux pages de l'extension (arrière-plan, popup), pas aux onglets
         var targets = ExtensionPages(ext.Id).Where(p => !p.Same(me)).ToArray();
         if (targets.Length == 0) { me.Send(new { k = "res", cb, error = "Could not establish connection. Receiving end does not exist." }); return; }
-        Ask(me, cb, targets, msg, SenderOf(me, ext));
+        Ask(me, cb, targets, msg, SenderOf(me, ext), userScript: userScript);
     }
 
-    static void Ask(Endpoint asker, long cb, Endpoint[] targets, JsonElement msg, object sender, bool external = false)
+    static void Ask(Endpoint asker, long cb, Endpoint[] targets, JsonElement msg, object sender, bool external = false, bool userScript = false)
     {
         var key = "r" + Interlocked.Increment(ref _seq);
         Replies[key] = new PendingReply { Asker = asker, Callback = cb, Targets = targets, Remaining = targets.Length };
-        foreach (var t in targets) t.Send(new { k = "msg", ext = t.Ext, msg, sender, reply = key, external });
+        foreach (var t in targets) t.Send(new { k = "msg", ext = t.Ext, msg, sender, reply = key, external, us = userScript });
         // Personne ne répond jamais (page fermée…) : on libère l'attente au bout de 5 minutes
         _ = Task.Delay(TimeSpan.FromMinutes(5)).ContinueWith(_ => Engine.OnUi(() =>
         {
@@ -809,7 +829,10 @@ public static class ExtensionHost
     {
         id = t.ExtId, index = _main?.ExtIndex(t) ?? 0, windowId = 1, active = t.IsActive, highlighted = t.IsActive, selected = t.IsActive,
         pinned = t.IsPinned, incognito = t.IsPrivate, url = t.Url, title = t.Title, status = t.IsLoading ? "loading" : "complete",
-        audible = t.IsPlayingAudio, discarded = false, autoDiscardable = true, groupId = -1,
+        audible = t.IsPlayingAudio, discarded = t.Browser == null && !t.IsActive, autoDiscardable = true, groupId = -1,
+        mutedInfo = new { muted = t.IsMuted }, lastAccessed = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), frozen = false,
+        width = t.Browser != null ? (int)t.Browser.ActualWidth : 0, height = t.Browser != null ? (int)t.Browser.ActualHeight : 0,
+        favIconUrl = FavIconOf(t), openerTabId = (int?)null, pendingUrl = (string?)null,
     };
 
     static object[] QueryTabs(JsonElement q)
@@ -947,6 +970,7 @@ public static class ExtensionHost
         foreach (var key in IsoContexts.Keys.Where(k => k.Tab == tab.ExtId).ToList()) IsoContexts.Remove(key);
         foreach (var capKey in Captures.Where(cap => cap.Value.Tab == tab).Select(cap => cap.Key).ToList()) Captures.Remove(capKey);
         foreach (var (id, b) in Backgrounds) Fire(id, "tabs.onRemoved", new object[] { tab.ExtId, new { windowId = 1, isWindowClosing = false } }, b);
+        TabGone(tab);
     }
 
     static string J(string s) => JsonSerializer.Serialize(s);
@@ -1059,8 +1083,13 @@ public static class ExtensionHost
         }
         try
         {
-            var r = await tab.Browser.EvaluateScriptAsPromiseAsync("return " + CaptureStartScript + "(" + J(CaptureName) + ")", TimeSpan.FromSeconds(10));
-            if (!r.Success || r.Result is not string json) { err("Error starting tab capture"); return; }
+            // Avec une activation utilisateur (sinon l'AudioContext de la page reste suspendu : politique de lecture automatique)
+            using var rr = await tab.DevToolsAsync("Runtime.evaluate", new()
+            {
+                ["expression"] = CaptureStartScript + "(" + J(CaptureName) + ")", ["awaitPromise"] = true, ["returnByValue"] = true, ["userGesture"] = true,
+            });
+            var json = rr != null && rr.RootElement.TryGetProperty("result", out var rres) && rres.TryGetProperty("value", out var rv) && rv.ValueKind == JsonValueKind.String ? rv.GetString() : null;
+            if (json == null) { err("Error starting tab capture"); return; }
             using var doc = JsonDocument.Parse(json);
             if (doc.RootElement.TryGetProperty("error", out var e)) { err(e.GetString() ?? "Error starting tab capture"); return; }
             var rate = doc.RootElement.TryGetProperty("rate", out var re) && re.ValueKind == JsonValueKind.Number ? re.GetDouble() : 48000;

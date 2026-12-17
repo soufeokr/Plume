@@ -652,6 +652,8 @@ public partial class BrowserTab
                 client.Runtime.BindingCalled += (_, e) => ExtensionHost.ReceiveIsolated(this, e.Name, e.Payload, e.ExecutionContextId);
                 client.Runtime.ExecutionContextDestroyed += (_, e) => Engine.OnUi(() => ExtensionHost.ContextGone(this, e.ExecutionContextId));
                 client.Runtime.ExecutionContextsCleared += (_, _) => Engine.OnUi(() => ExtensionHost.ContextsCleared(this));
+                // Cadres et contextes (webNavigation, sender.frameId, scripting par cadre)
+                ExtensionHost.AttachDevTools(this, client);
                 tasks.Add(Ignore(client.ExecuteDevToolsMethodAsync("Runtime.enable")));
             }
             foreach (var (binding, world) in IsolatedBindings?.Invoke() ?? new())

@@ -74,7 +74,8 @@ public class DownloadManager
     /// <summary>Un téléchargement commence : on choisit où l'enregistrer (null = annulé).</summary>
     string? OnStarting(int id, string url, string suggested, long total)
     {
-        suggested = System.IO.Path.GetFileName(suggested);
+        // Nom demandé par une extension (chrome.downloads.download({ filename }))
+        suggested = System.IO.Path.GetFileName(ExtensionHost.DownloadName(url) ?? suggested);
         if (string.IsNullOrWhiteSpace(suggested)) suggested = "telechargement";
 
         string path;

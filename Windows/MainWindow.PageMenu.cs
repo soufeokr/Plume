@@ -43,14 +43,23 @@ public partial class MainWindow
         {
             // Les paramètres ne vivent que pendant l'appel : on copie ce qui sert
             var info = new MenuInfo(parameters.LinkUrl ?? "", parameters.SourceUrl ?? "", parameters.SelectionText ?? "",
-                parameters.IsEditable, parameters.MediaType == ContextMenuMediaType.Image, parameters.PageUrl ?? "");
+                parameters.IsEditable, parameters.MediaType == ContextMenuMediaType.Image, parameters.PageUrl ?? "")
+            {
+                Media = parameters.MediaType switch { ContextMenuMediaType.Image => "image", ContextMenuMediaType.Video => "video", ContextMenuMediaType.Audio => "audio", _ => "" },
+                Frame = parameters.FrameUrl ?? "",
+            };
             if (!callback.IsDisposed) callback.Cancel();
             Engine.OnUi(() => _window.ShowPageMenu(browser, info));
             return true;
         }
     }
 
-    sealed record MenuInfo(string Link, string Source, string Selection, bool Editable, bool Image, string Page);
+    sealed record MenuInfo(string Link, string Source, string Selection, bool Editable, bool Image, string Page)
+    {
+        /// <summary>Type du média visé (image, video, audio) et adresse du cadre : pour les menus des extensions.</summary>
+        public string Media { get; init; } = "";
+        public string Frame { get; init; } = "";
+    }
 
     void ShowPageMenu(IBrowser browser, MenuInfo info)
     {
@@ -108,6 +117,8 @@ public partial class MainWindow
             Separator();
         }
         Add("Inspecter (Ctrl+Maj+I)", () => _active?.ShowDevTools());
+        // Entrées des extensions (chrome.contextMenus)
+        try { ExtensionHost.AppendMenus(menu, browser, info.Link, info.Source, info.Selection, info.Editable, info.Media, info.Page, info.Frame); } catch { }
         menu.IsOpen = true;
     }
 }

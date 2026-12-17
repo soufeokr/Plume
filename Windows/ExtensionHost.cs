@@ -78,8 +78,9 @@ public static partial class ExtensionHost
         var page = doctype.Success ? html[..doctype.Length] + inject + html[doctype.Length..] : inject + html;
         var handler = new ResourceHandler("text/html", new MemoryStream(Encoding.UTF8.GetBytes(page)), true, "utf-8");
         // Chrome ne bloque pas le contenu mixte dans une page chrome-extension:// (police « http://fonts.googleapis.com » de
-        // Google Traduction…). Ici la page est en https : ses ressources http passent en https au lieu d'être bloquées.
-        handler.Headers["Content-Security-Policy"] = "upgrade-insecure-requests";
+        // Google Traduction…). Ici la page est en https : dans les pages visibles (popup, options…), ses ressources http passent
+        // en https au lieu d'être bloquées. Jamais dans l'arrière-plan ni le document hors écran (ws://localhost de PreMiD…).
+        if (owner.Ctx is not ("bg" or "offscreen")) handler.Headers["Content-Security-Policy"] = "upgrade-insecure-requests";
         return handler;
     }
 
@@ -468,7 +469,7 @@ public static partial class ExtensionHost
 
     /// <summary>Message d'une page (onglet, arrière-plan, popup). Appelé sur le fil du moteur.</summary>
     /// <summary>Journal détaillé des appels d'extension : actif si le fichier Plume\\ext-trace.txt existe.</summary>
-    static readonly bool TraceOn = File.Exists(Path.Combine(Settings.Folder, "ext-trace.txt")) &&
+    internal static readonly bool TraceOn = File.Exists(Path.Combine(Settings.Folder, "ext-trace.txt")) &&
         File.ReadAllText(Path.Combine(Settings.Folder, "ext-trace.txt")).Contains("on", StringComparison.OrdinalIgnoreCase);
     static string Trunc(string s, int n) => s.Length <= n ? s : s[..n] + "…";
 

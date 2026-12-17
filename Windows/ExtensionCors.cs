@@ -35,6 +35,9 @@ static class ExtensionCors
         {
             var url = request.Url;
             var method = request.Method ?? "GET";
+            // Mode de cache de la page (fetch « no-store », « reload »…) gardé pour la requête du moteur
+            var cache = UrlRequestFlags.None;
+            try { cache = request.Flags & (UrlRequestFlags.SkipCache | UrlRequestFlags.OnlyFromCache | UrlRequestFlags.DisableCache); } catch { }
             var headers = new NameValueCollection(request.Headers);
             byte[]? body = null;
             try
@@ -63,7 +66,7 @@ static class ExtensionCors
                 using (callback)
                 {
                     bool ok;
-                    try { ok = await Run(url, method, headers, body, origin); }
+                    try { ok = await Run(url, method, headers, body, origin, cache); }
                     catch (Exception ex)
                     {
                         ChromeExtensions.Log($"Réseau d'extension raté ({method} {url}) : {ex.Message}");
@@ -87,14 +90,14 @@ static class ExtensionCors
         }
 
         /// <summary>Requête par le réseau du moteur ; false si elle a échoué (aucune réponse HTTP).</summary>
-        async Task<bool> Run(string url, string method, NameValueCollection reqHeaders, byte[]? body, string origin)
+        async Task<bool> Run(string url, string method, NameValueCollection reqHeaders, byte[]? body, string origin, UrlRequestFlags cache)
         {
             var client = new Client(url);
             await Cef.UIThreadTaskFactory.StartNew(() =>
             {
                 var req = new CefSharp.Request { Url = url, Method = method.ToUpperInvariant() };
                 // Cookies et identifiants du navigateur ; pas de nouvel essai automatique sur une erreur 5xx (fetch n'en fait pas)
-                req.Flags = UrlRequestFlags.AllowStoredCredentials | UrlRequestFlags.NoRetryOn5XX;
+                req.Flags = UrlRequestFlags.AllowStoredCredentials | UrlRequestFlags.NoRetryOn5XX | cache;
                 var h = new NameValueCollection();
                 foreach (string? key in reqHeaders.AllKeys)
                 {
@@ -120,6 +123,13 @@ static class ExtensionCors
             {
                 ChromeExtensions.Log($"Réseau d'extension : {method} {url} → {resp?.ErrorCode.ToString() ?? status.ToString()}");
                 return false;
+            }
+            if (ExtensionHost.TraceOn)
+            {
+                int q = url.IndexOf('?');
+                var names = resp.Headers.Where(h => h.Item1.Equals("Set-Cookie", StringComparison.OrdinalIgnoreCase))
+                    .SelectMany(h => h.Item2).Select(v => v.Split('=', 2)[0].Trim());
+                ChromeExtensions.Log($"Réseau d'extension : {method} {(q < 0 ? url : url[..q])} → {resp.StatusCode}, {data.Length} o, cookies reçus : {string.Join(" ", names)}");
             }
             StatusCode = resp.StatusCode;
             StatusText = resp.StatusText ?? "";

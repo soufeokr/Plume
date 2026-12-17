@@ -151,7 +151,15 @@ public static class ExtensionNet
             }
             catch { }
         }
-        // Personne ne contrôle le réglage : celui de Plume (WebRTC) ou la valeur par défaut du moteur
+        // Personne ne contrôle le réglage : sa valeur par défaut (proxy « system », réglage WebRTC de Plume…), convertie pour
+        // le moteur. Jamais null : CefSharp en ferait une valeur NULL que le moteur refuse (« Trying to set a preference of
+        // type DICTIONARY to value of type NULL ») et le dernier proxy d'une extension resterait en place.
+        try
+        {
+            var (pref, error) = def.ToPref(JsonSerializer.SerializeToElement(def.Default()));
+            if (error == null) return pref;
+        }
+        catch { }
         return name == "privacy.network.webRTCIPHandlingPolicy" ? UserWebRtcPolicy() : null;
     }
 

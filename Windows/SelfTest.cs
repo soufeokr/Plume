@@ -115,17 +115,18 @@ public static class SelfTest
             var p = chrome.proxy;
             if (!p || !p.settings || typeof p.settings.get !== 'function') return { ok: false, msg: 'chrome.proxy absent ou incomplet' };
             var call = function (fn, arg) { return new Promise(function (r) { var done = false; try { fn.call(p.settings, arg, function (x) { done = true; var le = chrome.runtime.lastError; r({ v: x, e: le && (le.message || String(le)) }); }); } catch (e) { r({ e: 'exception ' + e }); } setTimeout(function () { if (!done) r({ e: 'pas de réponse en 5 s' }); }, 5000); }); };
-            var net = function () { return fetch('https://example.org/?' + Date.now(), { cache: 'no-store', mode: 'no-cors' }).then(function () { return 'chargé'; }, function () { return 'échec'; }); };
-            var img = function () { return new Promise(function (r) { var i = new Image(); i.onload = function () { r('chargé'); }; i.onerror = function () { r('échec'); }; i.src = 'https://www.wikipedia.org/static/favicon/wikipedia.ico?' + Date.now(); setTimeout(function () { r('délai'); }, 20000); }); };
+            // Un site différent par phase : jamais une connexion déjà ouverte (keep-alive, H2) réutilisée d'une phase à l'autre
+            var net = function (host) { var c = new AbortController(); setTimeout(function () { c.abort(); }, 15000); return fetch('https://' + host + '/?' + Date.now(), { cache: 'no-store', mode: 'no-cors', signal: c.signal }).then(function () { return 'chargé'; }, function () { return 'échec'; }); };
+            var img = function (src) { return new Promise(function (r) { var i = new Image(); i.onload = function () { r('chargé'); }; i.onerror = function () { r('échec'); }; i.src = src + '?' + Date.now(); setTimeout(function () { r('délai'); }, 15000); }); };
             var fixed = function (port) { return { value: { mode: 'fixed_servers', rules: { singleProxy: { scheme: 'http', host: '127.0.0.1', port: port }, bypassList: ['<local>'] } }, scope: 'regular' }; };
             var before = await call(p.settings.get, {});
             var set = await call(p.settings.set, fixed(9));
             var after = await call(p.settings.get, {});
             await new Promise(function (r) { setTimeout(r, 500); });
-            var through = await net(), throughImg = await img();
+            var through = await net('example.org'), throughImg = await img('https://www.wikipedia.org/static/favicon/wikipedia.ico');
             await call(p.settings.clear, { scope: 'regular' });
             await new Promise(function (r) { setTimeout(r, 500); });
-            var direct = await net(), directImg = await img();
+            var direct = await net('example.com'), directImg = await img('https://www.wikipedia.org/static/favicon/wikipedia.ico');
             var roundTrip = !!(after.v && after.v.value && after.v.value.mode === 'fixed_servers');
             var applied = through === 'échec' && throughImg === 'échec' && direct === 'chargé' && directImg === 'chargé';
             var hasAuth = !!(chrome.webRequest && chrome.webRequest.onAuthRequired && typeof chrome.webRequest.onAuthRequired.addListener === 'function');
@@ -136,7 +137,7 @@ public static class SelfTest
               chrome.webRequest.onAuthRequired.addListener(l, { urls: ['<all_urls>'] }, ['asyncBlocking']);
               await call(p.settings.set, fixed(__AUTH_PORT__));
               await new Promise(function (r) { setTimeout(r, 500); });
-              var aNet = await net(), aImg = await img();
+              var aNet = await net('example.net'), aImg = await img('https://www.google.com/favicon.ico');
               await call(p.settings.clear, { scope: 'regular' });
               chrome.webRequest.onAuthRequired.removeListener(l);
               authOk = aNet === 'chargé' && aImg === 'chargé' && asked > 0;
@@ -567,7 +568,7 @@ public static class SelfTest
             if (name == "proxy")
             {
                 using var fake = AuthProxy.Start();
-                var res = await RunCheckAsync(bg, name, check.Js.Replace("__AUTH_PORT__", fake.Port.ToString()), null);
+                var res = await RunCheckAsync(bg, name, check.Js.Replace("__AUTH_PORT__", fake.Port.ToString()), null, 150_000);
                 // Côté proxy : refus sans identifiants (407) puis tunnels ouverts avec les bons identifiants
                 res["msg"] = res["msg"] + $" ; proxy factice : {fake.Challenges} réponse(s) 407, {fake.Tunnels} tunnel(s) authentifié(s), {fake.BadCredentials} identifiant(s) faux";
                 if (fake.Tunnels == 0) res["ok"] = false;
@@ -760,10 +761,10 @@ public static class SelfTest
         return rep;
     }
 
-    static async Task<JsonObject> RunCheckAsync(ChromiumWebBrowser b, string name, string js, string? url)
+    static async Task<JsonObject> RunCheckAsync(ChromiumWebBrowser b, string name, string js, string? url, int timeoutMs = 45_000)
     {
         var wrapped = "(async function(){try{\n" + js + "\n}catch(e){return {ok:false,msg:'exception : '+((e&&e.stack)||e)};}})()";
-        var r = await EvalAsync(b, wrapped, 45_000);
+        var r = await EvalAsync(b, wrapped, timeoutMs);
         var o = new JsonObject { ["name"] = name, ["url"] = url };
         if (r.Error != null) { o["ok"] = false; o["msg"] = "évaluation impossible : " + r.Error; return o; }
         var obj = r.Value as JsonObject;
@@ -842,7 +843,9 @@ public static class SelfTest
             lock (log)
                 chains = log.GroupBy(e => e.Id).Select(g => g.ToArray())
                     .Where(c => Uri.TryCreate(c[0].Url, UriKind.Absolute, out var u) && u.Host.Equals(host, StringComparison.OrdinalIgnoreCase)).ToList();
-            bool Neutral(NetEvent[] c) => c.Any(e => e.Failed != null) || c.Skip(1).Any(e => IsLocal(e.Url)) || c.Any(e => IsLocal(e.ResponseUrl));
+            // Neutralisée : partie vers une ressource locale, ou en échec sans qu'aucune réponse du site visé ne soit arrivée
+            bool Neutral(NetEvent[] c) => c.Skip(1).Any(e => IsLocal(e.Url)) || c.Any(e => IsLocal(e.ResponseUrl))
+                                          || (c.Any(e => e.Failed != null) && c.All(e => e.ResponseUrl == null));
             string verdict = fetch == "bloqué" && script == "bloqué" ? "bloqué"
                 : chains.Count > 0 && chains.All(Neutral) ? "neutralisé"
                 : "chargé";

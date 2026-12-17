@@ -51,7 +51,7 @@ public static class SelfTest
         new() { Key = "premid", Name = "PreMiD", Source = "agjnjboanicjcpenljmaaigopkgdnihi", Pages = new[] { "https://www.youtube.com/" } },
         new() { Key = "proton-pass", Name = "Proton Pass", Source = "ghmbeldphafepmbegfdlkpapadhbakde", Pages = new[] { "https://account.proton.me/", Example }, Checks = new[] { "pass-installed" } },
         new() { Key = "proton-vpn", Name = "Proton VPN", Source = "jplgfhpmjnbigmhklmmbgecoobifkmpa", Checks = new[] { "proxy" } },
-        new() { Key = "ublock-origin", Name = "uBlock Origin (Opera, complet MV2)", Source = "opera:ublock", Pages = new[] { Example }, Checks = new[] { "block-ads" } },
+        new() { Key = "ublock-origin", Name = "uBlock Origin (Opera, complet MV2)", Source = "opera:ublock", Pages = new[] { Example }, Checks = new[] { "block-ads", "ubo-ready" } },
         new() { Key = "ublock-lite", Name = "uBlock Origin Lite", Source = "ddkjiahejlhfcafbddmgiahcphecmpfh", Pages = new[] { Example }, Checks = new[] { "block-ads" } },
         new() { Key = "shazam", Name = "Shazam", Source = "mmioliijnhnoblpgimnlajmefafdfilb", Pages = new[] { YouTubeWatch } },
         new() { Key = "acrobat", Name = "Adobe Acrobat", Source = "efaidnbmnnnibpcajpcglclefindmkaj", Pages = new[] { Example } },
@@ -102,6 +102,14 @@ public static class SelfTest
             }
             if (ctl !== 'chargé') return { ok: false, msg: 'contrôle réseau en échec (' + ctl + ') : test non concluant. ' + out.join(' ; ') };
             return { ok: all, msg: out.join(' ; ') };
+            """),
+        // uBlock Origin complet : moteur prêt à filtrer et listes chargées, dans l'arrière-plan (diagnostic de block-ads)
+        ["ubo-ready"] = new("bg", null, """
+            var u = self.µBlock;
+            if (!u) return { ok: false, msg: 'µBlock absent de l\'arrière-plan' };
+            for (var i = 0; i < 40 && !u.readyToFilter; i++) await new Promise(function (r) { setTimeout(r, 500); });
+            var sel = (u.selectedFilterLists || []).length, avail = Object.keys(u.availableFilterLists || {}).length;
+            return { ok: !!u.readyToFilter && sel > 0, msg: 'prêt : ' + !!u.readyToFilter + ', listes choisies ' + sel + '/' + avail + ', onglets suivis ' + (u.pageStores ? u.pageStores.size : '?') + ', ' + JSON.stringify(u.supportStats || {}).slice(0, 300) };
             """),
         // Dark Reader : fond de la page sombre
         ["dark-page"] = new("main", Example, """
@@ -490,8 +498,11 @@ public static class SelfTest
             {
                 // L'arrière-plan peut être recréé pendant l'attente (runtime.reload : uBlock Origin redémarre une fois au premier
                 // lancement) : on sonde toujours la page d'arrière-plan actuelle, et on recommence si elle a changé
-                const string probeJs = "({ready: document.readyState, url: location.href, chrome: typeof window.chrome, runtime: typeof (window.chrome && chrome.runtime), id: (window.chrome && chrome.runtime && chrome.runtime.id) || null, browserId: (window.browser && browser.runtime && browser.runtime.id) || null, manifest: !!(window.chrome && chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().name), " +
-                    "keys: window.chrome && !chrome.runtime ? Object.getOwnPropertyNames(chrome).slice(0, 20).join(',') : undefined, browserType: typeof window.browser, nav: (performance.getEntriesByType('navigation')[0] || {}).type})";
+                // API lue par la référence gardée par Plume (__plumeSelfTestApi) : Proton Pass masque volontairement chrome et
+                // browser dans son arrière-plan (Proxy qui rend undefined, comme dans Chrome) ; « masked » le signale
+                const string probeJs = "(function(){var a=window.__plumeSelfTestApi||window.chrome,g=window.chrome,rt=a&&a.runtime;" +
+                    "return {ready: document.readyState, url: location.href, chrome: typeof g, runtime: typeof rt, id: (rt && rt.id) || null, browserId: (window.browser && browser.runtime && browser.runtime.id) || null, manifest: !!(rt && rt.getManifest && rt.getManifest().name), " +
+                    "masked: !!(window.__plumeSelfTestApi && (!g || g !== window.__plumeSelfTestApi) && !(g && g.runtime)), browserType: typeof window.browser, nav: (performance.getEntriesByType('navigation')[0] || {}).type};})()";
                 (JsonNode? Value, string? Error) probe = (null, "page pas prête");
                 int recreated = 0;
                 for (int attempt = 0; attempt < 4; attempt++)

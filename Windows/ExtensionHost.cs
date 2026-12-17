@@ -75,12 +75,51 @@ public static partial class ExtensionHost
         if (rel.Length == 0 || (isHtml && fromRoot) || (!isHtml && !isWasm && !fromRoot)) return null;
         var full = Path.GetFullPath(Path.Combine(owner.Ext.Folder, rel));
         if (!full.StartsWith(Path.GetFullPath(owner.Ext.Folder), StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return null;
-        if (!isHtml) return ResourceHandler.FromByteArray(File.ReadAllBytes(full), MimeOf(full));
+        if (!isHtml) return FileResponse(full);
         var html = File.ReadAllText(full);
         var api = Regex.Replace(ApiScript(owner.Ext, owner.Ctx), "</(script)", "<\\/$1", RegexOptions.IgnoreCase);
         var inject = "<meta charset=\"utf-8\"><script>" + api + "</script>";
         // Après le <!doctype> (sinon la page passerait en mode « quirks » et sa mise en page changerait)
         html = html.TrimStart('\uFEFF');
+        var doctype = Regex.Match(html, @"^\s*<!doctype[^>]*>", RegexOptions.IgnoreCase);
+        var page = doctype.Success ? html[..doctype.Length] + inject + html[doctype.Length..] : inject + html;
+        return ResourceHandler.FromByteArray(Encoding.UTF8.GetBytes(page), "text/html");
+    }
+
+    /// <summary>
+    /// Page HTML d'une extension ouverte dans un onglet (options, onboarding, tableau de bord) et ses cadres de la même
+    /// extension : servie avec son chrome.* en tête, comme PageHandler. Le script de page (Page.addScriptToEvaluateOnNewDocument)
+    /// arrive parfois trop tard (« scripts de page pas encore enregistrés ») et ne va jamais dans les cadres : la page
+    /// d'options restait sans chrome.runtime (Proton Pass, Privacy Badger, Vimium, Tampermonkey ; cadres du tableau de bord
+    /// de uBlock Origin). Si le script de page est quand même passé, il a la main (__plumeExtP) et celui-ci ne fait rien.
+    /// </summary>
+    public static IResourceHandler? TabPageHtml(IFrame? frame, IRequest request)
+    {
+        var url = request.Url ?? "";
+        var prefix = $"https://{BrowserTab.StartHost}/ext/";
+        if (!url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return null;
+        var ext = ChromeExtensions.Installed.FirstOrDefault(e => e.Enabled && url.StartsWith(BaseUrl(e), StringComparison.OrdinalIgnoreCase));
+        if (ext == null) return null;
+        if (request.ResourceType == ResourceType.SubFrame)
+        {
+            // Cadre : seulement dans une page de la même extension (sinon : web_accessible_resources, voir ExtensionWar)
+            string parent = "";
+            try { using var p = frame?.Parent; if (p is { IsValid: true }) parent = p.Url ?? ""; } catch { }
+            if (parent.Length == 0) parent = request.ReferrerUrl ?? "";
+            if (!parent.StartsWith(BaseUrl(ext), StringComparison.OrdinalIgnoreCase)) return null;
+        }
+        else if (request.ResourceType != ResourceType.MainFrame) return null;
+        var rel = url[BaseUrl(ext).Length..];
+        int q = rel.IndexOfAny(new[] { '?', '#' });
+        if (q >= 0) rel = rel[..q];
+        rel = Uri.UnescapeDataString(rel);
+        if (!rel.EndsWith(".html", StringComparison.OrdinalIgnoreCase) && !rel.EndsWith(".htm", StringComparison.OrdinalIgnoreCase)) return null;
+        var root = Path.GetFullPath(ext.Folder);
+        var full = Path.GetFullPath(Path.Combine(root, rel));
+        if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return null;
+        var html = File.ReadAllText(full).TrimStart('\uFEFF');
+        var api = Regex.Replace(ApiScript(ext, "page"), "</(script)", "<\\/$1", RegexOptions.IgnoreCase);
+        var inject = "<meta charset=\"utf-8\"><script>if(!window.__plumeExtP){try{Object.defineProperty(window,'__plumeExtP',{value:1});}catch(e){}window.__plumeExt=1;" + api + "}</script>";
         var doctype = Regex.Match(html, @"^\s*<!doctype[^>]*>", RegexOptions.IgnoreCase);
         var page = doctype.Success ? html[..doctype.Length] + inject + html[doctype.Length..] : inject + html;
         return ResourceHandler.FromByteArray(Encoding.UTF8.GetBytes(page), "text/html");
@@ -108,7 +147,15 @@ public static partial class ExtensionHost
         if (rel.Length == 0 || rel.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || rel.EndsWith(".htm", StringComparison.OrdinalIgnoreCase)) return null;
         var full = Path.GetFullPath(Path.Combine(owner.Folder, rel));
         if (!full.StartsWith(Path.GetFullPath(owner.Folder), StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return null;
-        return ResourceHandler.FromByteArray(File.ReadAllBytes(full), MimeOf(full));
+        return FileResponse(full);
+    }
+
+    /// <summary>Fichier de l'extension. Un fichier vide est servi vide (FromByteArray refuse 0 octet : « Unable to load byte[]
+    /// with length 0 », et la requête finissait en erreur, ex. fichiers vides de uBlock Origin).</summary>
+    static IResourceHandler FileResponse(string full)
+    {
+        var data = File.ReadAllBytes(full);
+        return data.Length > 0 ? ResourceHandler.FromByteArray(data, MimeOf(full)) : ResourceHandler.FromStream(new MemoryStream(), MimeOf(full), true);
     }
 
     /// <summary>Type d'un fichier de l'extension servi par PageHandler.</summary>
@@ -285,11 +332,12 @@ public static partial class ExtensionHost
             }
             CloseOffscreen(id);
             if (_popup?.Child is Border { Child: ChromiumWebBrowser pv } && PageOwners.TryGetValue(pv, out var owner) && owner == id) _popup.IsOpen = false;
+            Reloaded.Add(id);
+            RestartBackgrounds();
+            // Après le nouvel arrière-plan : les pages rechargées lui parlent tout de suite
             var baseUrl = BaseUrl(ext);
             foreach (var t in _main?.ExtTabs() ?? Enumerable.Empty<BrowserTab>())
                 if (t.Browser != null && (t.Url ?? "").StartsWith(baseUrl, StringComparison.OrdinalIgnoreCase)) { try { t.Browser.Reload(); } catch { } }
-            Reloaded.Add(id);
-            RestartBackgrounds();
         });
     }
 
@@ -327,6 +375,9 @@ public static partial class ExtensionHost
         return "(function(){if(" + guard + "location.href.indexOf(" + J(BaseUrl(ext)) + ")!==0)return;" + ExtensionApi.For() +
                "var c=__plx.api(" + J(ext.Id) + "," + J(ctx) + "," + J(BaseUrl(ext)) + "," + JsonSerializer.Serialize(ext.Messages) + "," + ext.ManifestJson + "," + opt + ");" +
                "try{Object.defineProperty(window,'chrome',{value:c,configurable:true,writable:true});}catch(e){window.chrome=c;}window.browser=c;" +
+               // Banc de test : l'API installée par Plume reste lisible même si l'extension masque ensuite ses globales
+               // (Proton Pass remplace chrome et browser par un Proxy muet, comme dans Chrome)
+               (App.SelfTestMode ? "try{Object.defineProperty(window,'__plumeSelfTestApi',{value:c});}catch(e){}" : "") +
                // Pile d'appels des erreurs dans le journal de Plume (ext-install.log)
                "var w=console.warn.bind(console);addEventListener('error',function(e){try{w('PLX-STACK '+((e.error&&e.error.stack)||e.message));}catch(_){}});" +
                "addEventListener('unhandledrejection',function(e){try{w('PLX-STACK '+((e.reason&&e.reason.stack)||e.reason));}catch(_){}});})();";
@@ -537,8 +588,7 @@ public static partial class ExtensionHost
 
     static void ReceiveExternal(ChromiumWebBrowser source, IFrame? frame, string text, BrowserTab tab)
     {
-        string frameUrl = "";
-        try { if (frame is { IsValid: true }) frameUrl = frame.Url ?? ""; } catch { }
+        var (frameUrl, _) = FrameUrlOf(source, frame);
         Engine.OnUi(() =>
         {
             try
@@ -721,14 +771,41 @@ public static partial class ExtensionHost
         // Réponse de webRequest bloquant : appliquée tout de suite, sans attendre le fil de l'interface (la requête attend)
         if (WebRequest.TryReply(source, text)) return;
         // Adresse réelle du cadre qui parle, lue tout de suite (le cadre peut disparaître) : elle décide des droits
-        string frameUrl = "";
-        bool isMain = true;
-        try { if (frame is { IsValid: true }) { frameUrl = frame.Url ?? ""; isMain = frame.IsMain; } } catch { }
+        var (frameUrl, isMain) = FrameUrlOf(source, frame);
         Engine.OnUi(() =>
         {
             try { Handle(source, frame, text, tab, ownerExt, frameUrl, isMain); }
             catch { }
         });
+    }
+
+    /// <summary>
+    /// Adresse réelle du cadre qui parle, lue tout de suite (le cadre peut disparaître) : elle décide des droits.
+    /// Le cadre remis avec un message n'a parfois pas d'adresse (vide) : on la relit chez le navigateur par son identifiant,
+    /// puis, pour le cadre principal, c'est celle de la page. Sans cela, une page autorisée (externally_connectable) était
+    /// refusée « depuis  » (Proton → Pass) et une page d'extension en onglet n'était pas reconnue.
+    /// </summary>
+    static (string Url, bool IsMain) FrameUrlOf(ChromiumWebBrowser source, IFrame? frame)
+    {
+        string url = "";
+        bool isMain = true;
+        try
+        {
+            if (frame is { IsValid: true })
+            {
+                url = frame.Url ?? "";
+                isMain = frame.IsMain;
+                if (url.Length == 0)
+                {
+                    var b = source.GetBrowser();
+                    using (var same = b?.GetFrameByIdentifier(frame.Identifier)) if (same is { IsValid: true }) url = same.Url ?? "";
+                    if (url.Length == 0 && isMain && b?.MainFrame is { IsValid: true } mf) url = mf.Url ?? "";
+                }
+            }
+            else if (frame == null && source.GetBrowser()?.MainFrame is { IsValid: true } mf) url = mf.Url ?? "";
+        }
+        catch { }
+        return (url, isMain);
     }
 
     /// <summary>Ce qu'un script de page a le droit de demander (comme dans Chrome).</summary>

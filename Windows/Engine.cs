@@ -140,7 +140,8 @@ public static class Engine
             try
             {
                 if (ExtensionHost.PageHandler(browser, request.Url) is { } page) return page;
-                // Page d'extension ouverte dans un onglet (onboarding, options) : ses fichiers demandés depuis la racine
+                // Page d'extension ouverte dans un onglet (onboarding, options) : son HTML avec chrome.*, ses fichiers demandés depuis la racine
+                if (ExtensionHost.TabPageHtml(frame, request) is { } html) return html;
                 if (ExtensionHost.TabPageFile(frame, request) is { } file) return file;
             }
             catch (Exception ex) { ChromeExtensions.Log("Page d'extension : " + ex.Message); }

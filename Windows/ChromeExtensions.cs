@@ -602,7 +602,7 @@ if(window.__plumeExtX)return;try{D(window,'__plumeExtX',{value:1});}catch(e){}wi
 var NOCONN='Could not establish connection. Receiving end does not exist.',CLOSED='The message port closed before a response was received.';
 var pend={},ports={},seq=Math.floor(Math.random()*1e9);
 function bridge(){var CS=window.CefSharp||window.cefSharp,p=CS&&(CS.PostMessage||CS.postMessage);return typeof p==='function'?p.bind(CS):null;}
-function send(o){var post=bridge();if(!post)return false;o.p='plxext';try{post(JSON.stringify(o));return true;}catch(e){return false;}}
+function send(o){var post=bridge();if(!post)return false;var m={p:'plxext'};for(var k in o)if(k!=='p')m[k]=o[k];try{post(JSON.stringify(m));return true;}catch(e){return false;}}
 function known(id){return typeof id==='string'&&hit.some(function(x){return x[0]===id;});}
 var rt={id:undefined,lastError:undefined};
 function withError(msg,f){rt.lastError={message:msg};try{f();}finally{rt.lastError=undefined;}}

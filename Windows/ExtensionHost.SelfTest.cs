@@ -11,6 +11,8 @@ public static partial class ExtensionHost
 
     internal static ChromiumWebBrowser? SelfTestBackground(string extId) => Backgrounds.TryGetValue(extId, out var b) ? b : null;
 
+    internal static string? SelfTestPageUrl(ChromeExtension ext, string relative) => PageUrl(ext, relative);
+
     internal static bool SelfTestHasOffscreen(string extId) => Offscreens.ContainsKey(extId);
 
     /// <summary>Mondes isolés de l'extension qui se sont présentés (content.hello) dans cet onglet.</summary>

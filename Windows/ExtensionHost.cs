@@ -62,6 +62,13 @@ public static partial class ExtensionHost
         int q = rel.IndexOfAny(new[] { '?', '#' });
         if (q >= 0) rel = rel[..q];
         rel = Uri.UnescapeDataString(rel);
+        // Arrière-plan généré rechargé (location.reload, plantage) : il a pris l'adresse /_generated_background_page.html
+        // (voir ExtensionApi) ; on lui resert sa page, avec son API
+        if (fromRoot && owner.Ctx == "bg" && rel.Equals("_generated_background_page.html", StringComparison.OrdinalIgnoreCase) && owner.Ext.Background?.Page == null)
+        {
+            rel = "__plume_background.html";
+            fromRoot = false;
+        }
         bool isHtml = rel.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || rel.EndsWith(".htm", StringComparison.OrdinalIgnoreCase);
         // WebAssembly : toujours avec son vrai type (sinon WebAssembly.instantiateStreaming refuse le fichier)
         bool isWasm = rel.EndsWith(".wasm", StringComparison.OrdinalIgnoreCase);
@@ -248,6 +255,44 @@ public static partial class ExtensionHost
         }
     }
 
+    /// <summary>Extensions rechargées par runtime.reload : leur nouvel arrière-plan reçoit onInstalled « update », comme Chrome.</summary>
+    static readonly HashSet<string> Reloaded = new();
+
+    /// <summary>
+    /// chrome.runtime.reload, comme Chrome : l'arrière-plan est détruit puis recréé (écouteurs webRequest, ports, menus et
+    /// réglages de l'ancien effacés ; ses ports avec les scripts de contenu fermés, qui le voient par onDisconnect), la
+    /// popup et le document hors écran sont fermés, les pages de l'extension ouvertes en onglet sont rechargées.
+    /// Fait après la réponse, hors de l'appel de la page qui le demande (elle-même détruite).
+    /// </summary>
+    static void ReloadExtension(ChromeExtension ext)
+    {
+        var id = ext.Id;
+        var app = System.Windows.Application.Current;
+        if (app == null) return;
+        app.Dispatcher.BeginInvoke(() =>
+        {
+            ChromeExtensions.Log($"[{id}] runtime.reload : arrière-plan recréé");
+            if (Backgrounds.Remove(id, out var old))
+            {
+                WebRequest.Drop(old);
+                ExtensionNet.BackgroundReset(id);
+                StopCapturesOf(old);
+                BrowserGone(old);
+                ExtensionFrames.Unregister(id);
+                ExtensionMenus.Forget(id);
+                _layer?.Children.Remove(old);
+                try { old.Dispose(); } catch { }
+            }
+            CloseOffscreen(id);
+            if (_popup?.Child is Border { Child: ChromiumWebBrowser pv } && PageOwners.TryGetValue(pv, out var owner) && owner == id) _popup.IsOpen = false;
+            var baseUrl = BaseUrl(ext);
+            foreach (var t in _main?.ExtTabs() ?? Enumerable.Empty<BrowserTab>())
+                if (t.Browser != null && (t.Url ?? "").StartsWith(baseUrl, StringComparison.OrdinalIgnoreCase)) { try { t.Browser.Reload(); } catch { } }
+            Reloaded.Add(id);
+            RestartBackgrounds();
+        });
+    }
+
     /// <summary>Évènement envoyé aux pages ouvertes d'une extension (arrière-plan, popup, hors écran) ; false si aucune (fil de l'interface).</summary>
     public static bool Emit(string extId, string name, object[] args, bool backgroundOnly = false)
     {
@@ -278,7 +323,8 @@ public static partial class ExtensionHost
     public static string ApiScript(ChromeExtension ext, string ctx)
     {
         var opt = ctx == "bg" && ext.Background?.ServiceWorker is { } sw ? "{sw:" + J(sw.TrimStart('/')) + "}" : "null";
-        return "(function(){if(location.href.indexOf(" + J(BaseUrl(ext)) + ")!==0)return;" + ExtensionApi.For() +
+        var guard = ctx == "bg" ? "location.href.indexOf(" + J($"https://{BrowserTab.StartHost}/_generated_background_page.html") + ")!==0&&" : "";
+        return "(function(){if(" + guard + "location.href.indexOf(" + J(BaseUrl(ext)) + ")!==0)return;" + ExtensionApi.For() +
                "var c=__plx.api(" + J(ext.Id) + "," + J(ctx) + "," + J(BaseUrl(ext)) + "," + JsonSerializer.Serialize(ext.Messages) + "," + ext.ManifestJson + "," + opt + ");" +
                "try{Object.defineProperty(window,'chrome',{value:c,configurable:true,writable:true});}catch(e){window.chrome=c;}window.browser=c;" +
                // Pile d'appels des erreurs dans le journal de Plume (ext-install.log)
@@ -306,8 +352,12 @@ public static partial class ExtensionHost
         var sb = new StringBuilder("<!doctype html><html><head><meta charset=\"utf-8\">");
         // La page prend l'adresse /_generated_background_page.html (voir ExtensionApi) : les adresses relatives restent celles de l'extension
         sb.Append($"<base href=\"{System.Net.WebUtility.HtmlEncode(BaseUrl(ext))}\">");
-        if (bg.ServiceWorker is { } sw) sb.Append($"<script{(bg.Module ? " type=\"module\"" : "")} src=\"{System.Net.WebUtility.HtmlEncode(sw.TrimStart('/'))}\"></script>");
-        foreach (var sc in bg.Scripts) sb.Append($"<script src=\"{System.Net.WebUtility.HtmlEncode(sc.TrimStart('/'))}\"></script>");
+        // Service worker : lui seul, comme Chrome. Les manifestes communs à Chrome et Firefox déclarent aussi « scripts »
+        // (le même fichier) : chargé une seconde fois en script classique, un module échouait (« Cannot use import
+        // statement outside a module », Privacy Badger, Vimium). « type: module » vaut aussi pour « scripts » (Firefox).
+        var type = bg.Module ? " type=\"module\"" : "";
+        if (bg.ServiceWorker is { } sw) sb.Append($"<script{type} src=\"{System.Net.WebUtility.HtmlEncode(sw.TrimStart('/'))}\"></script>");
+        else foreach (var sc in bg.Scripts) sb.Append($"<script{type} src=\"{System.Net.WebUtility.HtmlEncode(sc.TrimStart('/'))}\"></script>");
         sb.Append("</head><body></body></html>");
         File.WriteAllText(Path.Combine(ext.Folder, "__plume_background.html"), sb.ToString());
         return BaseUrl(ext) + "__plume_background.html";
@@ -969,7 +1019,7 @@ public static partial class ExtensionHost
             case "sidePanel.open": Ok(null); if (_main?.ExtToolbarButton is { } panelAnchor) OpenAction(ext, panelAnchor, panel: true); break;
 
             case "runtime.options": Ok(null); OpenOptions(ext); break;
-            case "runtime.reload": Ok(null); if (Backgrounds.Remove(extId, out var old)) { ExtensionFrames.Unregister(extId); _layer?.Children.Remove(old); try { old.Dispose(); } catch { } RestartBackgrounds(); } break;
+            case "runtime.reload": Ok(null); ReloadExtension(ext); break;
             case "notify": Ok(null); _main?.ShowToast(ext.Name + " — " + (Arg(0).GetString() ?? "") + (Arg(1).GetString() is { Length: > 0 } msg ? " : " + msg : ""), 5000); break;
             case "downloads.download":
             {
@@ -1094,7 +1144,7 @@ public static partial class ExtensionHost
         if (from.Tab == null)
         {
             var url = from.Url is { Length: > 0 } u ? u : BaseUrl(ext);
-            return new { id = ext.Id, url, origin = $"https://{BrowserTab.StartHost}" };
+            return new { id = ext.Id, url, origin = BaseUrl(ext).TrimEnd('/') };
         }
         var (frameId, furl) = FrameOf(from);
         var doc = from.Context != 0 && from.Tab.ContextFrame(from.Context) is { } cf ? cf.DocumentId
@@ -1146,7 +1196,15 @@ public static partial class ExtensionHost
         return (0, tab.Url);
     }
 
-    static string Origin(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.GetLeftPart(UriPartial.Authority) : "";
+    static string Origin(string url)
+    {
+        // Page d'une extension : son origine est, comme dans Chrome (chrome-extension://id), runtime.getURL('') sans la barre
+        // finale. uBlock Origin n'accepte que les ports dont sender.origin vaut cela (popup, tableau de bord privilégiés).
+        var m = ExtPageOrigin.Match(url);
+        if (m.Success) return m.Value;
+        return Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.GetLeftPart(UriPartial.Authority) : "";
+    }
+    static readonly Regex ExtPageOrigin = new("^https://" + Regex.Escape(BrowserTab.StartHost) + "/ext/[^/?#]+(?=[/?#]|$)", RegexOptions.IgnoreCase);
 
     static void SendRuntimeMessage(Endpoint me, ChromeExtension ext, long cb, JsonElement msg, string? toExt = null, bool userScript = false)
     {

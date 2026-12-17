@@ -393,8 +393,7 @@ public static class SelfTest
         try { CollectLog(); } catch (Exception ex) { AddProblem("lecture du journal impossible : " + ex.Message); }
         lock (ResultLock)
         {
-            var problems = Result["problems"] as JsonArray ?? new JsonArray();
-            Result["problems"] = problems;
+            if (Result["problems"] is not JsonArray problems) Result["problems"] = problems = new JsonArray();
             Result["status"] = forcedStatus ?? (problems.Count == 0 ? "OK" : "ÉCHEC");
             Result["finished"] = forcedStatus != "BLOCAGE";
         }
@@ -429,6 +428,13 @@ public static class SelfTest
         Step("fenêtre");
         if (!await WaitUntil(() => Application.Current.MainWindow is MainWindow { IsLoaded: true }, 60_000)) { AddProblem("la fenêtre de Plume ne s'est pas ouverte"); return; }
         var main = (MainWindow)Application.Current.MainWindow;
+        // Fermeture de la fenêtre pendant le test (dernier onglet fermé, page qui demande à fermer…) : refusée et notée
+        main.Closing += (_, e) =>
+        {
+            if (_finished == 1) return;
+            e.Cancel = true;
+            AddProblem("Plume a voulu fermer sa fenêtre pendant l'étape « " + (Result["step"]?.ToString() ?? "?") + " » : " + Trunc(Environment.StackTrace, 1500));
+        };
         if (!await WaitUntil(() => ExtensionHost.SelfTestReady, 30_000)) { AddProblem("le système d'extensions n'a pas démarré"); return; }
 
         // ── Installation par le vrai code de Plume ──
@@ -494,7 +500,7 @@ public static class SelfTest
         // Onglets ouverts tout seuls par l'extension (page de bienvenue…) : notés puis fermés
         var opened = main.ExtTabs().Where(t => !tabsBefore.Contains(t)).ToList();
         Set("tabsOpenedByExtension", new JsonArray(opened.Select(t => (JsonNode?)JsonValue.Create(t.RawUrl)).ToArray()));
-        foreach (var t in opened) { try { main.ExtClose(t); } catch { } }
+        foreach (var t in opened) { try { if (main.ExtTabs().Count() > 1) main.ExtClose(t); } catch { } }
 
         // ── Popup et options, hors écran ──
         Step("popup");
@@ -699,7 +705,7 @@ public static class SelfTest
         finally
         {
             try { client?.Dispose(); } catch { }
-            if (tab != null) { try { main.ExtClose(tab); } catch { } }
+            if (tab != null) { try { if (main.ExtTabs().Count() > 1) main.ExtClose(tab); } catch { } }
         }
         lock (errors) rep["errors"] = ToArray(errors);
         if (errors.Count > 0) AddProblem($"scripts de contenu sur {url} : {errors.Count} erreur(s) — {Trunc(errors[0], 300)}");
@@ -713,8 +719,9 @@ public static class SelfTest
         var r = await EvalAsync(b, wrapped, 45_000);
         var o = new JsonObject { ["name"] = name, ["url"] = url };
         if (r.Error != null) { o["ok"] = false; o["msg"] = "évaluation impossible : " + r.Error; return o; }
-        o["ok"] = r.Value?["ok"]?.GetValue<bool>() == true;
-        o["msg"] = r.Value?["msg"]?.ToString() ?? r.Value?.ToJsonString() ?? "pas de résultat";
+        var obj = r.Value as JsonObject;
+        try { o["ok"] = obj?["ok"]?.GetValue<bool>() == true; } catch { o["ok"] = false; }
+        o["msg"] = obj?["msg"]?.ToString() ?? r.Value?.ToJsonString() ?? "pas de résultat";
         return o;
     }
 
@@ -850,12 +857,12 @@ public static class SelfTest
             if (l.Contains(id, StringComparison.Ordinal) && (l.Contains("échec", StringComparison.OrdinalIgnoreCase) || l.Contains("Échec") || l.Contains("introuvable") || l.Contains("illisible")))
                 other.Add(Trunc(l, 600));
         }
-        JsonArray List(Dictionary<string, (string Ctx, string Msg, int Count)> d, int max) =>
+        JsonArray Entries(Dictionary<string, (string Ctx, string Msg, int Count)> d, int max) =>
             new(d.Values.Take(max).Select(v => (JsonNode?)new JsonObject { ["ctx"] = v.Ctx, ["count"] = v.Count, ["msg"] = v.Msg }).ToArray());
         lock (ResultLock)
         {
-            Result["extensionPageErrors"] = List(errors, 60);
-            Result["extensionPageWarnings"] = List(warnings, 30);
+            Result["extensionPageErrors"] = Entries(errors, 60);
+            Result["extensionPageWarnings"] = Entries(warnings, 30);
             Result["unhandledOps"] = new JsonArray(unhandledOps.Select(o => (JsonNode?)JsonValue.Create(o)).ToArray());
             Result["ops"] = new JsonObject(ops.OrderByDescending(kv => kv.Value).Take(80).Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)JsonValue.Create(kv.Value))));
             if (other.Count > 0) Result["logNotes"] = new JsonArray(other.Take(20).Select(o => (JsonNode?)JsonValue.Create(o)).ToArray());

@@ -148,6 +148,8 @@ jobs:
           if (Test-Path out/summary.md) { Get-Content out/summary.md -Encoding utf8 | Out-String | Write-Output; Get-Content out/summary.md -Encoding utf8 -Raw | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY }
           else { Write-Warning "Pas de summary.md" }
           if (Test-Path out/selftest.log) { Get-Content out/selftest.log -Encoding utf8 }
+          # Rapport complet aussi dans le journal du job (lisible sans télécharger l'artefact)
+          if (Test-Path out/report.json) { Write-Output "===== report.json ====="; Get-Content out/report.json -Encoding utf8 }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

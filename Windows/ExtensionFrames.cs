@@ -3,6 +3,7 @@ using System.IO;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using CefSharp;
+using System.Windows.Controls;
 using CefSharp.Wpf;
 
 namespace Plume;
@@ -369,5 +370,262 @@ public static class ExtensionFrames
             }
             catch (Exception ex) { ChromeExtensions.Log($"[{ext}] privacy {key} : {ex.Message}"); }
         });
+    }
+}
+
+/// <summary>
+/// chrome.contextMenus : entrées des extensions dans le menu clic droit des pages (contextes, motifs d'adresses,
+/// sous-menus, cases à cocher). Un clic part vers l'arrière-plan de l'extension (contextMenus.onClicked, avec l'onglet).
+/// </summary>
+public static class ExtensionMenus
+{
+    sealed class Item
+    {
+        public required string Ext, Key;
+        public required JsonElement Id;
+        public string Title = "", Type = "normal";
+        public string? Parent;
+        public string[] Contexts = { "page" };
+        public Regex? Doc, Target;
+        public bool Enabled = true, Visible = true, Checked;
+    }
+
+    static readonly List<Item> Items = new();
+
+    static string KeyOf(JsonElement id) => id.ValueKind == JsonValueKind.String ? "s:" + id.GetString() : "n:" + id.GetRawText();
+
+    static void Apply(Item it, JsonElement p)
+    {
+        if (p.ValueKind != JsonValueKind.Object) return;
+        foreach (var prop in p.EnumerateObject())
+            switch (prop.Name)
+            {
+                case "title": it.Title = prop.Value.GetString() ?? ""; break;
+                case "type": it.Type = prop.Value.GetString() ?? "normal"; break;
+                case "parentId": it.Parent = prop.Value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined ? null : KeyOf(prop.Value); break;
+                case "contexts":
+                    if (prop.Value.ValueKind == JsonValueKind.Array) it.Contexts = prop.Value.EnumerateArray().Select(x => x.GetString() ?? "").ToArray();
+                    break;
+                case "documentUrlPatterns":
+                    it.Doc = prop.Value.ValueKind == JsonValueKind.Array ? WebRequest.PatternsRegex(prop.Value.EnumerateArray().Select(x => x.GetString() ?? "")) : null;
+                    break;
+                case "targetUrlPatterns":
+                    it.Target = prop.Value.ValueKind == JsonValueKind.Array ? WebRequest.PatternsRegex(prop.Value.EnumerateArray().Select(x => x.GetString() ?? "")) : null;
+                    break;
+                case "enabled": it.Enabled = prop.Value.ValueKind != JsonValueKind.False; break;
+                case "visible": it.Visible = prop.Value.ValueKind != JsonValueKind.False; break;
+                case "checked": it.Checked = prop.Value.ValueKind == JsonValueKind.True; break;
+            }
+    }
+
+    /// <summary>Opérations « menus.* » (fil de l'interface).</summary>
+    internal static void Handle(ChromeExtension ext, string op, JsonElement[] args, Action<object?> ok, Action<string> err)
+    {
+        JsonElement Arg(int i) => i < args.Length ? args[i] : default;
+        lock (Items)
+            switch (op)
+            {
+                case "menus.create":
+                {
+                    var p = Arg(0);
+                    if (p.ValueKind != JsonValueKind.Object || !p.TryGetProperty("id", out var id)) { err("Invalid menu item."); return; }
+                    var key = KeyOf(id);
+                    if (Items.Any(x => x.Ext == ext.Id && x.Key == key)) { err($"Cannot create item with duplicate id {id}"); return; }
+                    var it = new Item { Ext = ext.Id, Key = key, Id = id.Clone() };
+                    Apply(it, p);
+                    Items.Add(it);
+                    ok(null);
+                    return;
+                }
+                case "menus.update":
+                {
+                    var key = KeyOf(Arg(0));
+                    var it = Items.FirstOrDefault(x => x.Ext == ext.Id && x.Key == key);
+                    if (it == null) { err($"Cannot find menu item with id {Arg(0)}"); return; }
+                    Apply(it, Arg(1));
+                    ok(null);
+                    return;
+                }
+                case "menus.remove":
+                {
+                    var key = KeyOf(Arg(0));
+                    // L'entrée et ses sous-entrées
+                    var gone = new HashSet<string> { key };
+                    for (bool more = true; more;)
+                    {
+                        more = false;
+                        foreach (var x in Items.Where(x => x.Ext == ext.Id && x.Parent != null && gone.Contains(x.Parent) && !gone.Contains(x.Key))) { gone.Add(x.Key); more = true; }
+                    }
+                    Items.RemoveAll(x => x.Ext == ext.Id && gone.Contains(x.Key));
+                    ok(null);
+                    return;
+                }
+                case "menus.removeAll":
+                    Items.RemoveAll(x => x.Ext == ext.Id);
+                    ok(null);
+                    return;
+            }
+        err("Opération inconnue.");
+    }
+
+    /// <summary>Extension désactivée ou retirée : ses entrées disparaissent.</summary>
+    public static void Forget(string extId) { lock (Items) Items.RemoveAll(x => x.Ext == extId); }
+
+    /// <summary>Ce qui est sous le clic droit.</summary>
+    public sealed record Target(BrowserTab? Tab, string PageUrl, string FrameUrl, int FrameId, string Link, string Src, string Selection, bool Editable, bool Image);
+
+    /// <summary>Ajoute au menu les entrées des extensions qui conviennent à ce clic (un sous-menu par extension s'il y en a plusieurs).</summary>
+    public static void AddTo(ItemsControl menu, Target t)
+    {
+        List<Item> items;
+        lock (Items) items = Items.Where(x => x.Visible && Fits(x, t)).ToList();
+        if (items.Count == 0) return;
+        if (menu.Items.Count > 0 && menu.Items[^1] is not Separator) menu.Items.Add(new Separator());
+        foreach (var group in items.GroupBy(x => x.Ext))
+        {
+            var ext = ChromeExtensions.Installed.FirstOrDefault(e => e.Id == group.Key && e.Enabled);
+            if (ext == null) continue;
+            var roots = group.Where(x => x.Parent == null || !group.Any(p => p.Key == x.Parent)).ToList();
+            ItemsControl host = menu;
+            // Comme Chrome : plusieurs entrées de premier niveau → regroupées sous le nom de l'extension
+            if (roots.Count(r => r.Type != "separator") > 1)
+            {
+                var sub = new MenuItem { Header = ext.Name };
+                menu.Items.Add(sub);
+                host = sub;
+            }
+            foreach (var r in roots) Build(host, r, group.ToList(), ext, t);
+        }
+    }
+
+    static void Build(ItemsControl host, Item it, List<Item> all, ChromeExtension ext, Target t)
+    {
+        if (it.Type == "separator") { host.Items.Add(new Separator()); return; }
+        var title = it.Title.Replace("%s", t.Selection.Length > 40 ? t.Selection[..40] + "…" : t.Selection);
+        var mi = new MenuItem { Header = title.Replace("_", "__"), IsEnabled = it.Enabled };
+        if (it.Type is "checkbox" or "radio") { mi.IsCheckable = true; mi.IsChecked = it.Checked; }
+        var kids = all.Where(x => x.Parent == it.Key).ToList();
+        if (kids.Count > 0) foreach (var k in kids) Build(mi, k, all, ext, t);
+        else mi.Click += (_, _) => Clicked(ext, it, t);
+        host.Items.Add(mi);
+    }
+
+    static bool Fits(Item it, Target t)
+    {
+        if (it.Doc != null && !it.Doc.IsMatch(t.PageUrl)) return false;
+        bool any = false;
+        foreach (var c in it.Contexts)
+        {
+            any |= c switch
+            {
+                "all" => true,
+                "page" => t.Link == "" && !t.Image && t.Selection == "" && !t.Editable,
+                "frame" => t.FrameId > 0,
+                "link" => t.Link != "" && (it.Target == null || it.Target.IsMatch(t.Link)),
+                "image" => t.Image && (it.Target == null || it.Target.IsMatch(t.Src)),
+                "selection" => t.Selection != "",
+                "editable" => t.Editable,
+                _ => false,
+            };
+        }
+        return any;
+    }
+
+    static void Clicked(ChromeExtension ext, Item it, Target t)
+    {
+        bool? checkedNow = null;
+        if (it.Type == "checkbox") { it.Checked = !it.Checked; checkedNow = it.Checked; }
+        else if (it.Type == "radio") { lock (Items) foreach (var x in Items.Where(x => x.Ext == it.Ext && x.Parent == it.Parent && x.Type == "radio")) x.Checked = x == it; checkedNow = true; }
+        var info = new Dictionary<string, object?>
+        {
+            ["menuItemId"] = it.Id, ["pageUrl"] = t.PageUrl, ["frameId"] = t.FrameId, ["editable"] = t.Editable,
+        };
+        if (it.Parent != null) lock (Items) { var p = Items.FirstOrDefault(x => x.Ext == it.Ext && x.Key == it.Parent); if (p != null) info["parentMenuItemId"] = p.Id; }
+        if (t.FrameId > 0) info["frameUrl"] = t.FrameUrl;
+        if (t.Link != "") info["linkUrl"] = t.Link;
+        if (t.Image) { info["mediaType"] = "image"; info["srcUrl"] = t.Src; }
+        if (t.Selection != "") info["selectionText"] = t.Selection;
+        if (checkedNow != null) { info["checked"] = checkedNow; info["wasChecked"] = !checkedNow; }
+        ExtensionHost.FireToBackground(ext.Id, "contextMenus.onClicked", t.Tab, info);
+    }
+}
+
+/// <summary>
+/// web_accessible_resources : fichiers d'une extension qu'une page web peut charger, y compris dans une iframe
+/// (sélecteur d'éléments de uBlock Origin : web_accessible_resources/epicker-ui.html). Ces cadres sont des pages de
+/// l'extension : leur HTML reçoit son chrome.* au moment où il est servi (le cadre est dans un autre processus que la page).
+/// </summary>
+public static class ExtensionWar
+{
+    static readonly ConcurrentDictionary<string, (string Manifest, Regex? Re)> Cache = new();
+
+    /// <summary>Extension et chemin relatif d'une adresse https://plume.local/ext/&lt;dossier&gt;/…, ou null.</summary>
+    static (ChromeExtension Ext, string Rel)? Locate(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || !u.Host.Equals(BrowserTab.StartHost, StringComparison.OrdinalIgnoreCase) ||
+            !u.AbsolutePath.StartsWith("/ext/", StringComparison.Ordinal)) return null;
+        var rest = u.AbsolutePath["/ext/".Length..];
+        int slash = rest.IndexOf('/');
+        if (slash <= 0) return null;
+        var folder = Uri.UnescapeDataString(rest[..slash]);
+        var ext = ChromeExtensions.Installed.ToList().FirstOrDefault(e => e.Enabled && Path.GetFileName(e.Folder).Equals(folder, StringComparison.OrdinalIgnoreCase));
+        return ext == null ? null : (ext, Uri.UnescapeDataString(rest[(slash + 1)..]));
+    }
+
+    /// <summary>Motifs de web_accessible_resources (MV2 : liste ; MV3 : objets { resources, matches }) → expression régulière du chemin.</summary>
+    static Regex? Patterns(ChromeExtension ext)
+    {
+        if (Cache.TryGetValue(ext.Id, out var c) && ReferenceEquals(c.Manifest, ext.ManifestJson)) return c.Re;
+        var globs = new List<string>();
+        try
+        {
+            using var doc = JsonDocument.Parse(ext.ManifestJson);
+            if (doc.RootElement.TryGetProperty("web_accessible_resources", out var war) && war.ValueKind == JsonValueKind.Array)
+                foreach (var x in war.EnumerateArray())
+                {
+                    if (x.ValueKind == JsonValueKind.String) globs.Add(x.GetString()!);
+                    else if (x.ValueKind == JsonValueKind.Object && x.TryGetProperty("resources", out var rs) && rs.ValueKind == JsonValueKind.Array)
+                        globs.AddRange(rs.EnumerateArray().Where(r => r.ValueKind == JsonValueKind.String).Select(r => r.GetString()!));
+                }
+        }
+        catch { }
+        Regex? re = globs.Count == 0 ? null : new Regex("^(?:" + string.Join("|", globs.Select(g => string.Join(".*", g.TrimStart('/').Split('*').Select(Regex.Escape)))) + ")$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        Cache[ext.Id] = (ext.ManifestJson, re);
+        return re;
+    }
+
+    /// <summary>L'adresse est un fichier web_accessible_resources d'une extension active.</summary>
+    public static bool IsWebAccessible(string url, out ChromeExtension? ext)
+    {
+        ext = null;
+        try
+        {
+            if (Locate(url) is not { } hit) return false;
+            if (Patterns(hit.Ext) is not { } re || !re.IsMatch(hit.Rel)) return false;
+            ext = hit.Ext;
+            return true;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// Page HTML web_accessible_resources ouverte dans une iframe d'un onglet : servie avec le chrome.* de l'extension en tête.
+    /// </summary>
+    public static IResourceHandler? FrameHandler(IRequest request)
+    {
+        if (request.ResourceType != ResourceType.SubFrame) return null;
+        var url = request.Url ?? "";
+        if (!IsWebAccessible(url, out var ext) || ext == null || Locate(url) is not { } hit) return null;
+        if (!hit.Rel.EndsWith(".html", StringComparison.OrdinalIgnoreCase) && !hit.Rel.EndsWith(".htm", StringComparison.OrdinalIgnoreCase)) return null;
+        var root = Path.GetFullPath(ext.Folder);
+        var full = Path.GetFullPath(Path.Combine(root, hit.Rel));
+        if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return null;
+        var html = File.ReadAllText(full).TrimStart('\uFEFF');
+        var api = Regex.Replace(ExtensionHost.ApiScript(ext, "page"), "</(script)", "<\\/$1", RegexOptions.IgnoreCase);
+        var inject = "<meta charset=\"utf-8\"><script>" + api + "</script>";
+        var doctype = Regex.Match(html, @"^\s*<!doctype[^>]*>", RegexOptions.IgnoreCase);
+        var page = doctype.Success ? html[..doctype.Length] + inject + html[doctype.Length..] : inject + html;
+        return ResourceHandler.FromByteArray(System.Text.Encoding.UTF8.GetBytes(page), "text/html");
     }
 }

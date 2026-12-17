@@ -42,15 +42,17 @@ public partial class MainWindow
             IMenuModel model, IRunContextMenuCallback callback)
         {
             // Les paramètres ne vivent que pendant l'appel : on copie ce qui sert
+            string frameKey = "", frameUrl = "";
+            try { if (frame is { IsValid: true } && !frame.IsMain) { frameKey = frame.Identifier ?? ""; frameUrl = frame.Url ?? ""; } } catch { }
             var info = new MenuInfo(parameters.LinkUrl ?? "", parameters.SourceUrl ?? "", parameters.SelectionText ?? "",
-                parameters.IsEditable, parameters.MediaType == ContextMenuMediaType.Image, parameters.PageUrl ?? "");
+                parameters.IsEditable, parameters.MediaType == ContextMenuMediaType.Image, parameters.PageUrl ?? "", frameKey, frameUrl);
             if (!callback.IsDisposed) callback.Cancel();
             Engine.OnUi(() => _window.ShowPageMenu(browser, info));
             return true;
         }
     }
 
-    sealed record MenuInfo(string Link, string Source, string Selection, bool Editable, bool Image, string Page);
+    sealed record MenuInfo(string Link, string Source, string Selection, bool Editable, bool Image, string Page, string FrameKey = "", string FrameUrl = "");
 
     void ShowPageMenu(IBrowser browser, MenuInfo info)
     {
@@ -107,6 +109,17 @@ public partial class MainWindow
             Add("Imprimer…", () => _active?.Print());
             Separator();
         }
+        // Entrées des extensions (chrome.contextMenus)
+        try
+        {
+            int frameId = 0;
+            if (info.FrameKey != "" && _active != null)
+                using (var f = browser.GetFrameByIdentifier(info.FrameKey)) frameId = Math.Max(0, FrameIds.Of(_active.ExtId, f));
+            ExtensionMenus.AddTo(menu, new ExtensionMenus.Target(_active, info.Page, info.FrameUrl != "" ? info.FrameUrl : info.Page, frameId,
+                info.Link, info.Source, info.Selection, info.Editable, info.Image));
+            Separator();
+        }
+        catch { }
         Add("Inspecter (Ctrl+Maj+I)", () => _active?.ShowDevTools());
         menu.IsOpen = true;
     }

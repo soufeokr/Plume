@@ -162,6 +162,7 @@ public static class ExtensionHost
             try { b.Dispose(); } catch { }
             Backgrounds.Remove(id);
             ExtensionFrames.Unregister(id);
+            ExtensionMenus.Forget(id);
         }
         foreach (var ext in wanted.Values)
         {
@@ -534,7 +535,8 @@ public static class ExtensionHost
         else if (Backgrounds.TryGetValue(extId, out var bgb) && bgb == source) ctx = "bg";
         else if (PageOwners.TryGetValue(source, out var owner) && owner == extId) ctx = "popup";
         else if (tab != null && frameUrl.StartsWith(ChromeExtensions.BaseUrl(ext), StringComparison.OrdinalIgnoreCase) &&
-                 (isMain || tab.Url.StartsWith(ChromeExtensions.BaseUrl(ext), StringComparison.OrdinalIgnoreCase))) ctx = "page"; // page ou ses cadres (tableau de bord)
+                 (isMain || tab.Url.StartsWith(ChromeExtensions.BaseUrl(ext), StringComparison.OrdinalIgnoreCase) ||
+                  (ExtensionWar.IsWebAccessible(frameUrl, out var warExt) && warExt?.Id == extId))) ctx = "page"; // page, ses cadres (tableau de bord), ou cadre web_accessible_resources
         else if (tab != null && !frameUrl.Contains("://" + BrowserTab.StartHost + "/", StringComparison.OrdinalIgnoreCase) &&
                  (ChromeExtensions.MatchesContent(ext, frameUrl) || WasInjected(extId, tab))) ctx = "content";
         else return;
@@ -552,6 +554,8 @@ public static class ExtensionHost
 
         // chrome.declarativeNetRequest : voir DeclarativeNetRequest.cs
         if (op.StartsWith("dnr.", StringComparison.Ordinal)) { DeclarativeNetRequest.Handle(ext, op, args, Ok, Err); return; }
+        // chrome.contextMenus : voir ExtensionMenus (ExtensionFrames.cs)
+        if (op.StartsWith("menus.", StringComparison.Ordinal)) { ExtensionMenus.Handle(ext, op, args, Ok, Err); return; }
         // chrome.webRequest : voir WebRequest.cs
         if (op.StartsWith("webRequest.", StringComparison.Ordinal)) { WebRequest.Handle(ext, source, op, args, Ok, Err); return; }
 
@@ -799,6 +803,12 @@ public static class ExtensionHost
         if (!ActionState.TryGetValue(extId, out var st)) return "";
         if (_main?.ExtActiveTab() is { } active && st.TryGetValue("badge@" + active.ExtId, out var tb)) return tb;
         return st.TryGetValue("badge", out var b) ? b : "";
+    }
+
+    /// <summary>Évènement pour l'arrière-plan d'une extension, avec l'onglet concerné en second argument (contextMenus.onClicked…).</summary>
+    public static void FireToBackground(string extId, string name, BrowserTab? tab, object info)
+    {
+        if (Backgrounds.TryGetValue(extId, out var b)) Fire(extId, name, tab != null ? new object[] { info, TabInfo(tab) } : new object[] { info }, b);
     }
 
     /// <summary>Code injecté par l'extension dans l'onglet (tabs.executeScript) : ses messages y sont acceptés.</summary>

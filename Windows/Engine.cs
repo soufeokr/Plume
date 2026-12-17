@@ -122,6 +122,8 @@ public static class Engine
         {
             try { if (ExtensionHost.PageHandler(browser, request.Url) is { } page) return page; }
             catch (Exception ex) { ChromeExtensions.Log("Page d'extension : " + ex.Message); }
+            // Page web_accessible_resources d'une extension dans une iframe de site (sélecteur d'éléments de uBlock Origin…)
+            try { if (ExtensionWar.FrameHandler(request) is { } war) return war; } catch { }
             return _inner.Create(browser, frame, schemeName, request);
         }
     }
@@ -316,7 +318,8 @@ public sealed class PlumeRequestHandler : RequestHandler
         // Les pages internes de Plume ne s'ouvrent jamais dans un cadre d'un site
         bool cancel;
         if (!frame.IsMain)
-            cancel = Uri.TryCreate(request.Url, UriKind.Absolute, out var sub) && sub.Host.Equals(BrowserTab.StartHost, StringComparison.OrdinalIgnoreCase);
+            cancel = Uri.TryCreate(request.Url, UriKind.Absolute, out var sub) && sub.Host.Equals(BrowserTab.StartHost, StringComparison.OrdinalIgnoreCase) &&
+                     !ExtensionWar.IsWebAccessible(request.Url ?? "", out _); // sauf les pages web_accessible_resources d'une extension
         else
         {
             try { cancel = BeforeBrowse?.Invoke(frame, request, isRedirect) == true; }

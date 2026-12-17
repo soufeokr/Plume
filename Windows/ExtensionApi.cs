@@ -196,6 +196,20 @@ var __plx = (function(){
    UnsupportedRegexReason: { SYNTAX_ERROR: 'syntaxError', MEMORY_LIMIT_EXCEEDED: 'memoryLimitExceeded' }
   };
   var css2 = cssOp(false);
+  // chrome.contextMenus : entrées ajoutées au menu clic droit des pages par Plume ; un clic arrive par contextMenus.onClicked
+  var menuClicks = {}, menuHooked = false, menuSeq = 0;
+  function menuHook() { if (menuHooked) return; menuHooked = true; ev('contextMenus.onClicked').addListener(function (info, tab) { var f = menuClicks[info && info.menuItemId]; if (typeof f === 'function') { try { f(info, tab); } catch (e) { console.error('[Plume extension]', e); } } }); }
+  function menuProps(p) { var o = {}; ['id', 'title', 'type', 'contexts', 'documentUrlPatterns', 'targetUrlPatterns', 'parentId', 'enabled', 'visible', 'checked'].forEach(function (k) { if (p && p[k] !== undefined) o[k] = p[k]; }); return o; }
+  function menuDone(p, cb) { p.then(function () { if (typeof cb === 'function') cb(); }, function (e) { api.runtime.lastError = { message: String(e && e.message || e) }; try { if (typeof cb === 'function') cb(); } finally { api.runtime.lastError = undefined; } }); }
+  var contextMenus = {
+   create: function (p, cb) { p = p || {}; var id = p.id != null ? p.id : ++menuSeq; if (typeof p.onclick === 'function') { menuClicks[id] = p.onclick; menuHook(); } var o = menuProps(p); o.id = id; menuDone(call(ID, CTX, 'menus.create', [o]), cb); return id; },
+   update: function (id, p) { if (p && typeof p.onclick === 'function') { menuClicks[id] = p.onclick; menuHook(); } return wrap(call(ID, CTX, 'menus.update', [id, menuProps(p)]), arguments); },
+   remove: function (id) { delete menuClicks[id]; return wrap(call(ID, CTX, 'menus.remove', [id]), arguments); },
+   removeAll: function () { menuClicks = {}; return wrap(call(ID, CTX, 'menus.removeAll', []), arguments); },
+   onClicked: ev('contextMenus.onClicked'), ACTION_MENU_TOP_LEVEL_LIMIT: 6,
+   ContextType: { ALL: 'all', PAGE: 'page', FRAME: 'frame', SELECTION: 'selection', LINK: 'link', EDITABLE: 'editable', IMAGE: 'image', VIDEO: 'video', AUDIO: 'audio', LAUNCHER: 'launcher', BROWSER_ACTION: 'browser_action', PAGE_ACTION: 'page_action', ACTION: 'action' },
+   ItemType: { NORMAL: 'normal', CHECKBOX: 'checkbox', RADIO: 'radio', SEPARATOR: 'separator' }
+  };
   // chrome.webRequest : écouteurs inscrits chez Plume avec leur filtre (adresses, types, onglet) ; les requêtes des onglets
   // leur parviennent depuis le moteur réseau, et les réponses bloquantes (annuler, rediriger, en-têtes) y sont appliquées
   var wrSeq = 0, wrPre = CTX + '-' + Math.random().toString(36).slice(2, 8) + '-';
@@ -373,7 +387,7 @@ var __plx = (function(){
     clearAll: function (cb) { Object.keys(alarms).forEach(function (k) { clearTimeout(alarms[k].t); clearInterval(alarms[k].i); }); alarms = {}; if (cb) cb(true); return P.resolve(true); }, onAlarm: alarmEv },
    notifications: { create: function () { var a = plain(arguments), id = typeof a[0] === 'string' ? a.shift() : 'n' + Date.now(); var o = a[0] || {}; return wrap(call(ID, CTX, 'notify', [o.title || '', o.message || '']).then(function () { return id; }), arguments); },
     clear: res(true), update: res(true), getAll: res({}), onClicked: ev('notifications.onClicked'), onClosed: ev('notifications.onClosed'), onButtonClicked: ev('notifications.onButtonClicked') },
-   contextMenus: { create: function (p, cb) { if (typeof cb === 'function') setTimeout(cb, 0); return (p && p.id) || Date.now(); }, update: res(undefined), remove: res(undefined), removeAll: res(undefined), onClicked: ev('contextMenus.onClicked') },
+   contextMenus: contextMenus,
    permissions: { contains: res(true), request: res(true), remove: res(true), getAll: res({ permissions: (MAN.permissions || []).filter(function (x) { return x.indexOf('://') < 0; }), origins: ['<all_urls>'] }), onAdded: ev('permissions.onAdded'), onRemoved: ev('permissions.onRemoved') },
    extension: { getURL: url, getBackgroundPage: function () { return CTX === 'bg' ? window : null; }, getViews: function (o) { var t = o && o.type; return (CTX === 'bg' && (!t || t === 'background')) || (CTX === 'popup' && (!t || t === 'popup')) || (CTX === 'page' && (!t || t === 'tab')) ? [window] : []; }, isAllowedIncognitoAccess: res(false), isAllowedFileSchemeAccess: res(false), inIncognitoContext: false, onRequest: ev('extension.onRequest'), sendRequest: function () {} },
    management: { getSelf: res({ id: ID, name: MAN.name, version: MAN.version, enabled: true, installType: 'normal', type: 'extension' }), getAll: res([]), onEnabled: ev('management.onEnabled'), onDisabled: ev('management.onDisabled') },
@@ -396,7 +410,11 @@ var __plx = (function(){
     onFocus: ev('sidebarAction.onFocus'), onBlur: ev('sidebarAction.onBlur') },
    identity: { getRedirectURL: function (p) { return 'https://' + ID + '.chromiumapp.org/' + (p || ''); }, launchWebAuthFlow: function () { return wrap(P.reject(new Error('Connexion par extension non prise en charge')), arguments); }, getAuthToken: function () { return wrap(P.reject(new Error('Non pris en charge')), arguments); } }
   };
-  var full = new Proxy(api, { get: function (t, k) { if (k in t) return t[k]; if (probe(k)) return undefined; return stub(String(k)); } });
+  // Espace de noms de Chrome que Plume ne fait pas (encore) : présent, mais muet. Tout autre nom (API propres à Firefox :
+  // publicSuffix, menus, dns…) vaut undefined, comme dans Chrome : sinon la détection « browser.publicSuffix ? … » se trompe
+  // (uBlock Origin croyait avoir l'API publicSuffix de Firefox et recevait des promesses au lieu de noms de domaine)
+  var CHROME_NS = /^(accessibilityFeatures|audio|bookmarks|browsingData|certificateProvider|contentSettings|debugger|declarativeContent|desktopCapture|devtools|documentScan|enterprise|events|extensionTypes|fileBrowserHandler|fileSystemProvider|fontSettings|gcm|history|input|instanceID|loginState|omnibox|pageCapture|platformKeys|power|printerProvider|printing|printingMetrics|processes|proxy|readingList|search|sessions|system|systemLog|tabGroups|topSites|tts|ttsEngine|types|vpnProvider|wallpaper|webAuthenticationProxy|app|csi|loadTimes)$/;
+  var full = new Proxy(api, { get: function (t, k) { if (k in t) return t[k]; if (probe(k) || typeof k !== 'string' || !CHROME_NS.test(k)) return undefined; return stub(k); } });
   // Service worker lu comme un script de page : importScripts, self.clients, skipWaiting…
   if (CTX === 'bg') {
    var swBase = OPT && OPT.sw ? new URL(OPT.sw, BASE).href : location.href;

@@ -37,8 +37,12 @@ public static partial class ExtensionHost
         int _queued;
         WavePlayer? _out;
 
+        /// <summary>Dernier relevé par l'extension (Environment.TickCount64).</summary>
+        public long LastRead = Environment.TickCount64;
+
         public short[][] Drain()
         {
+            LastRead = Environment.TickCount64;
             lock (_gate) { var r = _queue.ToArray(); _queue.Clear(); _queued = 0; return r; }
         }
 
@@ -91,7 +95,9 @@ public static partial class ExtensionHost
                         while (_queued > CapRate * 2 * 5 && _queue.Count > 0) { _queued -= _queue[0].Length; _queue.RemoveAt(0); }
                     }
                     // Le son reste audible : joué par Plume, sauf si l'extension le rejoue ou si l'onglet est coupé
-                    if (_out != null && !(Wanted && Replayed) && !Tab.IsMuted) _out.Write(pcm);
+                    // (une page d'extension qui ne relève plus depuis 2 s, fermée sans arrêter la capture, ne rejoue plus rien)
+                    bool extPlays = Wanted && Replayed && Environment.TickCount64 - LastRead < 2000;
+                    if (_out != null && !extPlays && !Tab.IsMuted) _out.Write(pcm);
                 }
             }
             catch { }
@@ -128,7 +134,9 @@ public static partial class ExtensionHost
             err("Error starting tab capture");
             return;
         }
-        // Chrome : une seule capture par onglet
+        // Chrome : une seule capture par onglet. Celle que la même extension n'a pas arrêtée (fenêtre fermée) est remplacée.
+        foreach (var k in CefCaptures.Where(c => c.Value.Tab == tab && c.Value.Ext == extId).Select(c => c.Key).ToList()) CefCaptures.Remove(k);
+        foreach (var k in Captures.Where(c => c.Value.Tab == tab && c.Value.Ext == extId).Select(c => c.Key).ToList()) CaptureStop(extId, k);
         if (CefCaptures.Values.Any(c => c.Tab == tab) || Captures.Values.Any(c => c.Tab == tab))
         {
             err("Cannot capture a tab with an active stream.");
@@ -140,6 +148,7 @@ public static partial class ExtensionHost
             if (tab.Browser.AudioHandler != audio) tab.Browser.AudioHandler = audio;
             audio.ClearQueue();
             audio.Replayed = false;
+            audio.LastRead = Environment.TickCount64;
             audio.Wanted = true;
             if (!audio.Streaming)
             {

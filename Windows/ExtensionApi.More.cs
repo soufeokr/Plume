@@ -18,7 +18,14 @@ public static partial class ExtensionApi
   var NS_NEVER = { fileSystem: 1, mimeHandler: 1, mimeHandlerPrivate: 1, mimeHandlerViewGuestInternal: 1, webstorePrivate: 1, edgeCertVerifierPrivate: 1, socket: 1, sockets: 1, serial: 1, usb: 1, hid: 1, bluetooth: 1, syncFileSystem: 1, mediaGalleries: 1, devtools: 1, fileBrowserHandler: 1, chromeosInfoPrivate: 1 };
   function nsOk(k) { if (NS_NEVER[k]) return false; if (k === 'app' || k === 'csi' || k === 'loadTimes' || k === 'events' || k === 'types') return true; if (k === 'omnibox') return !!MAN.omnibox; return PERMS.indexOf(k) >= 0; }
   api.fileSystem = undefined; api.mimeHandler = undefined; api.mimeHandlerPrivate = undefined;
-  function fnSrc(f) { var s = String(f); if (/^\s*(async\s+)?[A-Za-z_$][\w$]*\s*\(/.test(s) && !/^\s*(async\s+)?function\b/.test(s)) s = s.replace(/^(\s*)(async\s+)?/, '$1$2function '); return s; }
+  // Méthode abrégée ({ func(a) { … } }) → « function func(a) { … } » ; fonctions classiques et fléchées inchangées
+  function fnSrc(f) {
+   var s = String(f), m = /^\s*(async\s+)?(\*?\s*)([A-Za-z_$][\w$]*)\s*\(/.exec(s);
+   if (!m || m[3] === 'function' || (m[3] === 'async' && !m[1])) return s;
+   var brace = s.indexOf('{'), arrow = s.indexOf('=>');
+   if (arrow >= 0 && (brace < 0 || arrow < brace)) return s;
+   return s.replace(/^(\s*)(async\s+)?/, '$1$2function ');
+  }
   function errCb(cb, e) { if (typeof cb !== 'function') return; api.runtime.lastError = { message: String(e && e.message || e) }; try { cb(); } finally { api.runtime.lastError = undefined; } }
 
   // Évènements filtrés (webRequest, webNavigation) : chaque écouteur garde son filtre

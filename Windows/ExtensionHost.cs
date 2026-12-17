@@ -41,9 +41,15 @@ public static partial class ExtensionHost
     /// Page HTML d'une extension demandée par un de ses navigateurs : servie avec l'API chrome.* insérée en tout premier,
     /// avant le moindre script de l'extension (fil réseau du moteur).
     /// </summary>
-    public static IResourceHandler? PageHandler(IBrowser? browser, string url)
+    public static IResourceHandler? PageHandler(IBrowser? browser, string url, IFrame? frame = null)
     {
-        if (browser == null || !PageBrowsers.TryGetValue(browser.Identifier, out var owner)) return null;
+        if (browser == null) return null;
+        if (!PageBrowsers.TryGetValue(browser.Identifier, out var owner))
+        {
+            // Page d'une extension ouverte dans un onglet (lecteur PDF d'Acrobat, options…) : ses adresses absolues
+            // (« /browser/js/x.js ») désignent la racine de l'extension, comme dans Chrome
+            return TabRootFile(frame, url);
+        }
         var baseUrl = BaseUrl(owner.Ext);
         var rootUrl = $"https://{BrowserTab.StartHost}/";
         string rel;
@@ -75,6 +81,24 @@ public static partial class ExtensionHost
         var doctype = Regex.Match(html, @"^\s*<!doctype[^>]*>", RegexOptions.IgnoreCase);
         var page = doctype.Success ? html[..doctype.Length] + inject + html[doctype.Length..] : inject + html;
         return ResourceHandler.FromByteArray(Encoding.UTF8.GetBytes(page), "text/html");
+    }
+
+    static IResourceHandler? TabRootFile(IFrame? frame, string url)
+    {
+        string page;
+        try { page = frame is { IsValid: true } ? frame.Url ?? "" : ""; } catch { return null; }
+        var rootUrl = $"https://{BrowserTab.StartHost}/";
+        if (page == "" || !url.StartsWith(rootUrl, StringComparison.OrdinalIgnoreCase) || url[rootUrl.Length..].StartsWith("ext/", StringComparison.OrdinalIgnoreCase)) return null;
+        var ext = ChromeExtensions.Installed.FirstOrDefault(e => e.Enabled && page.StartsWith(BaseUrl(e), StringComparison.OrdinalIgnoreCase));
+        if (ext == null) return null;
+        var rel = url[rootUrl.Length..];
+        int q = rel.IndexOfAny(new[] { '?', '#' });
+        if (q >= 0) rel = rel[..q];
+        rel = Uri.UnescapeDataString(rel);
+        if (rel.Length == 0 || rel.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || rel.EndsWith(".htm", StringComparison.OrdinalIgnoreCase)) return null;
+        var full = Path.GetFullPath(Path.Combine(ext.Folder, rel));
+        if (!full.StartsWith(Path.GetFullPath(ext.Folder), StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return null;
+        return ResourceHandler.FromByteArray(File.ReadAllBytes(full), MimeOf(full));
     }
 
     /// <summary>Type d'un fichier de l'extension servi par PageHandler.</summary>
@@ -301,6 +325,7 @@ public static partial class ExtensionHost
     static void CloseOffscreen(string extId)
     {
         if (!Offscreens.Remove(extId, out var b)) return;
+        StopCapturesOf(b);
         PageOwners.Remove(b);
         _layer?.Children.Remove(b);
         try { b.Dispose(); } catch { }
@@ -358,6 +383,7 @@ public static partial class ExtensionHost
         };
         popup.Closed += (_, _) =>
         {
+            StopCapturesOf(view);
             PageOwners.Remove(view);
             try { view.Dispose(); } catch { }
             if (_popup == popup) _popup = null;
@@ -746,7 +772,7 @@ public static partial class ExtensionHost
             }
 
             // Vrai son de l'onglet par le moteur (ExtensionHost.Audio.cs), le relais des lecteurs de la page en secours
-            case "tabCapture.start": _ = CaptureStartCefAsync(extId, Arg(0), Ok, Err); break;
+            case "tabCapture.start": _ = CaptureStartCefAsync(extId, Arg(0), Ok, Err, source); break;
             case "tabCapture.read": if (!CaptureReadCef(extId, Arg(0).ValueKind == JsonValueKind.String ? Arg(0).GetString() ?? "" : "", Ok, Err)) _ = CaptureReadAsync(extId, Arg(0).ValueKind == JsonValueKind.String ? Arg(0).GetString() ?? "" : "", Ok, Err); break;
             case "tabCapture.stop": if (!CaptureStopCef(extId, Arg(0).ValueKind == JsonValueKind.String ? Arg(0).GetString() ?? "" : "")) CaptureStop(extId, Arg(0).ValueKind == JsonValueKind.String ? Arg(0).GetString() ?? "" : ""); Ok(null); break;
             case "tabCapture.replay": CaptureReplay(extId, Arg(0).ValueKind == JsonValueKind.String ? Arg(0).GetString() ?? "" : "", Arg(1).ValueKind == JsonValueKind.True); Ok(null); break;

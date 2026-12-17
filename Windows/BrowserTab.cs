@@ -712,6 +712,7 @@ public partial class BrowserTab
             BeforeBrowse = OnBeforeBrowse,
             Blocked = OnBlocked,
             DnrTabId = ExtId,
+            Private = IsPrivate,
             Crashed = () => Engine.OnUi(() => { IsLoading = false; UpdateIcon(); Changed?.Invoke(this); }),
         };
         b.RequestHandler = requests;

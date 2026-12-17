@@ -222,6 +222,9 @@ public static partial class ExtensionHost
         var versions = LoadJsonObject(Path.Combine(DataDir, "_versions.json"));
         var previous = versions[id]?.GetValue<string>();
         bool updated = !first && previous != null && previous != ext.Version;
+        // Extension déjà là avant le suivi des versions : une fois « chrome_update » (comme après une mise à jour du
+        // navigateur), pour qu'elle recrée ce qu'elle ne fait qu'à l'installation (menus contextuels…)
+        bool migrated = !first && previous == null;
         if (previous != ext.Version)
         {
             versions[id] = ext.Version;
@@ -229,6 +232,7 @@ public static partial class ExtensionHost
         }
         if (first) Fire(id, "runtime.onInstalled", new object[] { new { reason = "install" } }, b);
         else if (updated) Fire(id, "runtime.onInstalled", new object[] { new { reason = "update", previousVersion = previous } }, b);
+        else if (migrated) { Fire(id, "runtime.onInstalled", new object[] { new { reason = "chrome_update", previousVersion = ext.Version } }, b); Fire(id, "runtime.onStartup", Array.Empty<object>(), b); }
         else Fire(id, "runtime.onStartup", Array.Empty<object>(), b);
         EnsureAlarmTimer();
     }
@@ -1524,7 +1528,8 @@ public static partial class ExtensionHost
                 object? value = null;
                 foreach (var (src, isFn) in sources)
                 {
-                    var p = new Dictionary<string, object> { ["expression"] = src, ["returnByValue"] = true, ["awaitPromise"] = isFn, ["userGesture"] = true };
+                    // Sans activation utilisateur (Chrome n'en donne pas : la page ne pourrait pas ouvrir de fenêtres en douce)
+                    var p = new Dictionary<string, object> { ["expression"] = src, ["returnByValue"] = true, ["awaitPromise"] = isFn };
                     if (context != null) p["contextId"] = context.Value;
                     using var r = await tab.DevToolsAsync("Runtime.evaluate", p);
                     var v = ResultOf(r);

@@ -123,10 +123,18 @@ public static partial class ExtensionHost
     static readonly Dictionary<BrowserTab, TabAudio> TabAudios = new();
     /// <summary>Captures servies par le moteur : clé → (extension, onglet).</summary>
     static readonly Dictionary<string, (string Ext, BrowserTab Tab)> CefCaptures = new();
+    /// <summary>Page de l'extension qui a lancé chaque capture : sa fermeture arrête la capture.</summary>
+    static readonly Dictionary<string, ChromiumWebBrowser> CaptureOwners = new();
+
+    static void StopCapturesOf(ChromiumWebBrowser page)
+    {
+        foreach (var (key, owner) in CaptureOwners.ToList())
+            if (owner == page && CefCaptures.TryGetValue(key, out var c)) CaptureStopCef(c.Ext, key);
+    }
 
     static IEnumerable<int> CefCaptureTabs(string extId) => CefCaptures.Values.Where(c => c.Ext == extId).Select(c => c.Tab.ExtId);
 
-    static async Task CaptureStartCefAsync(string extId, JsonElement tabArg, Action<object?> ok, Action<string> err)
+    static async Task CaptureStartCefAsync(string extId, JsonElement tabArg, Action<object?> ok, Action<string> err, ChromiumWebBrowser? owner = null)
     {
         var tab = tabArg.ValueKind == JsonValueKind.Number ? _main?.ExtFindTab(tabArg.GetInt32()) : _main?.ExtActiveTab();
         if (tab?.Browser == null || !tab.Browser.IsBrowserInitialized || tab.Url.Contains("://" + BrowserTab.StartHost + "/", StringComparison.OrdinalIgnoreCase))
@@ -169,6 +177,7 @@ public static partial class ExtensionHost
             }
             var key = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
             CefCaptures[key] = (extId, tab);
+            if (owner != null) CaptureOwners[key] = owner;
             ChromeExtensions.Log($"tabCapture : capture du son de l'onglet {tab.ExtId} par {extId} ({(audio.Streaming ? "en cours" : "en attente du son")})");
             ok(new { key, rate = CapRate, tabId = tab.ExtId });
         }
@@ -246,6 +255,7 @@ async function (ctxs, hold, pause) {
         if (!CefCaptures.TryGetValue(key, out var c)) return false;
         if (c.Ext != extId) return true;
         CefCaptures.Remove(key);
+        CaptureOwners.Remove(key);
         // Le moteur garde sa capture jusqu'au prochain silence : Plume continue de jouer le son (Wanted = false)
         if (TabAudios.TryGetValue(c.Tab, out var audio) && !CefCaptures.Values.Any(x => x.Tab == c.Tab))
         {

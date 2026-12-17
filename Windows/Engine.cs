@@ -120,7 +120,7 @@ public static class Engine
         public PlumeSchemeFactory(ISchemeHandlerFactory inner) => _inner = inner;
         public IResourceHandler Create(IBrowser browser, IFrame frame, string schemeName, IRequest request)
         {
-            try { if (ExtensionHost.PageHandler(browser, request.Url) is { } page) return page; }
+            try { if (ExtensionHost.PageHandler(browser, request.Url, frame) is { } page) return page; }
             catch (Exception ex) { ChromeExtensions.Log("Page d'extension : " + ex.Message); }
             return _inner.Create(browser, frame, schemeName, request);
         }
@@ -310,6 +310,8 @@ public sealed class PlumeRequestHandler : RequestHandler
     public Action? Crashed;
     /// <summary>Onglet (identifiant chrome.tabs) : les règles réseau des extensions (declarativeNetRequest) s'appliquent à ses requêtes.</summary>
     public int? DnrTabId;
+    /// <summary>Onglet privé : ses requêtes ne sont jamais montrées aux extensions (webRequest, webNavigation).</summary>
+    public bool Private;
 
     protected override bool OnBeforeBrowse(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request, bool userGesture, bool isRedirect)
     {
@@ -352,16 +354,18 @@ public sealed class PlumeResourceHandler : ResourceRequestHandler
     // Extensions : webRequest (observation) et webNavigation.onBeforeNavigate (voir ExtensionHost.More)
     protected override bool OnResourceResponse(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request, IResponse response)
     {
-        ExtensionHost.WebRequest("headers", _owner.DnrTabId ?? -1, frame, request, response, null);
+        if (_owner.DnrTabId is int t && !_owner.Private) ExtensionHost.WebRequest("headers", t, frame, request, response, null);
         return false;
     }
 
     protected override void OnResourceLoadComplete(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request, IResponse response,
         UrlRequestStatus status, long receivedContentLength)
     {
+        // Seulement les onglets ordinaires : ni les onglets privés, ni les pages des autres extensions (comme Chrome)
+        if (_owner.DnrTabId is not int t || _owner.Private) return;
         string? error = status == UrlRequestStatus.Success ? null : status == UrlRequestStatus.Canceled ? "net::ERR_ABORTED" : "net::ERR_FAILED";
-        ExtensionHost.WebRequest("complete", _owner.DnrTabId ?? -1, frame, request, response, error);
-        if (error != null && _owner.DnrTabId is int t && request.ResourceType == ResourceType.MainFrame && status != UrlRequestStatus.Canceled)
+        ExtensionHost.WebRequest("complete", t, frame, request, response, error);
+        if (error != null && request.ResourceType == ResourceType.MainFrame && status != UrlRequestStatus.Canceled)
             ExtensionHost.MainFrameNavigation(t, request.Url, error);
     }
 
@@ -369,8 +373,11 @@ public sealed class PlumeResourceHandler : ResourceRequestHandler
     {
         try
         {
-            if (_owner.DnrTabId is int navTab && request.ResourceType == ResourceType.MainFrame) ExtensionHost.MainFrameNavigation(navTab, request.Url, null);
-            ExtensionHost.WebRequest("before", _owner.DnrTabId ?? -1, frame, request, null, null);
+            if (_owner.DnrTabId is int navTab && !_owner.Private)
+            {
+                if (request.ResourceType == ResourceType.MainFrame) ExtensionHost.MainFrameNavigation(navTab, request.Url, null);
+                ExtensionHost.WebRequest("before", navTab, frame, request, null, null);
+            }
             if (App.Settings.GlobalPrivacyControl)
             {
                 request.SetHeaderByName("Sec-GPC", "1", true);

@@ -247,6 +247,8 @@ public static partial class ExtensionHost
         var b = new ChromiumWebBrowser();
         b.RequestHandler = new PlumeRequestHandler();
         b.DownloadHandler = Engine.Downloads;
+        // Accès au réseau local (PreMiD → ws://localhost:3021, son appli) : accordé aux pages des extensions seulement
+        b.PermissionHandler = new ExtensionPermissions();
         // Erreurs des pages d'extension dans le journal (pour comprendre ce qui manque à une extension)
         var logged = 0;
         b.ConsoleMessage += (_, e) =>

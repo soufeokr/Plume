@@ -1328,7 +1328,7 @@ public static partial class ExtensionHost
                 m.Cdp[f.Id] = (f.ParentId, f.Url ?? "");
                 NavEvent(tab, "webNavigation.onCommitted", f.Id, f.ParentId, f.Url ?? "", new Dictionary<string, object?> { ["transitionType"] = f.ParentId == null ? "link" : "auto_subframe", ["transitionQualifiers"] = Array.Empty<string>() });
             };
-            client.Page.FrameDetached += (_, e) => { MapOf(id).Cdp.TryRemove(e.FrameId, out _); };
+            client.Page.FrameDetached += (_, e) => { MapOf(id).Cdp.TryRemove(e.FrameId, out (string? Parent, string Url) _gone); };
             client.Page.NavigatedWithinDocument += (_, e) =>
             {
                 var m = MapOf(id);
@@ -1361,7 +1361,7 @@ public static partial class ExtensionHost
                 }
                 if (c != null && frame != null) ContextFrames[(id, c.Id)] = (frame, isDefault);
             };
-            client.Runtime.ExecutionContextDestroyed += (_, e) => ContextFrames.TryRemove((id, e.ExecutionContextId), out _);
+            client.Runtime.ExecutionContextDestroyed += (_, e) => ContextFrames.TryRemove((id, e.ExecutionContextId), out (string Frame, bool Default) _gone);
             client.Runtime.ExecutionContextsCleared += (_, _) => { foreach (var k in ContextFrames.Keys.Where(k => k.Tab == id).ToList()) ContextFrames.TryRemove(k, out _); };
             _ = client.ExecuteDevToolsMethodAsync("Page.setLifecycleEventsEnabled", new Dictionary<string, object> { ["enabled"] = true });
         }
@@ -1629,6 +1629,24 @@ public static partial class ExtensionHost
             });
         }
         catch { }
+    }
+
+    /// <summary>
+    /// Autorisations des pages d'extension : Chrome n'applique pas « Local Network Access » aux extensions qui ont les
+    /// droits d'hôte ; sans réponse, le moteur refuserait la connexion de PreMiD à son application (localhost).
+    /// </summary>
+    sealed class ExtensionPermissions : CefSharp.Handler.PermissionHandler
+    {
+        // Caméra, micro, position : jamais sans l'utilisateur ; le reste (réseau local, presse-papiers, notifications) est accordé
+        const PermissionRequestType Private = PermissionRequestType.CameraStream | PermissionRequestType.MicStream | PermissionRequestType.Geolocation | PermissionRequestType.CameraPanTiltZoom;
+
+        protected override bool OnShowPermissionPrompt(IWebBrowser chromiumWebBrowser, IBrowser browser, ulong promptId, string requestingOrigin,
+            PermissionRequestType requestedPermissions, IPermissionPromptCallback callback)
+        {
+            if ((requestedPermissions & Private) != 0 || !requestingOrigin.StartsWith("https://" + BrowserTab.StartHost, StringComparison.OrdinalIgnoreCase)) return false;
+            using (callback) callback.Continue(PermissionRequestResult.Accept);
+            return true;
+        }
     }
 
     // ───────── Activation des pages d'extension (lecture du son) ─────────

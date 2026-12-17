@@ -147,6 +147,8 @@ public static class ExtensionHost
         ChromeExtensions.Changed += () => Engine.OnUi(RestartBackgrounds);
         // Règles réseau (declarativeNetRequest) : chargées avant que les arrière-plans ne démarrent
         DeclarativeNetRequest.Start();
+        // Réglages des extensions (proxy, WebRTC…) réappliqués au moteur, avant que les arrière-plans ne démarrent
+        ExtensionNet.Start();
         RestartBackgrounds();
     }
 
@@ -176,6 +178,8 @@ public static class ExtensionHost
                 b.BrowserSettings = new BrowserSettings { WindowlessFrameRate = 1 };
                 var id = ext.Id;
                 b.JavascriptMessageReceived += (_, e) => Receive(b, e.Frame, e.Message, null, id);
+                // Arrière-plan (re)chargé : ses écouteurs d'identifiants (onAuthRequired) sont à réinscrire
+                b.FrameLoadStart += (_, e) => { if (e.Frame.IsMain) ExtensionNet.BackgroundReset(id); };
                 b.FrameLoadEnd += (_, e) =>
                 {
                     if (!e.Frame.IsMain) return;
@@ -192,6 +196,19 @@ public static class ExtensionHost
             }
             catch (Exception ex) { ChromeExtensions.Log($"Arrière-plan {ext.Id} en échec : {ex.Message}"); }
         }
+    }
+
+    /// <summary>Évènement envoyé aux pages ouvertes d'une extension (arrière-plan, popup, hors écran) ; false si aucune (fil de l'interface).</summary>
+    public static bool Emit(string extId, string name, object[] args, bool backgroundOnly = false)
+    {
+        var any = false;
+        foreach (var page in ExtensionPages(extId).ToList())
+        {
+            if (backgroundOnly && page.Ctx != "bg") continue;
+            page.Send(new { k = "event", ext = extId, name, args });
+            any = true;
+        }
+        return any;
     }
 
     static void Fire(string ext, string name, object[] args, ChromiumWebBrowser target, bool really = true)
@@ -544,6 +561,8 @@ public static class ExtensionHost
 
         // chrome.declarativeNetRequest : voir DeclarativeNetRequest.cs
         if (op.StartsWith("dnr.", StringComparison.Ordinal)) { DeclarativeNetRequest.Handle(ext, op, args, Ok, Err); return; }
+        // chrome.proxy, privacy, webRequest.onAuthRequired, notifications, permissions : voir ExtensionNet.cs
+        if (op.StartsWith("net.", StringComparison.Ordinal)) { ExtensionNet.Handle(ext, ctx, op, args, Ok, Err); return; }
 
         switch (op)
         {
@@ -726,7 +745,7 @@ public static class ExtensionHost
             case "idle.query":
             {
                 double threshold = Arg(0).ValueKind == JsonValueKind.Number ? Math.Max(15, Arg(0).GetDouble()) : 60;
-                Ok(IdleSeconds() >= threshold ? "idle" : "active");
+                Ok(ExtensionNet.Locked ? "locked" : IdleSeconds() >= threshold ? "idle" : "active");
                 break;
             }
 

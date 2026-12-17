@@ -34,6 +34,8 @@ public partial class MainWindow
             if (App.Settings.ForceDarkAllSites && NightMode.Script() is { Length: > 0 } night) list.Add(night);
             // Scripts et styles des extensions Chrome installées
             if (ChromeExtensions.Script() is { } ext) list.Add(ext);
+            // WebRTC par relais seulement, quand un VPN (extension) le demande (voir ExtensionNet)
+            if (ExtensionNet.WebRtcGuardScript() is { } rtc) list.Add(rtc);
             }
             catch (Exception ex) { ChromeExtensions.Log("Scripts de page : " + ex); }
             return list;
@@ -45,6 +47,7 @@ public partial class MainWindow
         ChromeExtensions.Changed += refreshExtensionScripts;
         // Scripts déclarés par une extension à l'exécution (chrome.scripting.registerContentScripts)
         ChromeExtensions.ScriptsChanged += refreshExtensionScripts;
+        ExtensionNet.PageScriptsChanged += refreshExtensionScripts;
         BrowserTab.PageReady += ApplyPageStyles;
         BrowserTab.PageReady += OnPageReadyHistory;
 

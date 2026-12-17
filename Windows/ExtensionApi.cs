@@ -294,6 +294,136 @@ var __plx = (function(){
     onFocus: ev('sidebarAction.onFocus'), onBlur: ev('sidebarAction.onBlur') },
    identity: { getRedirectURL: function (p) { return 'https://' + ID + '.chromiumapp.org/' + (p || ''); }, launchWebAuthFlow: function () { return wrap(P.reject(new Error('Connexion par extension non prise en charge')), arguments); }, getAuthToken: function () { return wrap(P.reject(new Error('Non pris en charge')), arguments); } }
   };
+  // ───── Réseau et système (voir ExtensionNet.cs) : chrome.proxy et chrome.privacy reliés au moteur, webRequest.onAuthRequired
+  // (identifiants des proxys des VPN), notifications de Plume, permissions gardées, management.getSelf complet.
+  (function () {
+   var perms = (MAN.permissions || []).concat(MAN.optional_permissions || []);
+   function has(p) { return perms.indexOf(p) >= 0; }
+   // chrome.types.ChromeSetting : get / set / clear / onChange, état gardé par Plume (le dernier réglage posé l'emporte)
+   function setting(name) {
+    return {
+     get: function () { var a = plain(arguments); return wrap(call(ID, CTX, 'net.setting.get', [name, a[0] || {}]), arguments); },
+     set: function () { var a = plain(arguments), d = a[0] || {}; return wrap(call(ID, CTX, 'net.setting.set', [name, d.value === undefined ? null : d.value, d.scope || 'regular']).then(function () {}), arguments); },
+     clear: function () { var a = plain(arguments), d = a[0] || {}; return wrap(call(ID, CTX, 'net.setting.clear', [name, d.scope || 'regular']).then(function () {}), arguments); },
+     onChange: ev('setting.' + name + '.onChange')
+    };
+   }
+   function group(prefix, names) { var o = {}; names.forEach(function (n) { o[n] = setting(prefix + n); }); return o; }
+   // Sans permission, pas d'API (comme dans Chrome). Jamais de proxy.onRequest : il n'existe que dans Firefox, et les VPN
+   // (Proton VPN…) s'en servent pour reconnaître Firefox.
+   api.proxy = has('proxy') ? { settings: setting('proxy'), onProxyError: ev('proxy.onProxyError'),
+    Mode: { DIRECT: 'direct', AUTO_DETECT: 'auto_detect', PAC_SCRIPT: 'pac_script', FIXED_SERVERS: 'fixed_servers', SYSTEM: 'system' },
+    Scheme: { HTTP: 'http', HTTPS: 'https', QUIC: 'quic', SOCKS4: 'socks4', SOCKS5: 'socks5' } } : undefined;
+   if (has('privacy')) api.privacy = {
+    network: group('privacy.network.', ['networkPredictionEnabled', 'webRTCIPHandlingPolicy']),
+    services: group('privacy.services.', ['alternateErrorPagesEnabled', 'autofillEnabled', 'autofillAddressEnabled', 'autofillCreditCardEnabled', 'passwordSavingEnabled', 'safeBrowsingEnabled', 'safeBrowsingExtendedReportingEnabled', 'searchSuggestEnabled', 'spellingServiceEnabled', 'translationServiceEnabled']),
+    websites: group('privacy.websites.', ['thirdPartyCookiesAllowed', 'hyperlinkAuditingEnabled', 'referrersEnabled', 'doNotTrackEnabled', 'protectedContentEnabled', 'topicsEnabled', 'fledgeEnabled', 'adMeasurementEnabled', 'relatedWebsiteSetsEnabled']),
+    IPHandlingPolicy: { DEFAULT: 'default', DEFAULT_PUBLIC_AND_PRIVATE_INTERFACES: 'default_public_and_private_interfaces', DEFAULT_PUBLIC_INTERFACE_ONLY: 'default_public_interface_only', DISABLE_NON_PROXIED_UDP: 'disable_non_proxied_udp' } };
+   // webRequest.onAuthRequired : Plume transmet les demandes d'identifiants du moteur (sites et proxys) à l'arrière-plan
+   var authL = [];
+   function authSync() { call(ID, CTX, 'net.auth.listen', [authL.length > 0, authL.reduce(function (u, x) { return u.concat(x.urls); }, [])]).catch(function () {}); }
+   var onAuth = {
+    addListener: function (f, filter, spec) {
+     if (typeof f !== 'function' || onAuth.hasListener(f)) return;
+     authL.push({ f: f, urls: filter && filter.urls && filter.urls.length ? [].concat(filter.urls) : ['<all_urls>'], types: filter && filter.types, tabId: filter && filter.tabId, spec: [].concat(spec || []) });
+     authSync();
+    },
+    removeListener: function (f) { var n = authL.length; authL = authL.filter(function (x) { return x.f !== f; }); if (authL.length !== n) authSync(); },
+    hasListener: function (f) { return authL.some(function (x) { return x.f === f; }); }, hasListeners: function () { return authL.length > 0; },
+    addRules: function () {}, removeRules: function () {}, getRules: function (a, cb) { if (typeof cb === 'function') cb([]); }
+   };
+   function authMatch(x, d) {
+    if (x.tabId != null && x.tabId !== d.tabId) return false;
+    if (x.types && x.types.length && x.types.indexOf(d.type) < 0) return false;
+    return x.urls.some(function (u) {
+     if (u === '<all_urls>' || u === '*://*/*') return true;
+     var m = /^(\*|https?|wss?|ftp):\/\/([^\/]*)(\/.*)?$/.exec(u); if (!m) return false;
+     var h; try { h = new URL(d.url).hostname; } catch (e) { return false; }
+     var sch = (d.url.split(':')[0] || '').toLowerCase();
+     if (m[1] === '*' ? !/^(https?|wss?)$/.test(sch) : m[1] !== sch) return false;
+     return m[2] === '*' || h === m[2] || (m[2].indexOf('*.') === 0 && (h === m[2].slice(2) || h.slice(-(m[2].length - 1)) === m[2].slice(1)));
+    });
+   }
+   if (CTX === 'bg') ev('webRequest.__auth').addListener(function (d, key) {
+    if (!authL.length) { call(ID, CTX, 'net.auth.reply', [key, null, false, true]).catch(function () {}); return; }
+    var ls = authL.filter(function (x) { return authMatch(x, d); });
+    P.all(ls.map(function (x) {
+     return new P(function (ok) {
+      var async = x.spec.indexOf('asyncBlocking') >= 0, block = x.spec.indexOf('blocking') >= 0, done = false;
+      function cb(r) { if (!done) { done = true; ok(r && typeof r === 'object' ? r : {}); } }
+      var r;
+      try { r = x.f(parse(stringify(d)), async ? cb : undefined); } catch (e) { console.error('[Plume extension]', e); cb({}); return; }
+      // Promesse (style Firefox) acceptée aussi
+      if (r && typeof r.then === 'function') { r.then(cb, function () { cb({}); }); return; }
+      if (async && r === undefined) return;
+      cb(block || async ? r : {});
+     });
+    })).then(function (rs) {
+     var cred = null, cancel = false;
+     rs.forEach(function (r) { if (r.authCredentials && !cred) cred = r.authCredentials; if (r.cancel) cancel = true; });
+     call(ID, CTX, 'net.auth.reply', [key, cred ? { username: String(cred.username == null ? '' : cred.username), password: String(cred.password == null ? '' : cred.password) } : null, cancel && !cred, false]).catch(function () {});
+    });
+   });
+   var wr = api.webRequest || (api.webRequest = {});
+   ['onBeforeRequest', 'onBeforeSendHeaders', 'onSendHeaders', 'onHeadersReceived', 'onResponseStarted', 'onBeforeRedirect', 'onCompleted', 'onErrorOccurred', 'onActionIgnored'].forEach(function (n) { if (!wr[n]) wr[n] = ev('webRequest.' + n); });
+   wr.onAuthRequired = onAuth;
+   if (!wr.handlerBehaviorChanged) wr.handlerBehaviorChanged = res(undefined);
+   if (wr.MAX_HANDLER_BEHAVIOR_CHANGED_CALLS_PER_10_MINUTES == null) wr.MAX_HANDLER_BEHAVIOR_CHANGED_CALLS_PER_10_MINUTES = 20;
+   if (!wr.ResourceType) wr.ResourceType = { MAIN_FRAME: 'main_frame', SUB_FRAME: 'sub_frame', STYLESHEET: 'stylesheet', SCRIPT: 'script', IMAGE: 'image', FONT: 'font', OBJECT: 'object', XMLHTTPREQUEST: 'xmlhttprequest', PING: 'ping', CSP_REPORT: 'csp_report', MEDIA: 'media', WEBSOCKET: 'websocket', WEBBUNDLE: 'webbundle', OTHER: 'other' };
+   // chrome.notifications : vraies fenêtres de notification (clic, boutons, fermeture renvoyés à l'extension)
+   function img(u) { if (typeof u !== 'string' || !u || /^(data|https?|chrome-extension):/i.test(u)) return u || ''; if (u.charAt(0) === '/') return url(u); try { return new URL(u, location.href.indexOf(BASE) === 0 ? location.href : BASE).href; } catch (e) { return url(u); } }
+   function nopts(o) {
+    o = o || {}; var r = {};
+    ['type', 'title', 'message', 'contextMessage', 'requireInteraction', 'silent', 'priority', 'progress', 'eventTime'].forEach(function (k) { if (o[k] !== undefined) r[k] = o[k]; });
+    if (o.iconUrl) r.iconUrl = img(o.iconUrl); if (o.imageUrl) r.imageUrl = img(o.imageUrl);
+    if (o.items) r.items = [].concat(o.items).map(function (i) { return { title: String(i && i.title || ''), message: String(i && i.message || '') }; });
+    if (o.buttons) r.buttons = [].concat(o.buttons).map(function (b) { return { title: String(b && b.title || '') }; });
+    return r;
+   }
+   api.notifications = {
+    create: function () {
+     var a = plain(arguments), id = '';
+     if (typeof a[0] === 'string' || (a[0] == null && a.length > 1)) id = a.shift() || '';
+     if (!id) id = 'plume-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+     return wrap(call(ID, CTX, 'net.notif.create', [id, nopts(a[0]), false]).then(function () { return id; }), arguments);
+    },
+    update: function () { var a = plain(arguments); return wrap(call(ID, CTX, 'net.notif.create', [String(a[0]), nopts(a[1]), true]), arguments); },
+    clear: function () { var a = plain(arguments); return wrap(call(ID, CTX, 'net.notif.clear', [String(a[0])]), arguments); },
+    getAll: function () { return wrap(call(ID, CTX, 'net.notif.all', []), arguments); },
+    getPermissionLevel: res('granted'),
+    onClicked: ev('notifications.onClicked'), onClosed: ev('notifications.onClosed'), onButtonClicked: ev('notifications.onButtonClicked'),
+    onPermissionLevelChanged: ev('notifications.onPermissionLevelChanged'), onShowSettings: ev('notifications.onShowSettings'),
+    TemplateType: { BASIC: 'basic', IMAGE: 'image', LIST: 'list', PROGRESS: 'progress' }, PermissionLevel: { GRANTED: 'granted', DENIED: 'denied' }
+   };
+   // chrome.permissions : permissions du manifeste + facultatives accordées (gardées par Plume)
+   function pq(o) { o = o || {}; return { permissions: [].concat(o.permissions || []), origins: [].concat(o.origins || []) }; }
+   api.permissions = {
+    contains: function () { var a = plain(arguments); return wrap(call(ID, CTX, 'net.perm.contains', [pq(a[0])]), arguments); },
+    request: function () { var a = plain(arguments); return wrap(call(ID, CTX, 'net.perm.request', [pq(a[0])]), arguments); },
+    remove: function () { var a = plain(arguments); return wrap(call(ID, CTX, 'net.perm.remove', [pq(a[0])]), arguments); },
+    getAll: function () { return wrap(call(ID, CTX, 'net.perm.all', []), arguments); },
+    addHostAccessRequest: res(undefined), removeHostAccessRequest: res(undefined),
+    onAdded: ev('permissions.onAdded'), onRemoved: ev('permissions.onRemoved')
+   };
+   // chrome.management.getSelf : fiche complète de l'extension
+   var opt = MAN.options_ui && MAN.options_ui.page || MAN.options_page;
+   var self = { id: ID, name: LMAN.name, shortName: LMAN.short_name || LMAN.name, description: LMAN.description || '', version: MAN.version, versionName: MAN.version_name,
+    mayDisable: true, mayEnable: true, enabled: true, isApp: false, type: 'extension', installType: 'normal', offlineEnabled: !!MAN.offline_enabled,
+    homepageUrl: MAN.homepage_url || '', updateUrl: MAN.update_url || '', optionsUrl: opt ? url(opt) : '',
+    permissions: perms.filter(function (p) { return p.indexOf('://') < 0 && p !== '<all_urls>'; }),
+    hostPermissions: (MAN.host_permissions || []).concat((MAN.permissions || []).filter(function (p) { return p.indexOf('://') >= 0 || p === '<all_urls>'; })),
+    icons: Object.keys(MAN.icons || {}).map(function (s) { return { size: +s, url: url(MAN.icons[s]) }; }) };
+   api.management.getSelf = res(function () { return parse(stringify(self)); });
+   if (!api.management.getPermissionWarningsByManifest) api.management.getPermissionWarningsByManifest = res([]);
+   if (!api.management.getPermissionWarningsById) api.management.getPermissionWarningsById = res([]);
+   // chrome.i18n : messages prédéfinis (@@extension_id, @@ui_locale…) et vraies langues du navigateur
+   var getMsg = api.i18n.getMessage;
+   var pre = { '@@extension_id': ID, '@@ui_locale': String(navigator.language || 'fr').replace('-', '_'), '@@bidi_dir': 'ltr', '@@bidi_reversed_dir': 'rtl', '@@bidi_start_edge': 'left', '@@bidi_end_edge': 'right' };
+   api.i18n.getMessage = function (k, s) { return Object.prototype.hasOwnProperty.call(pre, k) ? pre[k] : getMsg(k, s); };
+   api.i18n.getAcceptLanguages = res(function () { var l = [].slice.call(navigator.languages || []); return l.length ? l : [navigator.language || 'fr']; });
+   api.runtime.getPlatformInfo = res(function () { return { os: 'win', arch: 'x86-64', nacl_arch: 'x86-64' }; });
+   if (!api.runtime.PlatformOs) { api.runtime.PlatformOs = { MAC: 'mac', WIN: 'win', ANDROID: 'android', CROS: 'cros', LINUX: 'linux', OPENBSD: 'openbsd', FUCHSIA: 'fuchsia' }; api.runtime.PlatformArch = { ARM: 'arm', ARM64: 'arm64', X86_32: 'x86-32', X86_64: 'x86-64', MIPS: 'mips', MIPS64: 'mips64' }; }
+  })();
   var full = new Proxy(api, { get: function (t, k) { if (k in t) return t[k]; if (probe(k)) return undefined; return stub(String(k)); } });
   // Service worker lu comme un script de page : importScripts, self.clients, skipWaiting…
   if (CTX === 'bg') {

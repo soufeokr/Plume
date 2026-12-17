@@ -64,7 +64,8 @@ public static class Engine
             SchemeHandlerFactory = StartPageFactory(),
         });
         // Vie privée : pas d'adresse IP locale révélée par WebRTC (les appels vidéo marchent toujours)
-        var webrtc = s.WebRtcPolicy != "" ? s.WebRtcPolicy : (s.WebRtcProtection ? "default_public_interface_only" : "default");
+        // Une extension (VPN : privacy.network.webRTCIPHandlingPolicy) peut l'avoir rendue plus stricte (voir ExtensionNet)
+        var webrtc = ExtensionNet.StartupWebRtcPolicy();
         if (webrtc != "default") cef.CefCommandLineArgs["force-webrtc-ip-handling-policy"] = webrtc;
         // « Utiliser l'accélération graphique si disponible » (Paramètres → Système)
         if (!s.HardwareAcceleration)
@@ -106,9 +107,15 @@ public static class Engine
             var context = new RequestContext(new RequestContextSettings { CachePath = "", PersistSessionCookies = false });
             // Les pages internes (nouvel onglet, avertissement HTTPS) existent aussi en navigation privée
             context.RegisterSchemeHandlerFactory("https", BrowserTab.StartHost, StartPageFactory());
-            return _private = context;
+            _private = context;
+            // Proxy et réglages posés par les extensions (VPN…) : aussi en navigation privée, comme la portée « regular » de Chrome
+            try { ExtensionNet.ApplyTo(context); } catch { }
+            return context;
         }
     }
+
+    /// <summary>Contexte privé s'il existe déjà (sans le créer).</summary>
+    public static IRequestContext? PrivateIfCreated => _private;
 
     static ISchemeHandlerFactory StartPageFactory() =>
         new PlumeSchemeFactory(new FolderSchemeHandlerFactory(StartPage.Folder, hostName: BrowserTab.StartHost, defaultPage: "start.html"));
@@ -327,6 +334,16 @@ public sealed class PlumeRequestHandler : RequestHandler
     protected override void OnRenderProcessTerminated(IWebBrowser chromiumWebBrowser, IBrowser browser, CefTerminationStatus status, int errorCode, string errorMessage)
         => Crashed?.Invoke();
 
+    // Identifiants demandés (site ou proxy) : les extensions qui écoutent webRequest.onAuthRequired répondent
+    // (Proton VPN et les autres VPN donnent ainsi les identifiants de leur proxy). Sans elles, comportement habituel.
+    protected override bool GetAuthCredentials(IWebBrowser chromiumWebBrowser, IBrowser browser, string originUrl, bool isProxy, string host,
+        int port, string realm, string scheme, IAuthCallback callback)
+    {
+        if (ExtensionNet.GetAuthCredentials(DnrTabId, originUrl, isProxy, host, port, realm, scheme, callback)) return true;
+        callback.Dispose();
+        return false;
+    }
+
     internal bool Block(string url, CoreWebView2WebResourceContext context, string pageUrl)
     {
         if (ShouldBlock != null) return ShouldBlock(url, context, pageUrl);
@@ -382,6 +399,15 @@ public sealed class PlumeResourceHandler : ResourceRequestHandler
         }
         catch { }
         return CefReturnValue.Continue;
+    }
+
+    // Requête échouée : proxy.onProxyError et webRequest.onErrorOccurred des extensions (VPN : proxy injoignable…)
+    protected override void OnResourceLoadComplete(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request, IResponse response,
+        UrlRequestStatus status, long receivedContentLength)
+    {
+        if (status != UrlRequestStatus.Failed) return;
+        try { ExtensionNet.OnLoadFailed(response?.ErrorCode ?? CefErrorCode.Failed, request.Url, request.ResourceType, request.Method, _owner.DnrTabId, frame?.IsMain == true); }
+        catch { }
     }
 }
 

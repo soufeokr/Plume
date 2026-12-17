@@ -1165,6 +1165,7 @@ public static partial class ExtensionHost
         }
         // Comme Chrome : un message arrive aux pages de l'extension (arrière-plan, popup, pages en onglet), pas aux scripts de contenu
         var targets = ExtensionPages(ext.Id).Where(p => !p.Same(me)).ToArray();
+        { var raw = msg.ValueKind == JsonValueKind.Undefined ? "" : msg.GetRawText(); ChromeExtensions.Log($"DBG-F3 msg {me.Ctx} url={me.Url} → {targets.Length} [{string.Join(",", targets.Select(t => t.Ctx + ":" + t.Url))}] {(raw.Length > 160 ? raw[..160] : raw)}"); }
         if (targets.Length == 0) { me.Send(new { k = "res", cb, error = NoConnection }); return; }
         Ask(me, cb, targets, msg, SenderOf(me, ext), userScript: userScript);
     }

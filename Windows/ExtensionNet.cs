@@ -157,7 +157,7 @@ public static class ExtensionNet
     static Task<string?> ApplyAsync(string name)
     {
         var def = Defs[name];
-        if (def.Pref is not { } pref || !Cef.IsInitialized) return Task.FromResult<string?>(null);
+        if (def.Pref is not { } pref || Cef.IsInitialized != true) return Task.FromResult<string?>(null);
         object? regular, incognito;
         lock (Gate) { regular = PrefValue(name, false); incognito = PrefValue(name, true); }
         var priv = Engine.PrivateIfCreated;
@@ -195,7 +195,7 @@ public static class ExtensionNet
     /// <summary>Contexte privé tout juste créé : il reçoit les réglages des extensions (proxy, WebRTC…).</summary>
     public static void ApplyTo(IRequestContext context)
     {
-        if (!Cef.IsInitialized) return;
+        if (Cef.IsInitialized != true) return;
         var values = new List<(string Pref, object? Value)>();
         lock (Gate)
             foreach (var (name, def) in Defs)

@@ -1121,9 +1121,10 @@ public static class ExtensionHost
                     foreach (var fr in wb.GetBrowser().GetAllFrames())
                         using (fr)
                             if (fr.IsValid && !fr.IsMain && fr.Url == cf.Url) return (FrameIdOf(tab, fr), cf.Url);
-                return (0, cf.Url);
+                return (tab.UnmatchedFrameId(context), cf.Url);
             }
-            if (known != null) return (0, known.Url);
+            // Sous-cadre que le moteur ne désigne pas (encore) : jamais confondu avec la page (frameId 0)
+            if (known != null) return (tab.UnmatchedFrameId(context), known.Url);
         }
         catch { }
         return (0, tab.Url);

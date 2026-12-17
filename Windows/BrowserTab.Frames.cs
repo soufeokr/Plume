@@ -35,6 +35,15 @@ public partial class BrowserTab
     public FrameInfo? ContextFrame(int contextId) =>
         _contextFrames.TryGetValue(contextId, out var dev) && _frames.TryGetValue(dev, out var f) ? Info(f) : null;
 
+    readonly ConcurrentDictionary<string, int> _devSynthetic = new();
+
+    /// <summary>
+    /// Sous-cadre connu du moteur DevTools mais pas (encore) rapproché d'un cadre du moteur : identifiant à part, stable pour
+    /// ce cadre (jamais 0, qui désigne la page). Le rapprochement est retenté à chaque demande.
+    /// </summary>
+    public int UnmatchedFrameId(int contextId) =>
+        _contextFrames.TryGetValue(contextId, out var dev) ? _devSynthetic.GetOrAdd(dev, _ => FrameIds.Synthetic(ExtId)) : FrameIds.Synthetic(ExtId);
+
     FrameInfo Info(DevFrame f) => new(FrameIdOfDev(f.DevId), f.ParentDevId == null ? -1 : FrameIdOfDev(f.ParentDevId), f.Url, f.LoaderId);
 
     /// <summary>documentId du cadre portant ce frameId (null s'il est inconnu).</summary>
@@ -88,6 +97,7 @@ public partial class BrowserTab
         _frames.Clear();
         _contextFrames.Clear();
         _devFrameIds.Clear();
+        _devSynthetic.Clear();
         try
         {
             client.Page.FrameNavigated += (_, e) =>
@@ -103,6 +113,7 @@ public partial class BrowserTab
                     // Nouvelle page : les sous-cadres de l'ancienne disparaissent
                     foreach (var (k, v) in _frames) if (v.ParentDevId != null && k != f.Id) _frames.TryRemove(k, out _);
                     _devFrameIds.Clear();
+                    _devSynthetic.Clear();
                 }
             };
             client.Page.FrameDetached += (_, e) =>
@@ -110,6 +121,7 @@ public partial class BrowserTab
                 if (e.FrameId == null || !_frames.TryGetValue(e.FrameId, out var f) || f.ParentDevId == null) return;
                 _frames.TryRemove(e.FrameId, out _);
                 _devFrameIds.TryRemove(e.FrameId, out _);
+                _devSynthetic.TryRemove(e.FrameId, out _);
             };
             client.Runtime.ExecutionContextCreated += (_, e) =>
             {

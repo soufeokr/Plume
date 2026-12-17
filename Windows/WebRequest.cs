@@ -106,6 +106,8 @@ public static class WebRequest
     internal static Dictionary<string, List<string>> AuthListeners(string url, int tabId, bool isProxy)
     {
         var res = new Dictionary<string, List<string>>();
+        // Origine seule (« https://hôte:port ») : un chemin « / » pour que les motifs « https://*.x.com/* » s'appliquent
+        if (Uri.TryCreate(url, UriKind.Absolute, out var u) && u.AbsolutePath == "/" && !url.EndsWith('/')) url += "/";
         foreach (var l in Volatile.Read(ref _all))
         {
             if (l.Event != "onAuthRequired" || l.Owner.IsDisposed) continue;

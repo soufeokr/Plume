@@ -560,6 +560,13 @@ public static class ExtensionNet
                 ApplyAsync(name).ContinueWith(t => Engine.OnUi(() =>
                 {
                     var failure = t.IsFaulted ? t.Exception?.GetBaseException().Message : t.Result;
+                    // Préférence de confidentialité que ce moteur ne laisse pas modifier : gardée pour l'extension (get la relit), sans erreur ;
+                    // seul un proxy refusé est une vraie erreur (le VPN doit le savoir)
+                    if (failure != null && def.Permission == "privacy")
+                    {
+                        ChromeExtensions.Log($"[{ext.Id}] {name} : gardé sans effet sur le moteur ({failure})");
+                        failure = null;
+                    }
                     if (failure != null)
                     {
                         // Refusé par le moteur : le réglage précédent reste en place, comme dans Chrome

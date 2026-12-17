@@ -25,7 +25,7 @@ namespace Plume;
 /// l'extension (JavaScript évalué par DevTools). Tout est écrit dans &lt;sortie&gt;/report.json (et summary.md) ;
 /// le code de sortie est toujours 0. Une extension qui plante ou bloque Plume est rapportée comme telle.
 /// </summary>
-public static class SelfTest
+public static partial class SelfTest
 {
     // ───────── Liste des extensions et vérifications ─────────
 
@@ -40,6 +40,10 @@ public static class SelfTest
         /// <summary>Lancée à part, après toutes les autres (ex. Adblock Plus Opera, qui plantait Plume au démarrage).</summary>
         public bool Last { get; set; }
         public int TimeoutSec { get; set; } = 240;
+        /// <summary>Profil combiné (SelfTest.Combined.cs) : toutes ces extensions dans un seul Plume, relancé avec ses données.</summary>
+        public string[] Sources { get; set; } = Array.Empty<string>();
+        /// <summary>Profil combiné : temps laissé aux extensions avant la première fermeture (listes de filtres, configuration distante).</summary>
+        public int WarmupSec { get; set; } = 90;
     }
 
     const string Example = "https://example.com/";
@@ -66,6 +70,8 @@ public static class SelfTest
         new() { Key = "google-translate", Name = "Google Traduction", Source = "aapbdbdomjkkjkaonfhkkikfgjllcleb", Pages = new[] { "https://www.wikipedia.org/" } },
         new() { Key = "grammarly", Name = "Grammarly", Source = "kbfnbcaeplbcioakkpcpgfkobkghlhen", Pages = new[] { Example } },
         new() { Key = "adblock-plus-opera", Name = "Adblock Plus (Opera)", Source = "opera:adblock-plus", Pages = new[] { Example }, Checks = new[] { "block-ads" }, Last = true, TimeoutSec = 300 },
+        // Les 9 extensions de l'utilisateur ensemble, Plume fermé puis relancé avec ses données (SelfTest.Combined.cs)
+        CombinedSpec(),
     };
 
     /// <summary>Vérification propre à une extension : code JS (avec return) qui rend {ok, msg}, dans la page ou l'arrière-plan.</summary>
@@ -173,7 +179,7 @@ public static class SelfTest
                 JsonObject r;
                 if (DateTime.UtcNow + TimeSpan.FromSeconds(30) > deadline)
                     r = new JsonObject { ["key"] = spec.Key, ["name"] = spec.Name, ["source"] = spec.Source, ["status"] = "NON TESTÉE", ["problems"] = new JsonArray("délai global du banc dépassé : pas lancée") };
-                else r = RunChild(spec, outDir, deadline, Note);
+                else r = spec.Sources.Length > 0 ? RunCombined(spec, outDir, deadline, Note) : RunChild(spec, outDir, deadline, Note);
                 lock (gate) results[spec.Key] = r;
                 lock (gate) WriteReport(outDir, list, results, started, partial: true);
             }
@@ -263,7 +269,10 @@ public static class SelfTest
     static void WriteReport(string outDir, List<Spec> list, Dictionary<string, JsonObject> results, DateTime started, bool partial)
     {
         var exts = new JsonArray();
-        foreach (var s in list) if (results.TryGetValue(s.Key, out var r)) exts.Add(r.DeepClone());
+        var combined = new JsonArray();
+        foreach (var s in list) if (results.TryGetValue(s.Key, out var r)) (s.Sources.Length > 0 ? combined : exts).Add(r.DeepClone());
+        // Profil combiné : chaque extension comparée à son test seul (même banc), pour isoler les problèmes d'interaction
+        foreach (var c in combined.OfType<JsonObject>()) CompareWithSingle(c, list, results);
         var report = new JsonObject
         {
             ["generated"] = DateTime.UtcNow.ToString("o"),
@@ -277,19 +286,21 @@ public static class SelfTest
                 ["problems"] = results.TryGetValue(s.Key, out var r2) ? r2["problems"]?.DeepClone() : null,
             }).ToArray()),
             ["extensions"] = exts,
+            ["combined"] = combined,
         };
         AtomicWrite(Path.Combine(outDir, "report.json"), report.ToJsonString(JsonOut));
 
         var md = new StringBuilder("# Banc de test des extensions\n\n");
         md.Append($"Plume {report["plumeVersion"]} — {DateTime.Now:yyyy-MM-dd HH:mm} — {(partial ? "EN COURS" : "terminé")} en {report["durationSec"]} s\n\n");
         md.Append("| Extension | Statut | Install. | Arrière-plan | Popup | Options | Scripts de contenu | Vérifications | Erreurs | Problèmes |\n|---|---|---|---|---|---|---|---|---|---|\n");
-        foreach (var s in list)
+        foreach (var s in list.Where(s => s.Sources.Length == 0))
         {
             if (!results.TryGetValue(s.Key, out var r)) { md.Append($"| {s.Name} | en attente |||||||||\n"); continue; }
             string V(string k) => r[k]?.ToString() ?? "";
             var probs = (r["problems"] as JsonArray)?.Select(p => p?.ToString() ?? "").Take(6) ?? Enumerable.Empty<string>();
             md.Append($"| {s.Name} ({s.Key}) | {V("status")} | {(r["installed"]?.GetValue<bool>() == true ? "oui " + V("version") : "non")} | {r["background"]?["status"]} | {r["popup"]?["status"]} | {r["options"]?["status"]} | {V("contentSummary")} | {V("checksSummary")} | {V("errorCount")} | {Md(string.Join(" ; ", probs))} |\n");
         }
+        foreach (var c in combined.OfType<JsonObject>()) CombinedMarkdown(md, c);
         AtomicWrite(Path.Combine(outDir, "summary.md"), md.ToString());
     }
 
@@ -308,6 +319,9 @@ public static class SelfTest
 
     static string _dir = "";
     static Spec _spec = new();
+    /// <summary>Phase du profil combiné (1 = installation, 2 = relance et tests, 3 = relance avec l'ancien identifiant d'ABP) ; 0 = test d'une extension.</summary>
+    static int _phase;
+    static string ResultFile => _phase > 0 ? $"result-p{_phase}.json" : "result.json";
     static readonly JsonObject Result = new();
     static readonly object ResultLock = new();
     static readonly List<string> Crashes = new();
@@ -330,7 +344,7 @@ public static class SelfTest
         {
             string text;
             lock (ResultLock) text = Result.ToJsonString(JsonOut);
-            lock (ResultLock) AtomicWrite(Path.Combine(_dir, "result.json"), text);
+            lock (ResultLock) AtomicWrite(Path.Combine(_dir, ResultFile), text);
         }
         catch (Exception ex)
         {
@@ -343,6 +357,7 @@ public static class SelfTest
     public static void PrepareSettings(Settings s)
     {
         _dir = Environment.GetEnvironmentVariable("PLUME_SELFTEST") ?? Settings.Folder;
+        _phase = int.TryParse(Environment.GetEnvironmentVariable("PLUME_SELFTEST_PHASE"), out var ph) ? ph : 0;
         try { _spec = JsonSerializer.Deserialize<Spec>(File.ReadAllText(Path.Combine(_dir, "spec.json")), JsonIn) ?? new(); } catch { }
         lock (ResultLock)
         {
@@ -350,6 +365,7 @@ public static class SelfTest
             Result["name"] = _spec.Name;
             Result["source"] = _spec.Source;
             Result["finished"] = false;
+            if (_phase > 0) Result["phase"] = _phase;
         }
         try { File.WriteAllText(Path.Combine(Settings.Folder, "ext-trace.txt"), "on"); } catch { }
         s.AdBlock = false;
@@ -358,6 +374,7 @@ public static class SelfTest
         s.HardwareAcceleration = false;
         s.ForceDarkAllSites = false;
         s.DarkSites = false;
+        if (_spec.Sources.Length > 0) CombinedSettings(s); // réglages proches de ceux de l'utilisateur (SelfTest.Combined.cs)
         s.Save();
         Step("démarrage");
         // Filet ultime : quoi qu'il arrive, le Plume de test se ferme avant que le chef d'orchestre ne le tue
@@ -365,7 +382,7 @@ public static class SelfTest
         {
             AddProblem("délai de l'extension dépassé pendant l'étape « " + (Result["step"]?.ToString() ?? "?") + " »");
             Finish("BLOCAGE");
-        }, null, TimeSpan.FromSeconds(Math.Max(60, _spec.TimeoutSec)), Timeout.InfiniteTimeSpan);
+        }, null, TimeSpan.FromSeconds(Math.Max(60, _spec.Sources.Length > 0 ? PhaseTimeoutSec(_spec, _phase) : _spec.TimeoutSec)), Timeout.InfiniteTimeSpan);
     }
 
     public static void NoteCrash(string text)
@@ -411,6 +428,7 @@ public static class SelfTest
     {
         Application.Current.Dispatcher.BeginInvoke(new Action(async () =>
         {
+            if (_spec.Sources.Length > 0) { await RunCombinedChildAsync(); return; } // ferme Plume lui-même (SelfTest.Combined.cs)
             try { await RunChildAsync(); }
             catch (Exception ex) { AddProblem("erreur du banc : " + ex); }
             Finish(null);
@@ -528,7 +546,7 @@ public static class SelfTest
         {
             Step("page " + url);
             var here = checks.Where(c => c.Check is { World: "main" } && c.Check.Url == url).Select(c => (c.Name, c.Check!)).ToList();
-            pageReports.Add(await TestTabAsync(main, ext, url, ++pageIndex, here, checkResults));
+            pageReports.Add(await TestTabAsync(main, new[] { ext }, url, ++pageIndex, here, checkResults));
             Set("pages", pageReports.DeepClone());
         }
         var expected = pageReports.OfType<JsonObject>().Where(p => p["contentExpected"]?.GetValue<bool>() == true).ToList();
@@ -559,7 +577,7 @@ public static class SelfTest
         ext.Scripts.Any(s => s.World == "MAIN" && s.Matches.Select(ChromeExtensions.PatternRegex).Any(r => r != null && Regex.IsMatch(url, r)));
 
     /// <summary>Popup ou page d'options dans une vue cachée : chargement, erreurs, capture, page blanche ?</summary>
-    static async Task<JsonObject> TestPageAsync(ChromeExtension ext, string relative, string label, double w, double h)
+    static async Task<JsonObject> TestPageAsync(ChromeExtension ext, string relative, string label, double w, double h, string? fileName = null)
     {
         var rep = new JsonObject { ["page"] = relative };
         var errors = new List<string>();
@@ -592,7 +610,7 @@ public static class SelfTest
             rep["dom"] = dom.Value?.DeepClone();
             if (dom.Error != null) rep["domError"] = dom.Error;
             var png = await ScreenshotAsync(view);
-            string file = label + ".png";
+            string file = (fileName ?? label) + ".png";
             if (png != null)
             {
                 await File.WriteAllBytesAsync(Path.Combine(_dir, file), png);
@@ -613,14 +631,19 @@ public static class SelfTest
         return rep;
     }
 
-    /// <summary>Visite d'une page dans un vrai onglet : scripts de contenu présentés, exceptions de leurs mondes, vérifications.</summary>
-    static async Task<JsonObject> TestTabAsync(MainWindow main, ChromeExtension ext, string url, int index, List<(string Name, Check Check)> checks, JsonArray checkResults)
+    /// <summary>
+    /// Visite d'une page dans un vrai onglet : scripts de contenu présentés, exceptions de leurs mondes, vérifications.
+    /// Plusieurs extensions (profil combiné) : chacune est vérifiée, ses erreurs sont préfixées de son nom.
+    /// </summary>
+    static async Task<JsonObject> TestTabAsync(MainWindow main, IReadOnlyList<ChromeExtension> exts, string url, int index, List<(string Name, Check Check)> checks, JsonArray checkResults)
     {
         var rep = new JsonObject { ["url"] = url };
-        bool expectIso = ExpectsIsolated(ext, url);
+        var expecting = exts.Where(e => ExpectsIsolated(e, url)).ToList();
+        bool expectIso = expecting.Count > 0;
         rep["contentExpected"] = expectIso;
-        rep["mainWorldScripts"] = ExpectsMain(ext, url);
-        var world = ChromeExtensions.WorldName(ext);
+        rep["mainWorldScripts"] = exts.Any(e => ExpectsMain(e, url));
+        // Monde isolé → extension (nom affiché seulement s'il y en a plusieurs)
+        var worlds = exts.ToDictionary(e => ChromeExtensions.WorldName(e), e => exts.Count > 1 ? e.Name + " : " : "");
         var errors = new List<string>();
         var contexts = new Dictionary<int, string>();
         BrowserTab? tab = null;
@@ -652,17 +675,17 @@ public static class SelfTest
                             {
                                 var ed = p.GetProperty("exceptionDetails");
                                 int ctxId = ed.TryGetProperty("executionContextId", out var ci) ? ci.GetInt32() : 0;
-                                if (!contexts.TryGetValue(ctxId, out var name) || name != world) return;
+                                if (!contexts.TryGetValue(ctxId, out var name) || !worlds.TryGetValue(name, out var who)) return;
                                 var text = ed.TryGetProperty("exception", out var ex) && ex.TryGetProperty("description", out var desc) ? desc.GetString() : ed.GetProperty("text").GetString();
-                                if (errors.Count < 40) errors.Add("exception : " + Trunc(text ?? "?", 1500));
+                                if (errors.Count < 40) errors.Add(who + "exception : " + Trunc(text ?? "?", 1500));
                             }
                             else
                             {
                                 if (p.GetProperty("type").GetString() is not ("error" or "assert")) return;
                                 int ctxId = p.TryGetProperty("executionContextId", out var ci) ? ci.GetInt32() : 0;
-                                if (!contexts.TryGetValue(ctxId, out var name) || name != world) return;
+                                if (!contexts.TryGetValue(ctxId, out var name) || !worlds.TryGetValue(name, out var who)) return;
                                 var parts = p.GetProperty("args").EnumerateArray().Select(a => a.TryGetProperty("value", out var v) ? v.ToString() : a.TryGetProperty("description", out var ds) ? ds.GetString() : a.GetProperty("type").GetString());
-                                if (errors.Count < 40) errors.Add("console.error : " + Trunc(string.Join(" ", parts), 1500));
+                                if (errors.Count < 40) errors.Add(who + "console.error : " + Trunc(string.Join(" ", parts), 1500));
                             }
                         }
                     }
@@ -682,11 +705,12 @@ public static class SelfTest
             await Task.Delay(5000); // scripts « document_idle » et premiers échanges avec l'arrière-plan
             if (expectIso)
             {
-                await WaitUntil(() => ExtensionHost.SelfTestIsoCount(tab, ext.Id) > 0, 8000);
-                int n = ExtensionHost.SelfTestIsoCount(tab, ext.Id);
-                rep["isolatedContexts"] = n;
-                rep["contentOk"] = n > 0;
-                if (n == 0) AddProblem($"scripts de contenu : aucun monde isolé présenté sur {url}");
+                await WaitUntil(() => expecting.All(e => ExtensionHost.SelfTestIsoCount(tab, e.Id) > 0), 8000);
+                var missing = expecting.Where(e => ExtensionHost.SelfTestIsoCount(tab, e.Id) == 0).ToList();
+                if (exts.Count == 1) rep["isolatedContexts"] = ExtensionHost.SelfTestIsoCount(tab, exts[0].Id);
+                else rep["isolatedContexts"] = new JsonObject(expecting.Select(e => KeyValuePair.Create(e.Name + " (" + e.Id + ")", (JsonNode?)JsonValue.Create(ExtensionHost.SelfTestIsoCount(tab, e.Id)))));
+                rep["contentOk"] = missing.Count == 0;
+                if (missing.Count > 0) AddProblem($"scripts de contenu : aucun monde isolé présenté sur {url}" + (exts.Count > 1 ? " pour " + string.Join(", ", missing.Select(e => e.Name)) : ""));
             }
             if (rep["mainWorldScripts"]?.GetValue<bool>() == true)
             {
@@ -816,6 +840,22 @@ public static class SelfTest
     {
         var id = Result["id"]?.ToString();
         if (string.IsNullOrEmpty(id)) return;
+        var log = AnalyzeLog(ReadLogLines(), id, out var problems, out var errorCount);
+        lock (ResultLock)
+        {
+            foreach (var key in new[] { "extensionPageErrors", "extensionPageWarnings", "unhandledOps", "ops", "logNotes", "pageCrashes", "external" })
+                if (log[key] is JsonNode v) Result[key] = v.DeepClone();
+            Result["note"] = "Erreurs des pages d'extension relevées dans ext-install.log (200 messages au plus par page) ; popup et options relevées directement.";
+            if (Result["problems"] is not JsonArray probs) Result["problems"] = probs = new JsonArray();
+            foreach (var p in problems) probs.Add(JsonValue.Create(p));
+            _errorCount += errorCount;
+            Result["errorCount"] = _errorCount;
+        }
+    }
+
+    /// <summary>Lignes du journal de Plume (ext-install.log, et l'ancien s'il a tourné), piles d'appels recollées à leur ligne.</summary>
+    static List<string> ReadLogLines()
+    {
         var file = Path.Combine(Settings.Folder, "ext-install.log");
         var lines = new List<string>();
         foreach (var f in new[] { file + ".old", file })
@@ -830,16 +870,28 @@ public static class SelfTest
                 else lines[^1] += "\n" + line; // suite d'une pile d'appels sur plusieurs lignes
             }
         }
+        return lines;
+    }
+
+    /// <summary>
+    /// Ce que le journal dit d'une extension : erreurs et avertissements de ses pages (arrière-plan, hors écran), opérations,
+    /// opérations non gérées, processus de page arrêtés (plantage du moteur, l'arrière-plan repart), appels externes.
+    /// </summary>
+    static JsonObject AnalyzeLog(List<string> lines, string id, out List<string> problems, out int errorCount)
+    {
         var idRe = Regex.Escape(id);
         var console = new Regex(@"^\S+ \[" + idRe + @" (?<ctx>\w+)\] (?<lvl>\w+): (?<msg>.*)$", RegexOptions.Singleline);
         var loadFail = new Regex(@"^\S+ \[" + idRe + @" (?<ctx>\w+)\] (?<msg>chargement raté .*)$", RegexOptions.Singleline);
+        var crashed = new Regex(@"^\S+ \[" + idRe + @" (?<ctx>\w+)\] processus de la page arrêté");
         var unhandled = new Regex(@"^\S+ \[" + idRe + @"\] opération non gérée : (?<op>.*)$");
         var opLine = new Regex(@"^\S+ op \[" + idRe + @" (?<ctx>\w+)(?: iso\d+)?\] (?<op>\S+)");
         var errors = new Dictionary<string, (string Ctx, string Msg, int Count)>();
         var warnings = new Dictionary<string, (string Ctx, string Msg, int Count)>();
         var ops = new Dictionary<string, int>();
+        var pageCrashes = new Dictionary<string, int>();
         var unhandledOps = new SortedSet<string>();
         var other = new List<string>();
+        var external = new List<string>();
         void Add(Dictionary<string, (string, string, int)> d, string ctx, string msg)
         {
             var k = ctx + "|" + msg;
@@ -847,9 +899,11 @@ public static class SelfTest
         }
         foreach (var l in lines)
         {
+            if (!l.Contains(id, StringComparison.Ordinal)) continue;
             Match m;
             if ((m = opLine.Match(l)).Success) { var k = m.Groups["ctx"].Value + " " + m.Groups["op"].Value; ops[k] = ops.GetValueOrDefault(k) + 1; continue; }
             if ((m = unhandled.Match(l)).Success) { unhandledOps.Add(m.Groups["op"].Value.Trim()); continue; }
+            if ((m = crashed.Match(l)).Success) { var c = m.Groups["ctx"].Value; pageCrashes[c] = pageCrashes.GetValueOrDefault(c) + 1; continue; }
             if ((m = loadFail.Match(l)).Success) { if (m.Groups["ctx"].Value != "popup") Add(errors, m.Groups["ctx"].Value, m.Groups["msg"].Value); continue; }
             if ((m = console.Match(l)).Success)
             {
@@ -861,25 +915,29 @@ public static class SelfTest
                 else if (lvl == "Warning") Add(warnings, ctx, msg);
                 continue;
             }
-            if (l.Contains(id, StringComparison.Ordinal) && (l.Contains("échec", StringComparison.OrdinalIgnoreCase) || l.Contains("Échec") || l.Contains("introuvable") || l.Contains("illisible")))
+            // externally_connectable : appels d'une page web vers l'extension (acceptés, refusés)
+            if (l.Contains("extern", StringComparison.OrdinalIgnoreCase)) { if (external.Count < 30) external.Add(Trunc(l, 400)); continue; }
+            if (l.Contains("échec", StringComparison.OrdinalIgnoreCase) || l.Contains("Échec") || l.Contains("introuvable") || l.Contains("illisible"))
                 other.Add(Trunc(l, 600));
         }
         JsonArray Entries(Dictionary<string, (string Ctx, string Msg, int Count)> d, int max) =>
             new(d.Values.Take(max).Select(v => (JsonNode?)new JsonObject { ["ctx"] = v.Ctx, ["count"] = v.Count, ["msg"] = v.Msg }).ToArray());
-        lock (ResultLock)
+        var o = new JsonObject
         {
-            Result["extensionPageErrors"] = Entries(errors, 60);
-            Result["extensionPageWarnings"] = Entries(warnings, 30);
-            Result["unhandledOps"] = new JsonArray(unhandledOps.Select(o => (JsonNode?)JsonValue.Create(o)).ToArray());
-            Result["ops"] = new JsonObject(ops.OrderByDescending(kv => kv.Value).Take(80).Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)JsonValue.Create(kv.Value))));
-            if (other.Count > 0) Result["logNotes"] = new JsonArray(other.Take(20).Select(o => (JsonNode?)JsonValue.Create(o)).ToArray());
-            Result["note"] = "Erreurs des pages d'extension relevées dans ext-install.log (200 messages au plus par page) ; popup et options relevées directement.";
-            if (Result["problems"] is not JsonArray probs) Result["problems"] = probs = new JsonArray();
-            foreach (var v in errors.Values.Take(5)) probs.Add(JsonValue.Create($"erreur [{v.Ctx}]{(v.Count > 1 ? " ×" + v.Count : "")} : {Trunc(v.Msg, 300)}"));
-            if (errors.Count > 5) probs.Add(JsonValue.Create($"… et {errors.Count - 5} autres erreurs de pages d'extension"));
-            if (unhandledOps.Count > 0) probs.Add(JsonValue.Create("opérations non gérées par Plume : " + string.Join(", ", unhandledOps)));
-            _errorCount += errors.Values.Sum(v => v.Count);
-            Result["errorCount"] = _errorCount;
-        }
+            ["extensionPageErrors"] = Entries(errors, 60),
+            ["extensionPageWarnings"] = Entries(warnings, 30),
+            ["unhandledOps"] = new JsonArray(unhandledOps.Select(x => (JsonNode?)JsonValue.Create(x)).ToArray()),
+            ["ops"] = new JsonObject(ops.OrderByDescending(kv => kv.Value).Take(80).Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)JsonValue.Create(kv.Value)))),
+        };
+        if (other.Count > 0) o["logNotes"] = new JsonArray(other.Take(20).Select(x => (JsonNode?)JsonValue.Create(x)).ToArray());
+        if (pageCrashes.Count > 0) o["pageCrashes"] = new JsonObject(pageCrashes.Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)JsonValue.Create(kv.Value))));
+        if (external.Count > 0) o["external"] = new JsonArray(external.Select(x => (JsonNode?)JsonValue.Create(x)).ToArray());
+        problems = new List<string>();
+        foreach (var v in errors.Values.Take(5)) problems.Add($"erreur [{v.Ctx}]{(v.Count > 1 ? " ×" + v.Count : "")} : {Trunc(v.Msg, 300)}");
+        if (errors.Count > 5) problems.Add($"… et {errors.Count - 5} autres erreurs de pages d'extension");
+        if (unhandledOps.Count > 0) problems.Add("opérations non gérées par Plume : " + string.Join(", ", unhandledOps));
+        foreach (var (ctx, n) in pageCrashes) problems.Add($"processus de la page [{ctx}] arrêté {n} fois (plantage du moteur dans la page de l'extension)");
+        errorCount = errors.Values.Sum(v => v.Count);
+        return o;
     }
 }

@@ -18,6 +18,11 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Banc de test : clés des extensions à tester, séparées par des virgules (vide = toutes ; « combine » = profil combiné)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -129,7 +134,7 @@ jobs:
     needs: windows
     runs-on: windows-latest
     continue-on-error: true
-    timeout-minutes: 40
+    timeout-minutes: 48
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -138,16 +143,40 @@ jobs:
 
       - name: Banc de test
         shell: pwsh
+        env:
+          ONLY: ${{ inputs.only }}
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
           $exe = (Resolve-Path plume/Plume.exe).Path
+          # Plantage d'un Plume de test : vidage mémoire écrit par Windows (analysé plus bas)
+          $dumps = Join-Path $env:RUNNER_TEMP 'dumps'
+          New-Item -ItemType Directory -Force $dumps | Out-Null
+          $wer = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\Plume.exe'
+          New-Item -Force $wer | Out-Null
+          New-ItemProperty -Force -Path $wer -Name DumpFolder -PropertyType ExpandString -Value $dumps | Out-Null
+          New-ItemProperty -Force -Path $wer -Name DumpType -PropertyType DWord -Value 1 | Out-Null
+          New-ItemProperty -Force -Path $wer -Name DumpCount -PropertyType DWord -Value 10 | Out-Null
+          $env:PLUME_DUMPS = $dumps
+          $start = Get-Date
+          $argv = @('--selftest', (Resolve-Path out).Path, '--parallel', '3', '--timeout-min', '36')
+          if ($env:ONLY) { $argv += @('--only', $env:ONLY) }
           # Plume est une application fenêtrée : on attend sa fin explicitement (délai global borné)
-          $p = Start-Process -FilePath $exe -ArgumentList @('--selftest', (Resolve-Path out).Path, '--parallel', '3', '--timeout-min', '24') -PassThru
-          if (-not $p.WaitForExit(28 * 60 * 1000)) { Write-Warning "Banc de test arrêté (délai dépassé)"; $p.Kill($true) }
+          $p = Start-Process -FilePath $exe -ArgumentList $argv -PassThru
+          if (-not $p.WaitForExit(40 * 60 * 1000)) { Write-Warning "Banc de test arrêté (délai dépassé)"; $p.Kill($true) }
           Get-Process Plume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           if (Test-Path out/summary.md) { Get-Content out/summary.md -Encoding utf8 | Out-String | Write-Output; Get-Content out/summary.md -Encoding utf8 -Raw | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY }
           else { Write-Warning "Pas de summary.md" }
           if (Test-Path out/selftest.log) { Get-Content out/selftest.log -Encoding utf8 }
+          # Plantages de Plume vus par Windows pendant le banc (pile .NET, module fautif)
+          Write-Output "===== plantages (journal des évènements) ====="
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $start; ProviderName = '.NET Runtime', 'Application Error', 'Windows Error Reporting' } -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'Plume' } | Select-Object -First 12 | ForEach-Object { Write-Output "--- $($_.TimeCreated) $($_.ProviderName) $($_.Id)"; Write-Output $_.Message }
+          $cdb = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          Get-ChildItem $dumps -Filter *.dmp -ErrorAction SilentlyContinue | Sort-Object Length -Descending | Select-Object -First 3 | ForEach-Object {
+            Write-Output "===== vidage $($_.Name) ($([math]::Round($_.Length / 1MB)) Mo) ====="
+            if ($cdb) { & $cdb.FullName -z $_.FullName -c '.symfix; .reload; .ecxr; kb 40; !analyze -v; q' 2>&1 | Select-Object -Last 160 | ForEach-Object { Write-Output $_ } }
+            else { Write-Output "cdb.exe absent : pas d'analyse" }
+          }
           # Rapport complet aussi dans le journal du job (lisible sans télécharger l'artefact)
           if (Test-Path out/report.json) { Write-Output "===== report.json ====="; Get-Content out/report.json -Encoding utf8 }
 

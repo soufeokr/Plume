@@ -121,7 +121,8 @@ public static class ChromeExtensions
                         try { if (File.Exists(f) && File.ReadAllText(f).Contains("FORM_ENTRY", StringComparison.Ordinal)) File.Delete(f); } catch { }
                 }
                 // Trop gros : on garde l'ancien sous « .old » (le début de session reste lisible)
-                if (File.Exists(file) && new FileInfo(file).Length > 2 * 1024 * 1024) File.Move(file, file + ".old", true);
+                // (banc de test : tout est gardé, la trace de plusieurs extensions dépasse vite 2 Mo)
+                if (File.Exists(file) && new FileInfo(file).Length > (App.SelfTestMode ? 96 : 2) * 1024 * 1024) File.Move(file, file + ".old", true);
                 File.AppendAllText(file, $"{DateTime.Now:HH:mm:ss.fff} {line}{Environment.NewLine}");
             }
         }

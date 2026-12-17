@@ -56,6 +56,12 @@ public static class Engine
             BrowserSubprocessPath = Environment.ProcessPath!,
             BackgroundColor = Cef.ColorSetARGB(255, bg.R, bg.G, bg.B),
         };
+        // Banc de test : erreurs du moteur gardées (un plantage du processus principal y laisse sa trace, voir SelfTest)
+        if (App.SelfTestMode)
+        {
+            cef.LogSeverity = LogSeverity.Warning;
+            cef.LogFile = Path.Combine(Settings.Folder, "cef.log");
+        }
         // Page de démarrage et pages internes : https://plume.local/… servies depuis %AppData%\Plume\start
         cef.RegisterScheme(new CefCustomScheme
         {

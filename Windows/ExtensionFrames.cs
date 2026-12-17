@@ -56,6 +56,8 @@ public static class ExtensionFrames
     /// <summary>Branche les évènements de navigation d'un onglet (à la création de son moteur).</summary>
     public static void AttachTab(BrowserTab tab, ChromiumWebBrowser b)
     {
+        // Onglet privé : jamais montré aux extensions (comme Chrome sans l'autorisation « navigation privée »)
+        if (tab.IsPrivate) return;
         b.FrameLoadStart += (_, e) =>
         {
             try

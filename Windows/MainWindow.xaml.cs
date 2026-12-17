@@ -756,7 +756,8 @@ public partial class MainWindow : Window
         else if (ctrl && shift && key == Key.I) _active?.ShowDevTools();
         else if (ctrl && shift && key == Key.E) OpenExtensionsPage();
         else if (ctrl && !shift && key == Key.P) _active?.Print();
-        else handled = false;
+        // Raccourcis déclarés par les extensions (manifeste « commands »)
+        else handled = ExtensionHost.TryCommand(ctrl, shift, alt, key);
 
         if (handled) e.Handled = true;
     }

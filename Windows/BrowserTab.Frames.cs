@@ -44,6 +44,20 @@ public partial class BrowserTab
     public int UnmatchedFrameId(int contextId) =>
         _contextFrames.TryGetValue(contextId, out var dev) ? _devSynthetic.GetOrAdd(dev, _ => FrameIds.Synthetic(ExtId)) : FrameIds.Synthetic(ExtId);
 
+    /// <summary>Cadre DevTools → (frameId, parentFrameId, documentId), numérotation de FrameIds (identifiant stable à part s'il n'est pas rapproché).</summary>
+    public (int FrameId, int ParentId, string? DocumentId) DevToolsFrame(string devId)
+    {
+        if (!_frames.TryGetValue(devId, out var f)) return (_devSynthetic.GetOrAdd(devId, _ => FrameIds.Synthetic(ExtId)), 0, null);
+        int Num(string d) { var n = FrameIdOfDev(d); return n >= 0 ? n : _devSynthetic.GetOrAdd(d, _ => FrameIds.Synthetic(ExtId)); }
+        return (f.ParentDevId == null ? 0 : Num(devId), f.ParentDevId == null ? -1 : Num(f.ParentDevId), f.LoaderId);
+    }
+
+    /// <summary>Contexte JavaScript du monde de la page pour un cadre DevTools (scripting.executeScript world MAIN), ou null.</summary>
+    public int? MainWorldContext(string devId) =>
+        _mainContexts.TryGetValue(devId, out var c) ? c : null;
+
+    readonly ConcurrentDictionary<string, int> _mainContexts = new();   // cadre DevTools → contexte du monde de la page
+
     FrameInfo Info(DevFrame f) => new(FrameIdOfDev(f.DevId), f.ParentDevId == null ? -1 : FrameIdOfDev(f.ParentDevId), f.Url, f.LoaderId);
 
     /// <summary>documentId du cadre portant ce frameId (null s'il est inconnu).</summary>
@@ -107,11 +121,11 @@ public partial class BrowserTab
                 bool main = string.IsNullOrEmpty(f.ParentId);
                 _frames[f.Id] = new DevFrame(f.Id, main ? null : f.ParentId, (f.Url ?? "") + (f.UrlFragment ?? ""), f.Name ?? "", f.LoaderId);
                 // Nouveau document : le cadre du moteur peut avoir changé (autre processus), il sera recherché à nouveau
-                _devFrameIds.TryRemove(f.Id, out _);
+                _devFrameIds.TryRemove(f.Id, out var _d1);
                 if (main)
                 {
                     // Nouvelle page : les sous-cadres de l'ancienne disparaissent
-                    foreach (var (k, v) in _frames) if (v.ParentDevId != null && k != f.Id) _frames.TryRemove(k, out _);
+                    foreach (var (k, v) in _frames) if (v.ParentDevId != null && k != f.Id) _frames.TryRemove(k, out var _d2);
                     _devFrameIds.Clear();
                     _devSynthetic.Clear();
                 }
@@ -119,9 +133,9 @@ public partial class BrowserTab
             client.Page.FrameDetached += (_, e) =>
             {
                 if (e.FrameId == null || !_frames.TryGetValue(e.FrameId, out var f) || f.ParentDevId == null) return;
-                _frames.TryRemove(e.FrameId, out _);
-                _devFrameIds.TryRemove(e.FrameId, out _);
-                _devSynthetic.TryRemove(e.FrameId, out _);
+                _frames.TryRemove(e.FrameId, out var _d3);
+                _devFrameIds.TryRemove(e.FrameId, out var _d4);
+                _devSynthetic.TryRemove(e.FrameId, out var _d5);
             };
             client.Runtime.ExecutionContextCreated += (_, e) =>
             {
@@ -131,10 +145,25 @@ public partial class BrowserTab
                 if (c.AuxData is JsonElement aux && aux.ValueKind == JsonValueKind.Object && aux.TryGetProperty("frameId", out var fid) && fid.ValueKind == JsonValueKind.String)
                     frameId = fid.GetString();
                 else if (c.AuxData is IDictionary<string, object> dict && dict.TryGetValue("frameId", out var o)) frameId = o?.ToString();
-                if (!string.IsNullOrEmpty(frameId)) _contextFrames[c.Id] = frameId;
+                if (!string.IsNullOrEmpty(frameId))
+                {
+                    _contextFrames[c.Id] = frameId;
+                    bool isDefault = c.AuxData is JsonElement a2 && a2.ValueKind == JsonValueKind.Object && a2.TryGetProperty("isDefault", out var d) && d.ValueKind == JsonValueKind.True
+                                     || c.AuxData is IDictionary<string, object> d2 && d2.TryGetValue("isDefault", out var dv) && dv is true;
+                    if (isDefault) _mainContexts[frameId] = c.Id;
+                }
             };
-            client.Runtime.ExecutionContextDestroyed += (_, e) => _contextFrames.TryRemove(e.ExecutionContextId, out var _gone);
-            client.Runtime.ExecutionContextsCleared += (_, _) => _contextFrames.Clear();
+            client.Runtime.ExecutionContextDestroyed += (_, e) =>
+            {
+                _contextFrames.TryRemove(e.ExecutionContextId, out var _gone);
+                foreach (var (k, v) in _mainContexts) if (v == e.ExecutionContextId) _mainContexts.TryRemove(k, out var _d6);
+            };
+            client.Runtime.ExecutionContextsCleared += (_, _) => { _contextFrames.Clear(); _mainContexts.Clear(); };
+            // Navigation dans le document (history.pushState, #fragment) : nouvelle adresse du cadre
+            client.Page.NavigatedWithinDocument += (_, e) =>
+            {
+                if (e.FrameId != null && _frames.TryGetValue(e.FrameId, out var f)) _frames[e.FrameId] = f with { Url = e.Url ?? f.Url };
+            };
         }
         catch (Exception ex) { ChromeExtensions.Log("Suivi des cadres : " + ex.Message); }
     }

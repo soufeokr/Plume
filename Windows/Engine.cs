@@ -334,6 +334,8 @@ public sealed class PlumeRequestHandler : RequestHandler
     public Action? Crashed;
     /// <summary>Onglet (identifiant chrome.tabs) : les règles réseau des extensions (declarativeNetRequest) s'appliquent à ses requêtes.</summary>
     public int? DnrTabId;
+    /// <summary>Onglet privé : ses requêtes ne sont jamais montrées aux extensions (webRequest, webNavigation), comme Chrome sans « incognito ».</summary>
+    public bool Private;
 
     protected override bool OnBeforeBrowse(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request, bool userGesture, bool isRedirect)
     {
@@ -348,7 +350,7 @@ public sealed class PlumeRequestHandler : RequestHandler
             catch { cancel = false; }
         }
         // Extensions : webNavigation.onBeforeNavigate
-        if (!cancel && !isRedirect && DnrTabId is int tab) ExtensionFrames.BeforeNavigate(tab, frame, request);
+        if (!cancel && !isRedirect && DnrTabId is int tab && !Private) ExtensionFrames.BeforeNavigate(tab, frame, request);
         return cancel;
     }
 
@@ -396,26 +398,26 @@ public sealed class PlumeResourceHandler : ResourceRequestHandler
     // chrome.webRequest : évènements de la réponse (onBeforeRedirect, onHeadersReceived, onResponseStarted, onCompleted, onErrorOccurred)
     protected override void OnResourceRedirect(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request, IResponse response, ref string newUrl)
     {
-        try { if (_owner.DnrTabId is int tab && WebRequest.Active && browser != null) WebRequest.OnRedirect(browser, frame, request, response, newUrl, tab); } catch { }
+        try { if (_owner.DnrTabId is int tab && !_owner.Private && WebRequest.Active && browser != null) WebRequest.OnRedirect(browser, frame, request, response, newUrl, tab); } catch { }
     }
 
     protected override bool OnResourceResponse(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request, IResponse response)
     {
-        try { if (_owner.DnrTabId is int tab && WebRequest.Active && browser != null) WebRequest.OnResponse(browser, frame, request, response, tab); } catch { }
+        try { if (_owner.DnrTabId is int tab && !_owner.Private && WebRequest.Active && browser != null) WebRequest.OnResponse(browser, frame, request, response, tab); } catch { }
         return false;
     }
 
     // Fin de la requête : webRequest.onCompleted / onErrorOccurred (WebRequest.cs) ; erreur de proxy → proxy.onProxyError (ExtensionNet.cs)
     protected override void OnResourceLoadComplete(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request, IResponse response, UrlRequestStatus status, long receivedContentLength)
     {
-        try { if (_owner.DnrTabId is int tab && WebRequest.Active && browser != null) WebRequest.OnComplete(browser, frame, request, response, status, tab); } catch { }
+        try { if (_owner.DnrTabId is int tab && !_owner.Private && WebRequest.Active && browser != null) WebRequest.OnComplete(browser, frame, request, response, status, tab); } catch { }
         if (status == UrlRequestStatus.Failed) try { ExtensionNet.OnLoadFailed(response?.ErrorCode ?? CefErrorCode.Failed); } catch { }
     }
 
     /// <summary>chrome.webRequest (extensions MV2) : null = rien à attendre, sinon la décision arrivera par le rappel.</summary>
     CefReturnValue WebRequestOrContinue(IBrowser? browser, IFrame? frame, IRequest request, IRequestCallback callback)
     {
-        if (_owner.DnrTabId is int tab && browser != null && WebRequest.Active)
+        if (_owner.DnrTabId is int tab && !_owner.Private && browser != null && WebRequest.Active)
             return WebRequest.OnBeforeResourceLoad(browser, frame, request, callback, tab, _owner.Blocked) ?? CefReturnValue.Continue;
         return CefReturnValue.Continue;
     }

@@ -109,7 +109,6 @@ public partial class MainWindow
             Add("Imprimer…", () => _active?.Print());
             Separator();
         }
-        // Entrées des extensions (chrome.contextMenus)
         try
         {
             int frameId = 0;

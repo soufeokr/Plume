@@ -8,10 +8,10 @@ namespace Plume;
 /// Tout ce que Plume ne sait pas faire existe quand même (fonctions qui ne font rien, évènements muets) :
 /// une extension ne plante pas sur une fonction absente.
 /// </summary>
-public static class ExtensionApi
+public static partial class ExtensionApi
 {
     /// <summary>Le code de l'API, prêt à être injecté (jeton et nom du répartiteur de cette session).</summary>
-    public static string For() => Core.Replace("__TOKEN__", ExtensionHost.Token).Replace("__DISPATCH__", ExtensionHost.DispatchName);
+    public static string For() => Core.Replace("/*__PLX_MORE__*/", More).Replace("__TOKEN__", ExtensionHost.Token).Replace("__DISPATCH__", ExtensionHost.DispatchName);
 
     /// <summary>
     /// Fonction __plx.api(id, ctx, base, msgs, manifest) et répartiteur. Le jeton remplace __TOKEN__ et le nom
@@ -103,7 +103,7 @@ var __plx = (function(){
    if (o.k === 'msg') {
     var done = false, async = false;
     var respond = function (v) { if (done) return; done = true; call(o.ext, r.ctx, 'reply', [o.reply, v === undefined ? null : v, false]); };
-    var ls = (r.ev[o.external ? 'runtime.onMessageExternal' : 'runtime.onMessage'] || []).slice();
+    var ls = (r.ev[o.external ? 'runtime.onMessageExternal' : o.us ? 'runtime.onUserScriptMessage' : 'runtime.onMessage'] || []).slice();
     // Aucun écouteur ici : ce contexte ne compte pas comme destinataire (s'il n'y en a aucun : « Could not establish connection »)
     if (!ls.length) { call(o.ext, r.ctx, 'reply', [o.reply, null, true, true]); return; }
     for (var i = 0; i < ls.length; i++) {
@@ -119,7 +119,7 @@ var __plx = (function(){
     return;
    }
    if (o.k === 'port.open') {
-    var evn = o.external ? 'runtime.onConnectExternal' : 'runtime.onConnect';
+    var evn = o.external ? 'runtime.onConnectExternal' : o.us ? 'runtime.onUserScriptConnect' : 'runtime.onConnect';
     // Personne n'écoute ici : l'autre côté l'apprend (onDisconnect avec lastError si aucun contexte n'écoute)
     if (!(r.ev[evn] || []).length) { call(o.ext, r.ctx, 'port.close', [o.port, 'nolistener']); return; }
     var port = makePort(o.ext, r.ctx, o.port, o.name, o.sender); fire(o.ext, evn, [port]);
@@ -280,6 +280,27 @@ var __plx = (function(){
    // chrome.tabCapture : Plume relève le son des lecteurs audio/vidéo de l'onglet (voir ExtensionHost, CaptureScript)
    // et le rejoue ici dans un MediaStream (AudioContext → MediaStreamAudioDestinationNode)
    var capEv = ev('tabCapture.onStatusChanged');
+   // L'extension rejoue-t-elle le son capturé (vers les haut-parleurs) ? Chrome coupe l'onglet pendant une capture et
+   // l'extension le fait entendre elle-même (Shazam : source.connect(ctx.destination)). Plume le joue lui-même tant que
+   // l'extension ne le fait pas : le son ne disparaît jamais pour l'utilisateur.
+   function capHooks() {
+    if (window.__plxCapHooks) return;
+    try { Object.defineProperty(window, '__plxCapHooks', { value: true }); } catch (e) { return; }
+    function replay(key) { call(ID, CTX, 'tabCapture.replay', [key, true]).catch(function () {}); }
+    try {
+     var AC0 = window.AudioContext || window.webkitAudioContext, cms = AC0 && AC0.prototype.createMediaStreamSource;
+     if (cms) AC0.prototype.createMediaStreamSource = function (s) { var n = cms.apply(this, arguments); try { if (s && s.__plxCap) n.__plxCap = s.__plxCap; } catch (e) {} return n; };
+     var con = AudioNode.prototype.connect;
+     AudioNode.prototype.connect = function (dst) {
+      var r = con.apply(this, arguments);
+      // Un nœud de traitement (ScriptProcessor, AudioWorklet) relié à la destination pour tourner n'est pas un rejeu
+      try { if (this.__plxCap && dst && typeof dst === 'object') { if (typeof AudioDestinationNode !== 'undefined' && dst instanceof AudioDestinationNode) replay(this.__plxCap); else if (dst instanceof AudioNode && !(typeof ScriptProcessorNode !== 'undefined' && dst instanceof ScriptProcessorNode) && !(typeof AudioWorkletNode !== 'undefined' && dst instanceof AudioWorkletNode)) dst.__plxCap = this.__plxCap; } } catch (e) {}
+      return r;
+     };
+     var d = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'srcObject');
+     if (d && d.set) Object.defineProperty(HTMLMediaElement.prototype, 'srcObject', { configurable: true, enumerable: d.enumerable, get: d.get, set: function (v) { try { if (v && v.__plxCap) replay(v.__plxCap); } catch (e) {} return d.set.call(this, v); } });
+    } catch (e) {}
+   }
    function open(tabId) {
     return call(ID, CTX, 'tabCapture.start', [tabId == null ? null : tabId]).then(function (info) {
      var AC = window.AudioContext || window.webkitAudioContext, ac;
@@ -294,18 +315,21 @@ var __plx = (function(){
       fire(ID, 'tabCapture.onStatusChanged', [{ tabId: info.tabId, status: 'stopped', fullscreen: false }]);
      }
      dest.stream.getTracks().forEach(function (t) { var s0 = t.stop.bind(t); stops.push(s0); t.stop = function () { s0(); end(); }; });
+     try { ac.resume(); } catch (e) {}
+     try { Object.defineProperty(dest.stream, '__plxCap', { value: info.key }); } catch (e) {}
+     capHooks();
      function play(b64) {
       var bin = atob(b64), n = bin.length >> 2; if (!n) return;
       var u = new Uint8Array(n * 4); for (var i = 0; i < u.length; i++) u[i] = bin.charCodeAt(i);
       var v = new Int16Array(u.buffer), buf = ac.createBuffer(2, n, info.rate), L = buf.getChannelData(0), R = buf.getChannelData(1);
       for (var j = 0; j < n; j++) { L[j] = v[2 * j] / 32768; R[j] = v[2 * j + 1] / 32768; }
       var src = ac.createBufferSource(); src.buffer = buf; src.connect(dest);
-      var now = ac.currentTime; if (t0 < now + 0.05) t0 = now + 0.2;
+      var now = ac.currentTime; if (t0 < now + 0.03) t0 = now + 0.12;
       src.start(t0); t0 += buf.duration;
      }
      (function pull() {
       if (stopped) return;
-      call(ID, CTX, 'tabCapture.read', [info.key]).then(function (b64) { if (stopped) return; if (b64) try { play(b64); } catch (e) { console.error('[Plume tabCapture]', e); } setTimeout(pull, 120); }, end);
+      call(ID, CTX, 'tabCapture.read', [info.key]).then(function (b64) { if (stopped) return; if (b64) try { play(b64); } catch (e) { console.error('[Plume tabCapture]', e); } setTimeout(pull, 60); }, end);
      })();
      addEventListener('pagehide', end);
      fire(ID, 'tabCapture.onStatusChanged', [{ tabId: info.tabId, status: 'active', fullscreen: false }]);
@@ -314,7 +338,7 @@ var __plx = (function(){
    }
    // getUserMedia({ audio: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId } } }) avec un identifiant de getMediaStreamId
    var md = navigator.mediaDevices;
-   if (CTX !== 'content' && md && md.getUserMedia && !md.__plumeTab) {
+   if (CTX !== 'content' && CTX !== 'userscript' && md && md.getUserMedia && !md.__plumeTab) {
     var gum = md.getUserMedia.bind(md);
     try { Object.defineProperty(md, '__plumeTab', { value: true }); } catch (e) {}
     md.getUserMedia = function (c) {
@@ -347,8 +371,10 @@ var __plx = (function(){
     // sendMessage([idExtension], message, [options], [rappel]) : un premier argument chaîne n'est un identifiant que s'il en a la forme
     // (32 lettres a→p) ou vaut celui de l'extension ; un autre identifiant vise une autre extension (runtime.onMessageExternal)
     sendMessage: function () { var a = plain(arguments), to = null; if (a.length > 1 && typeof a[0] === 'string' && (a[0] === ID || /^[a-p]{32}$/.test(a[0]))) { to = a.shift(); if (to === ID) to = null; }
-     return wrap(call(ID, CTX, 'runtime.sendMessage', to ? [a[0] === undefined ? null : a[0], to] : [a[0] === undefined ? null : a[0]]), arguments); },
-    connect: function () { var a = plain(arguments), info = a.find ? a.find(function (x) { return x && typeof x === 'object'; }) : null; var id = CTX + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2); var p = makePort(ID, CTX, id, info && info.name, undefined); call(ID, CTX, 'port.open', [id, info && info.name || '', null]); return p; },
+     var m0 = a[0] === undefined ? null : a[0];
+     // Depuis un script utilisateur (userScripts) : 3e argument vrai → runtime.onUserScriptMessage
+     return wrap(call(ID, CTX, 'runtime.sendMessage', CTX === 'userscript' ? [m0, to, true] : to ? [m0, to] : [m0]), arguments); },
+    connect: function () { var a = plain(arguments), info = a.find ? a.find(function (x) { return x && typeof x === 'object'; }) : null; var id = CTX + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2); var p = makePort(ID, CTX, id, info && info.name, undefined); call(ID, CTX, 'port.open', CTX === 'userscript' ? [id, info && info.name || '', null, null, null, true] : [id, info && info.name || '', null]); return p; },
     onMessage: ev('runtime.onMessage'), onConnect: ev('runtime.onConnect'), onInstalled: ev('runtime.onInstalled'), onStartup: ev('runtime.onStartup'),
     onSuspend: ev('runtime.onSuspend'), onSuspendCanceled: ev('runtime.onSuspendCanceled'), onUpdateAvailable: ev('runtime.onUpdateAvailable'), onMessageExternal: ev('runtime.onMessageExternal'), onConnectExternal: ev('runtime.onConnectExternal'),
     openOptionsPage: op('runtime.options'), getPlatformInfo: res({ os: 'win', arch: 'x86-64', nacl_arch: 'x86-64' }), setUninstallURL: res(undefined),
@@ -422,6 +448,7 @@ var __plx = (function(){
     onFocus: ev('sidebarAction.onFocus'), onBlur: ev('sidebarAction.onBlur') },
    identity: { getRedirectURL: function (p) { return 'https://' + ID + '.chromiumapp.org/' + (p || ''); }, launchWebAuthFlow: function () { return wrap(P.reject(new Error('Connexion par extension non prise en charge')), arguments); }, getAuthToken: function () { return wrap(P.reject(new Error('Non pris en charge')), arguments); } }
   };
+  /*__PLX_MORE__*/
   // ───── Réseau et système (voir ExtensionNet.cs) : chrome.proxy et chrome.privacy reliés au moteur, webRequest.onAuthRequired
   // (identifiants des proxys des VPN), notifications de Plume, permissions gardées, management.getSelf complet.
   (function () {
@@ -529,7 +556,7 @@ var __plx = (function(){
   // (uBlock Origin croyait avoir l'API publicSuffix de Firefox et recevait des promesses au lieu de noms de domaine)
   var CHROME_NS = /^(accessibilityFeatures|audio|bookmarks|browsingData|certificateProvider|contentSettings|debugger|declarativeContent|desktopCapture|devtools|documentScan|enterprise|events|extensionTypes|fileBrowserHandler|fileSystemProvider|fontSettings|gcm|history|input|instanceID|loginState|omnibox|pageCapture|platformKeys|power|printerProvider|printing|printingMetrics|processes|proxy|readingList|search|sessions|system|systemLog|tabGroups|topSites|tts|ttsEngine|types|vpnProvider|wallpaper|webAuthenticationProxy|app|csi|loadTimes)$/;
   try { Object.defineProperty(api.extension, 'lastError', { get: function () { return api.runtime.lastError; }, enumerable: true }); } catch (e) {}
-  var full = new Proxy(api, { get: function (t, k) { if (k in t) return t[k]; if (probe(k) || typeof k !== 'string' || !CHROME_NS.test(k)) return undefined; return stub(k); } });
+  var full = new Proxy(api, { get: function (t, k) { if (k in t) return t[k]; if (probe(k) || typeof k !== 'string' || !nsOk(k)) return undefined; return stub(k); } });
   // Service worker lu comme un script de page : importScripts, self.clients, skipWaiting…
   if (CTX === 'bg') {
    var swBase = OPT && OPT.sw ? new URL(OPT.sw, BASE).href : location.href;

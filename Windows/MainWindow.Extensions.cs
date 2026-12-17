@@ -22,6 +22,8 @@ public partial class MainWindow
     internal void ExtSelect(BrowserTab t) => Select(t);
     internal void ExtClose(BrowserTab t) => CloseTab(t);
     internal Task<BrowserTab> ExtCreateTab(string? url, bool active) => NewTab(url ?? SpeedDialUrl(), activate: active);
+    internal void ExtMoveTab(BrowserTab t, int index) => MoveTab(t, Math.Clamp(index, 0, Math.Max(0, _tabs.Count - 1)));
+    internal DownloadManager ExtDownloads => _downloads;
 
     /// <summary>Appelé une fois la fenêtre prête : pages d'arrière-plan des extensions et bouton de la barre.</summary>
     void InitExtensions()
@@ -67,8 +69,10 @@ public partial class MainWindow
         {
             var e = ext;
             var badge = ExtensionHost.Badge(e.Id);
-            var item = new MenuItem { Header = e.Name + (badge != "" ? $"   [{badge}]" : ""), ToolTip = e.Support };
-            if (e.IconPath != null)
+            var item = new MenuItem { Header = e.Name + (badge != "" ? $"   [{badge}]" : ""), ToolTip = e.Support, IsEnabled = ExtensionHost.ActionEnabled(e.Id) };
+            // Icône posée par l'extension (action.setIcon), sinon celle du manifeste
+            if (ExtensionHost.ActionIcon(e.Id) is { } custom) item.Icon = new Image { Source = custom, Width = 16, Height = 16 };
+            else if (e.IconPath != null)
             {
                 try { item.Icon = new Image { Source = Ui.LoadImageUnlocked(e.IconPath), Width = 16, Height = 16 }; } catch { }
             }

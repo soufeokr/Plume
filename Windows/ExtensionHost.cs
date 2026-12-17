@@ -253,7 +253,16 @@ public static class ExtensionHost
     static ChromiumWebBrowser CreateExtensionBrowser(ChromeExtension ext, string ctx, string url)
     {
         var b = new ChromiumWebBrowser();
-        b.RequestHandler = new PlumeRequestHandler();
+        b.RequestHandler = new PlumeRequestHandler
+        {
+            // Page plantée : ses écouteurs webRequest ne répondraient plus (chaque requête attendrait) ; l'arrière-plan repart
+            Crashed = () =>
+            {
+                WebRequest.Drop(b);
+                ChromeExtensions.Log($"[{ext.Id} {ctx}] processus de la page arrêté");
+                if (ctx == "bg") Engine.OnUi(() => { try { if (!b.IsDisposed) b.Reload(); } catch { } });
+            },
+        };
         b.DownloadHandler = Engine.Downloads;
         // Erreurs des pages d'extension dans le journal (pour comprendre ce qui manque à une extension)
         var logged = 0;
@@ -500,7 +509,7 @@ public static class ExtensionHost
         }
         if (message is not string text || !text.Contains(Token)) return;
         // Réponse de webRequest bloquant : appliquée tout de suite, sans attendre le fil de l'interface (la requête attend)
-        if (ownerExt != null && WebRequest.TryReply(source, text)) return;
+        if (WebRequest.TryReply(source, text)) return;
         // Adresse réelle du cadre qui parle, lue tout de suite (le cadre peut disparaître) : elle décide des droits
         string frameUrl = "";
         bool isMain = true;
@@ -557,7 +566,13 @@ public static class ExtensionHost
         // chrome.contextMenus : voir ExtensionMenus (ExtensionFrames.cs)
         if (op.StartsWith("menus.", StringComparison.Ordinal)) { ExtensionMenus.Handle(ext, op, args, Ok, Err); return; }
         // chrome.webRequest : voir WebRequest.cs
-        if (op.StartsWith("webRequest.", StringComparison.Ordinal)) { WebRequest.Handle(ext, source, op, args, Ok, Err); return; }
+        if (op.StartsWith("webRequest.", StringComparison.Ordinal))
+        {
+            // Les décisions sont envoyées au cadre principal de la page qui écoute : pas d'écouteur depuis une iframe
+            if (!isMain && isoContext == 0) { Err("webRequest : non disponible depuis un cadre."); return; }
+            WebRequest.Handle(ext, source, op, args, Ok, Err);
+            return;
+        }
 
         switch (op)
         {

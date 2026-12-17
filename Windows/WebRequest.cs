@@ -96,7 +96,8 @@ public static class WebRequest
         err("Opération inconnue.");
     }
 
-    static void Drop(ChromiumWebBrowser owner)
+    /// <summary>Page de l'extension fermée ou plantée : ses écouteurs disparaissent.</summary>
+    internal static void Drop(ChromiumWebBrowser owner)
     {
         lock (Gate) _all = _all.Where(x => x.Owner != owner).ToArray();
     }

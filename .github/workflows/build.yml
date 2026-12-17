@@ -18,6 +18,11 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Banc de test : clés des extensions à tester (séparées par des virgules ; vide = toutes)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -138,11 +143,16 @@ jobs:
 
       - name: Banc de test
         shell: pwsh
+        env:
+          ONLY: ${{ inputs.only }}
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
           $exe = (Resolve-Path plume/Plume.exe).Path
+          $args2 = @('--selftest', (Resolve-Path out).Path, '--parallel', '3', '--timeout-min', '24')
+          # Seulement quelques extensions (entrée « only » du workflow_dispatch)
+          if ($env:ONLY -match '^[A-Za-z0-9_,-]+$') { $args2 += @('--only', $env:ONLY) }
           # Plume est une application fenêtrée : on attend sa fin explicitement (délai global borné)
-          $p = Start-Process -FilePath $exe -ArgumentList @('--selftest', (Resolve-Path out).Path, '--parallel', '3', '--timeout-min', '24') -PassThru
+          $p = Start-Process -FilePath $exe -ArgumentList $args2 -PassThru
           if (-not $p.WaitForExit(28 * 60 * 1000)) { Write-Warning "Banc de test arrêté (délai dépassé)"; $p.Kill($true) }
           Get-Process Plume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           if (Test-Path out/summary.md) { Get-Content out/summary.md -Encoding utf8 | Out-String | Write-Output; Get-Content out/summary.md -Encoding utf8 -Raw | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY }
@@ -150,6 +160,8 @@ jobs:
           if (Test-Path out/selftest.log) { Get-Content out/selftest.log -Encoding utf8 }
           # Rapport complet aussi dans le journal du job (lisible sans télécharger l'artefact)
           if (Test-Path out/report.json) { Write-Output "===== report.json ====="; Get-Content out/report.json -Encoding utf8 }
+          # Banc restreint : journaux d'extension complets dans le journal du job (diagnostic sans artefact)
+          if ($env:ONLY) { Get-ChildItem out -Directory | ForEach-Object { $l = Join-Path $_.FullName 'ext-install.log'; if (Test-Path $l) { Write-Output "===== $($_.Name)/ext-install.log ====="; Get-Content $l -Encoding utf8 -Tail 3000 } } }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

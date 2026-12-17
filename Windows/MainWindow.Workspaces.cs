@@ -210,7 +210,7 @@ public partial class MainWindow
             while (i + 1 < _tabs.Count && opener.Island != 0 && _tabs[i + 1].Island == opener.Island) i++;
             index = i + 1;
         }
-        var popup = await NewTab(url, activate: !background, isPrivate: isPrivate, index: index);
+        var popup = await NewTab(url, activate: !background, isPrivate: isPrivate, index: index, opener: opener);
         if (App.Settings.TabIslands && _tabs.Contains(opener) && !opener.IsPinned && opener.IsPrivate == popup.IsPrivate)
         {
             if (opener.Island == 0) opener.Island = _nextIsland++;

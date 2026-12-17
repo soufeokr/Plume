@@ -23,6 +23,13 @@ public static partial class DeclarativeNetRequest
     public static bool IsRedirectTarget(string url) =>
         !InternalRedirects.IsEmpty && InternalRedirects.TryRemove(NoFragment(url), out var at) && Environment.TickCount64 - at < 15000;
 
+    /// <summary>Page d'extension visée par une redirection webRequest de la page principale : l'onglet la laissera s'ouvrir.</summary>
+    internal static void AllowRedirectTarget(string url)
+    {
+        if (InternalRedirects.Count > 100) InternalRedirects.Clear();
+        InternalRedirects[NoFragment(url)] = Environment.TickCount64;
+    }
+
     static string FrameKey(int browserId, IFrame frame) => browserId + ":" + frame.Identifier;
 
     /// <summary>

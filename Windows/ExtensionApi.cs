@@ -37,7 +37,39 @@ var __plx = (function(){
    catch (e) { delete pending[id]; ko(e); }
   });
  }
- function R(ext) { return reg[ext] || (reg[ext] = { ev: {}, ports: {}, ctx: 'content' }); }
+ // Envoi sans réponse attendue (réponses de webRequest bloquant : traitées par Plume sans passer par l'interface)
+ function raw(ext, ctx, op, args) {
+  if (!post) return;
+  try { post('{"p":"plx","t":"' + TOKEN + '","ext":' + stringify(String(ext)) + ',"ctx":' + stringify(String(ctx)) + ',"op":"' + op + '","a":' + stringify(args) + ',"cb":0}'); } catch (e) {}
+ }
+ function R(ext) { return reg[ext] || (reg[ext] = { ev: {}, ports: {}, wr: {}, wrs: {}, ctx: 'content' }); }
+ // chrome.webRequest : Plume envoie la requête (détails) avec la liste des écouteurs concernés ;
+ // phase de la requête = onBeforeRequest, puis onBeforeSendHeaders (en-têtes modifiables), puis onSendHeaders, en un seul aller-retour
+ function hcopy(a) { return Array.isArray(a) ? a.map(function (h) { return { name: h && h.name, value: h && h.value }; }) : []; }
+ function wrCall(f, d) { try { return f(d); } catch (e) { console.error('[Plume webRequest]', e); return null; } }
+ function wrDeliver(o) {
+  var r = R(o.ext), wr = r.wr, d = o.d || {}, out = null, i, v, f;
+  if (o.t === 'e') { var l = o.l || []; for (i = 0; i < l.length; i++) { f = wr[l[i]]; if (f) wrCall(f, Object.assign({}, d)); } return; }
+  var b = o.b || [];
+  for (i = 0; i < b.length && !out; i++) {
+   f = wr[b[i]]; if (!f) continue;
+   v = wrCall(f, Object.assign({}, d));
+   if (v && typeof v === 'object') { if (v.cancel === true) out = { cancel: true }; else if (typeof v.redirectUrl === 'string' && v.redirectUrl) out = { redirectUrl: v.redirectUrl }; }
+  }
+  if (!out) {
+   var h = o.h || [], changed = false, s = o.s || [], n = o.n || [];
+   for (i = 0; i < s.length && !out; i++) {
+    f = wr[s[i]]; if (!f) continue;
+    v = wrCall(f, Object.assign({}, d, { requestHeaders: hcopy(h) }));
+    if (v && typeof v === 'object') { if (v.cancel === true) out = { cancel: true }; else if (Array.isArray(v.requestHeaders)) { h = v.requestHeaders; changed = true; } }
+   }
+   if (!out) {
+    for (i = 0; i < n.length; i++) { f = wr[n[i]]; if (f) wrCall(f, Object.assign({}, d, { requestHeaders: hcopy(h) })); }
+    if (changed) out = { requestHeaders: hcopy(h) };
+   }
+  }
+  if (o.id) raw(o.ext, r.ctx, 'wr.r', [o.id, out]);
+ }
  function fire(ext, name, args) {
   var l = (R(ext).ev[name] || []).slice();
   for (var i = 0; i < l.length; i++) { try { l[i].apply(null, args); } catch (e) { console.error('[Plume extension]', e); } }
@@ -55,6 +87,12 @@ var __plx = (function(){
   return { addListener: function (f) { if (l().indexOf(f) < 0) l().push(f); }, removeListener: function (f) { var a = l(), i = a.indexOf(f); if (i >= 0) a.splice(i, 1); },
    hasListener: function (f) { return l().indexOf(f) >= 0; }, hasListeners: function () { return l().length > 0; },
    addRules: function () {}, removeRules: function () {}, getRules: function (a, cb) { if (typeof cb === 'function') cb([]); } };
+ }
+ // Écouteurs de chrome.storage.onChanged : Plume n'envoie les changements (parfois volumineux) qu'aux parties qui écoutent
+ function evtWatched(ext, name) {
+  var e = evt(ext, name), add = e.addListener, r = R(ext);
+  e.addListener = function (f) { add(f); if (!r.sw) { r.sw = 1; call(ext, r.ctx, 'storage.watch', []).catch(function () {}); } };
+  return e;
  }
  function deliver(o) {
   try {
@@ -91,6 +129,7 @@ var __plx = (function(){
    if (o.k === 'port.close') { var pc = r.ports[o.port]; if (pc) { delete r.ports[o.port]; pc._closed = true;
     if (o.error && r.le) r.le(o.error, function () { fire(o.ext, 'port.' + o.port + '.close', [pc]); }); else fire(o.ext, 'port.' + o.port + '.close', [pc]); } return; }
    if (o.k === 'event') { fire(o.ext, o.name, o.args || []); return; }
+   if (o.k === 'wr') { wrDeliver(o); return; }
   } catch (e) { console.error('[Plume extension]', e); }
  }
  // Un seul répartiteur par page (nom secret, sans le jeton) ; un second exemplaire de l'API (scripting.executeScript)
@@ -102,7 +141,9 @@ var __plx = (function(){
   Object.defineProperty(window, DNAME, { value: function (s) {
    var o = typeof s === 'string' ? parse(s) : s;
    if (o && o.k === '__reg') { if (o.t === TOKEN && typeof o.fn === 'function') extra.push(o.fn); return; }
-   deliver(o); for (var i = 0; i < extra.length; i++) { try { extra[i](o); } catch (e) {} }
+   // Lot d'évènements (webRequest) : livrés dans l'ordre
+   var list = Array.isArray(o) ? o : [o];
+   for (var j = 0; j < list.length; j++) { deliver(list[j]); for (var i = 0; i < extra.length; i++) { try { extra[i](list[j]); } catch (e) {} } }
   }, enumerable: false, configurable: false, writable: false });
  }
 
@@ -129,25 +170,32 @@ var __plx = (function(){
   function probe(k) { return typeof k === 'symbol' || k === 'then' || k === 'default' || k === '__esModule' || k === 'toJSON' || k === 'constructor' || k === 'prototype'; }
   function stub(path) {
    return new Proxy(function () {}, {
-    get: function (t, k) { if (probe(k)) return undefined; if (/^on[A-Z]/.test(k)) return ev(path + '.' + k); return stub(path + '.' + k); },
+    // Lue comme un nombre ou un texte (constante inconnue : « X.MAX - 1 », `${X}`) : NaN ou '' plutôt qu'une erreur
+    get: function (t, k) { if (k === Symbol.toPrimitive) return function (hint) { return hint === 'number' ? NaN : ''; };
+     if (probe(k)) return undefined; if (/^on[A-Z]/.test(k)) return ev(path + '.' + k); return stub(path + '.' + k); },
     apply: function (t, self, args) { var cb = last(args); if (cb) setTimeout(function () { cb(); }, 0); return P.resolve(); }
    });
   }
   function area(n) {
    var a = { get: op('storage.get', function (x) { return [n, x.length ? x[0] : null]; }), set: op('storage.set', function (x) { return [n, x[0] || {}]; }),
     remove: op('storage.remove', function (x) { return [n, x[0]]; }), clear: op('storage.clear', function () { return [n]; }),
-    getBytesInUse: res(0), setAccessLevel: res(undefined), onChanged: ev('storage.' + n + '.onChanged'),
-    QUOTA_BYTES: 10485760 };
+    getBytesInUse: op('storage.bytes', function (x) { return [n, x.length ? x[0] : null]; }), setAccessLevel: res(undefined), onChanged: evtWatched(ID, 'storage.' + n + '.onChanged'),
+    QUOTA_BYTES: n === 'sync' ? 102400 : 10485760 };
+   if (n === 'sync') { a.QUOTA_BYTES_PER_ITEM = 8192; a.MAX_ITEMS = 512; a.MAX_WRITE_OPERATIONS_PER_HOUR = 1800; a.MAX_WRITE_OPERATIONS_PER_MINUTE = 120; a.MAX_SUSTAINED_WRITE_OPERATIONS_PER_MINUTE = 1000000; }
    return a;
   }
   var url = function (p) { return BASE + String(p || '').replace(/^\//, ''); };
   // tabs.sendMessage(tabId, message, [{ frameId, documentId }], [rappel])
   var tabMsg = function () { var a = plain(arguments), o = a[2] && typeof a[2] === 'object' ? a[2] : {}; return wrap(call(ID, CTX, 'tabs.sendMessage', [a[0], a[1] === undefined ? null : a[1], typeof o.frameId === 'number' ? o.frameId : null, typeof o.documentId === 'string' ? o.documentId : null]), arguments); };
   var exec = function () { var a = plain(arguments), d = a[0] || {}; return wrap(call(ID, CTX, 'scripting.exec', [d.target && d.target.tabId, d.func ? String(d.func) : null, d.args || [], d.files || [], !!(d.target && d.target.allFrames), d.world === 'MAIN' ? 'MAIN' : 'ISOLATED']), arguments); };
-  var exec2 = function () { var a = plain(arguments), id = typeof a[0] === 'number' ? a[0] : null, d = (id === null ? a[0] : a[1]) || {}; return wrap(call(ID, CTX, 'scripting.exec', [id, d.code ? '()=>{' + d.code + '\n}' : null, [], d.file ? [d.file] : [], !!d.allFrames]).then(function (x) { return (x || []).map(function (y) { return y.result; }); }), arguments); };
+  // tabs.executeScript (MV2) : code ou fichier, dans le monde isolé de l'extension, cadre choisi (frameId) ou tous (allFrames) ;
+  // renvoie la valeur de la dernière expression de chaque cadre, comme Chrome
+  function tdet(a) { var id = typeof a[0] === 'number' ? a[0] : null, d = (id === null ? a[0] : a[1]) || {}; return [id, d]; }
+  var exec2 = function () { var t = tdet(plain(arguments)), d = t[1]; return wrap(call(ID, CTX, 'tabs.exec', [t[0], d.code != null ? String(d.code) : null, d.file ? String(d.file) : null, !!d.allFrames, typeof d.frameId === 'number' ? d.frameId : null, d.runAt || 'document_idle', !!d.matchAboutBlank]), arguments); };
   var css = function () { var a = plain(arguments), d = a[0] || {}; return wrap(call(ID, CTX, 'scripting.css', [d.target && d.target.tabId, d.css || null, d.files || []]), arguments); };
   var uncss = function () { var a = plain(arguments), d = a[0] || {}; return wrap(call(ID, CTX, 'scripting.uncss', [d.target && d.target.tabId, d.css || null, d.files || []]), arguments); };
-  var uncss2 = function () { var a = plain(arguments), id = typeof a[0] === 'number' ? a[0] : null, d = (id === null ? a[0] : a[1]) || {}; return wrap(call(ID, CTX, 'scripting.uncss', [id, d.code || null, d.file ? [d.file] : []]), arguments); };
+  function cssOp(remove) { return function () { var t = tdet(plain(arguments)), d = t[1]; return wrap(call(ID, CTX, 'tabs.css', [t[0], d.code != null ? String(d.code) : null, d.file ? String(d.file) : null, !!d.allFrames, typeof d.frameId === 'number' ? d.frameId : null, remove, !!d.matchAboutBlank]).then(function () {}), arguments); }; }
+  var uncss2 = cssOp(true);
   // chrome.declarativeNetRequest : règles réseau appliquées par Plume aux onglets (voir DeclarativeNetRequest.cs)
   function dnrOp(name) { return op('dnr.' + name, function (x) { return [x.length && x[0] != null ? x[0] : null]; }); }
   var dnr = {
@@ -169,11 +217,56 @@ var __plx = (function(){
    HeaderOperation: { APPEND: 'append', SET: 'set', REMOVE: 'remove' },
    UnsupportedRegexReason: { SYNTAX_ERROR: 'syntaxError', MEMORY_LIMIT_EXCEEDED: 'memoryLimitExceeded' }
   };
-  var css2 = function () { var a = plain(arguments), id = typeof a[0] === 'number' ? a[0] : null, d = (id === null ? a[0] : a[1]) || {}; return wrap(call(ID, CTX, 'scripting.css', [id, d.code || null, d.file ? [d.file] : []]), arguments); };
+  var css2 = cssOp(false);
+  // chrome.contextMenus : entrées ajoutées au menu clic droit des pages par Plume ; un clic arrive par contextMenus.onClicked
+  var menuClicks = {}, menuHooked = false, menuSeq = 0;
+  function menuHook() { if (menuHooked) return; menuHooked = true; ev('contextMenus.onClicked').addListener(function (info, tab) { var f = menuClicks[info && info.menuItemId]; if (typeof f === 'function') { try { f(info, tab); } catch (e) { console.error('[Plume extension]', e); } } }); }
+  function menuProps(p) { var o = {}; ['id', 'title', 'type', 'contexts', 'documentUrlPatterns', 'targetUrlPatterns', 'parentId', 'enabled', 'visible', 'checked'].forEach(function (k) { if (p && p[k] !== undefined) o[k] = p[k]; }); return o; }
+  function menuDone(p, cb) { p.then(function () { if (typeof cb === 'function') cb(); }, function (e) { api.runtime.lastError = { message: String(e && e.message || e) }; try { if (typeof cb === 'function') cb(); } finally { api.runtime.lastError = undefined; } }); }
+  var contextMenus = {
+   create: function (p, cb) { p = p || {}; var id = p.id != null ? p.id : ++menuSeq; if (typeof p.onclick === 'function') { menuClicks[id] = p.onclick; menuHook(); } var o = menuProps(p); o.id = id; menuDone(call(ID, CTX, 'menus.create', [o]), cb); return id; },
+   update: function (id, p) { if (p && typeof p.onclick === 'function') { menuClicks[id] = p.onclick; menuHook(); } return wrap(call(ID, CTX, 'menus.update', [id, menuProps(p)]), arguments); },
+   remove: function (id) { delete menuClicks[id]; return wrap(call(ID, CTX, 'menus.remove', [id]), arguments); },
+   removeAll: function () { menuClicks = {}; return wrap(call(ID, CTX, 'menus.removeAll', []), arguments); },
+   onClicked: ev('contextMenus.onClicked'), ACTION_MENU_TOP_LEVEL_LIMIT: 6,
+   ContextType: { ALL: 'all', PAGE: 'page', FRAME: 'frame', SELECTION: 'selection', LINK: 'link', EDITABLE: 'editable', IMAGE: 'image', VIDEO: 'video', AUDIO: 'audio', LAUNCHER: 'launcher', BROWSER_ACTION: 'browser_action', PAGE_ACTION: 'page_action', ACTION: 'action' },
+   ItemType: { NORMAL: 'normal', CHECKBOX: 'checkbox', RADIO: 'radio', SEPARATOR: 'separator' }
+  };
+  // chrome.webRequest : écouteurs inscrits chez Plume avec leur filtre (adresses, types, onglet) ; les requêtes des onglets
+  // leur parviennent depuis le moteur réseau, et les réponses bloquantes (annuler, rediriger, en-têtes) y sont appliquées
+  var wrSeq = 0, wrPre = CTX + '-' + Math.random().toString(36).slice(2, 8) + '-';
+  function wrEv(name) {
+   var list = [];
+   function find(f) { for (var i = 0; i < list.length; i++) if (list[i].f === f) return i; return -1; }
+   return {
+    addListener: function (f, filter, spec) {
+     if (typeof f !== 'function' || find(f) >= 0) return;
+     var lid = wrPre + (++wrSeq); list.push({ f: f, lid: lid }); r.wr[lid] = f; r.wrs[lid] = Array.isArray(spec) ? spec.slice() : [];
+     call(ID, CTX, 'webRequest.add', [name, lid, filter && typeof filter === 'object' ? filter : {}, Array.isArray(spec) ? spec : []]).catch(function (e) { console.warn('[Plume webRequest]', e && e.message || e); });
+    },
+    removeListener: function (f) { var i = find(f); if (i < 0) return; var lid = list[i].lid; list.splice(i, 1); delete r.wr[lid]; delete r.wrs[lid]; call(ID, CTX, 'webRequest.remove', [lid]).catch(function () {}); },
+    hasListener: function (f) { return find(f) >= 0; }, hasListeners: function () { return list.length > 0; },
+    addRules: function () {}, removeRules: function () {}, getRules: function (a, cb) { if (typeof cb === 'function') cb([]); }
+   };
+  }
+  function opts(names) { var o = {}; names.forEach(function (n) { o[n.replace(/[A-Z]/g, function (c) { return '_' + c; }).toUpperCase()] = n; }); return o; }
+  var webRequest = {
+   onBeforeRequest: wrEv('onBeforeRequest'), onBeforeSendHeaders: wrEv('onBeforeSendHeaders'), onSendHeaders: wrEv('onSendHeaders'),
+   onHeadersReceived: wrEv('onHeadersReceived'), onAuthRequired: wrEv('onAuthRequired'), onResponseStarted: wrEv('onResponseStarted'),
+   onBeforeRedirect: wrEv('onBeforeRedirect'), onCompleted: wrEv('onCompleted'), onErrorOccurred: wrEv('onErrorOccurred'), onActionIgnored: ev('webRequest.onActionIgnored'),
+   // Plume n'a pas de cache de décisions : rien à vider
+   handlerBehaviorChanged: res(undefined),
+   MAX_HANDLER_BEHAVIOR_CHANGED_CALLS_PER_10_MINUTES: 20,
+   ResourceType: { MAIN_FRAME: 'main_frame', SUB_FRAME: 'sub_frame', STYLESHEET: 'stylesheet', SCRIPT: 'script', IMAGE: 'image', FONT: 'font', OBJECT: 'object', XMLHTTPREQUEST: 'xmlhttprequest', PING: 'ping', CSP_REPORT: 'csp_report', MEDIA: 'media', WEBSOCKET: 'websocket', WEBBUNDLE: 'webbundle', OTHER: 'other' },
+   OnBeforeRequestOptions: opts(['blocking', 'requestBody', 'extraHeaders']), OnBeforeSendHeadersOptions: opts(['requestHeaders', 'blocking', 'extraHeaders']),
+   OnSendHeadersOptions: opts(['requestHeaders', 'extraHeaders']), OnHeadersReceivedOptions: opts(['blocking', 'responseHeaders', 'extraHeaders']),
+   OnAuthRequiredOptions: opts(['responseHeaders', 'blocking', 'asyncBlocking', 'extraHeaders']), OnResponseStartedOptions: opts(['responseHeaders', 'extraHeaders']),
+   OnBeforeRedirectOptions: opts(['responseHeaders', 'extraHeaders']), OnCompletedOptions: opts(['responseHeaders', 'extraHeaders']), OnErrorOccurredOptions: opts(['extraHeaders'])
+  };
   var action = { setBadgeText: op('action.set', function (x) { return ['badge', x[0] || {}]; }), setBadgeBackgroundColor: op('action.set', function (x) { return ['color', x[0] || {}]; }),
    setBadgeTextColor: res(undefined), setTitle: op('action.set', function (x) { return ['title', x[0] || {}]; }), setIcon: res(undefined),
-   getBadgeText: op('action.get', function () { return ['badge']; }), getTitle: op('action.get', function () { return ['title']; }),
-   setPopup: op('action.set', function (x) { return ['popup', x[0] || {}]; }), getPopup: op('action.get', function () { return ['popup']; }),
+   getBadgeText: op('action.get', function (x) { return ['badge', x[0] || {}]; }), getTitle: op('action.get', function (x) { return ['title', x[0] || {}]; }),
+   setPopup: op('action.set', function (x) { return ['popup', x[0] || {}]; }), getPopup: op('action.get', function (x) { return ['popup', x[0] || {}]; }),
    enable: res(undefined), disable: res(undefined), openPopup: op('action.open'), getUserSettings: res({ isOnToolbar: true }), onClicked: ev('action.onClicked') };
   var alarms = {}, alarmEv = ev('alarms.onAlarm');
   // chrome.idle : activité réelle de l'utilisateur (dernière saisie clavier/souris, lue par Plume)
@@ -261,7 +354,7 @@ var __plx = (function(){
     openOptionsPage: op('runtime.options'), getPlatformInfo: res({ os: 'win', arch: 'x86-64', nacl_arch: 'x86-64' }), setUninstallURL: res(undefined),
     reload: op('runtime.reload'), requestUpdateCheck: res(['no_update']), getContexts: res([]), lastError: undefined,
     getBackgroundPage: res(function () { return CTX === 'bg' ? window : null; }), sendNativeMessage: function () { return wrap(P.reject(new Error('Messages natifs non pris en charge')), arguments); } },
-   storage: { local: area('local'), sync: area('sync'), session: area('session'), managed: { get: res({}), onChanged: ev('storage.managed.onChanged') }, onChanged: ev('storage.onChanged') },
+   storage: { local: area('local'), sync: area('sync'), session: area('session'), managed: { get: res({}), getBytesInUse: res(0), onChanged: ev('storage.managed.onChanged') }, onChanged: evtWatched(ID, 'storage.onChanged') },
    i18n: { getMessage: function (k, s) { var m = MSGS[k] || MSGS[String(k).toLowerCase()] || ''; if (s != null) [].concat(s).forEach(function (v, i) { m = m.split('$' + (i + 1)).join(v); }); return m; },
     getUILanguage: function () { return navigator.language; }, getAcceptLanguages: res([navigator.language]), detectLanguage: res({ isReliable: false, languages: [] }) },
    tabs: { query: op('tabs.query', function (x) { return [x[0] || {}]; }), get: op('tabs.get'),
@@ -269,7 +362,11 @@ var __plx = (function(){
     getCurrent: function () { return wrap(call(ID, CTX, 'tabs.current', []).then(function (v) { return v == null ? undefined : v; }), arguments); }, create: op('tabs.create', function (x) { return [x[0] || {}]; }),
     update: op('tabs.update', function (x) { return typeof x[0] === 'number' ? [x[0], x[1] || {}] : [null, x[0] || {}]; }), remove: op('tabs.remove'), reload: op('tabs.reload'),
     sendMessage: tabMsg, connect: function (tabId, info) { var id = CTX + '-' + Date.now().toString(36) + Math.random().toString(36).slice(2); var p = makePort(ID, CTX, id, info && info.name, undefined); call(ID, CTX, 'port.open', [id, info && info.name || '', tabId, info && typeof info.frameId === 'number' ? info.frameId : null, info && typeof info.documentId === 'string' ? info.documentId : null]); return p; },
-    executeScript: exec2, insertCSS: css2, removeCSS: uncss2, captureVisibleTab: res(''), detectLanguage: res('und'), setZoom: res(undefined), getZoom: res(1),
+    executeScript: exec2, insertCSS: css2, removeCSS: uncss2,
+    // Anciennes API MV2 des onglets
+    getSelected: function () { return wrap(call(ID, CTX, 'tabs.query', [{ active: true }]).then(function (t) { return t && t[0]; }), arguments); },
+    getAllInWindow: function () { return wrap(call(ID, CTX, 'tabs.query', [{}]), arguments); },
+    sendRequest: function () { return tabMsg.apply(null, arguments); }, captureVisibleTab: res(''), detectLanguage: res('und'), setZoom: res(undefined), getZoom: res(1),
     onUpdated: ev('tabs.onUpdated'), onActivated: ev('tabs.onActivated'), onRemoved: ev('tabs.onRemoved'), onCreated: ev('tabs.onCreated'), onReplaced: ev('tabs.onReplaced'), onHighlighted: ev('tabs.onHighlighted'),
     TAB_ID_NONE: -1 },
    windows: { getCurrent: res({ id: 1, focused: true, type: 'normal', state: 'normal' }), getLastFocused: res({ id: 1, focused: true, type: 'normal' }), getAll: res([{ id: 1, focused: true, type: 'normal' }]),
@@ -298,13 +395,19 @@ var __plx = (function(){
     clearAll: function (cb) { Object.keys(alarms).forEach(function (k) { clearTimeout(alarms[k].t); clearInterval(alarms[k].i); }); alarms = {}; if (cb) cb(true); return P.resolve(true); }, onAlarm: alarmEv },
    notifications: { create: function () { var a = plain(arguments), id = typeof a[0] === 'string' ? a.shift() : 'n' + Date.now(); var o = a[0] || {}; return wrap(call(ID, CTX, 'notify', [o.title || '', o.message || '']).then(function () { return id; }), arguments); },
     clear: res(true), update: res(true), getAll: res({}), onClicked: ev('notifications.onClicked'), onClosed: ev('notifications.onClosed'), onButtonClicked: ev('notifications.onButtonClicked') },
-   contextMenus: { create: function (p, cb) { if (typeof cb === 'function') setTimeout(cb, 0); return (p && p.id) || Date.now(); }, update: res(undefined), remove: res(undefined), removeAll: res(undefined), onClicked: ev('contextMenus.onClicked') },
+   contextMenus: contextMenus,
    permissions: { contains: res(true), request: res(true), remove: res(true), getAll: res({ permissions: (MAN.permissions || []).filter(function (x) { return x.indexOf('://') < 0; }), origins: ['<all_urls>'] }), onAdded: ev('permissions.onAdded'), onRemoved: ev('permissions.onRemoved') },
-   extension: { getURL: url, getBackgroundPage: function () { return CTX === 'bg' ? window : null; }, getViews: function () { return []; }, isAllowedIncognitoAccess: res(false), isAllowedFileSchemeAccess: res(false), inIncognitoContext: false, onRequest: ev('extension.onRequest'), sendRequest: function () {} },
+   extension: { getURL: url, getBackgroundPage: function () { return CTX === 'bg' ? window : null; }, getViews: function (o) { var t = o && o.type; return (CTX === 'bg' && (!t || t === 'background')) || (CTX === 'popup' && (!t || t === 'popup')) || (CTX === 'page' && (!t || t === 'tab')) ? [window] : []; }, isAllowedIncognitoAccess: res(false), isAllowedFileSchemeAccess: res(false), inIncognitoContext: false,
+    // Anciennes API MV2 (sendRequest / onRequest) : par les messages de runtime
+    onRequest: ev('runtime.onMessage'), onRequestExternal: ev('runtime.onMessageExternal'), sendRequest: function () { return api.runtime.sendMessage.apply(null, arguments); },
+    connect: function () { return api.runtime.connect.apply(null, arguments); }, onConnect: ev('runtime.onConnect'),
+    setUpdateUrlData: function () {}, getExtensionTabs: function () { return []; } },
    management: { getSelf: res({ id: ID, name: MAN.name, version: MAN.version, enabled: true, installType: 'normal', type: 'extension' }), getAll: res([]), onEnabled: ev('management.onEnabled'), onDisabled: ev('management.onDisabled') },
    downloads: { download: op('downloads.download', function (x) { return [x[0] || {}]; }), search: res([]), onChanged: ev('downloads.onChanged'), onCreated: ev('downloads.onCreated') },
    cookies: { get: res(null), getAll: res([]), set: res(null), remove: res(null), getAllCookieStores: res([{ id: '0', tabIds: [] }]), onChanged: ev('cookies.onChanged') },
-   webNavigation: { getFrame: op('webNav.getFrame', function (x) { return [x[0] || {}]; }), getAllFrames: op('webNav.getAllFrames', function (x) { return [x[0] || {}]; }), onCommitted: ev('webNavigation.onCommitted'), onCompleted: ev('webNavigation.onCompleted'), onBeforeNavigate: ev('webNavigation.onBeforeNavigate'), onDOMContentLoaded: ev('webNavigation.onDOMContentLoaded'), onHistoryStateUpdated: ev('webNavigation.onHistoryStateUpdated'), onCreatedNavigationTarget: ev('webNavigation.onCreatedNavigationTarget') },
+   webRequest: [].concat(MAN.permissions || [], MAN.optional_permissions || []).indexOf('webRequest') >= 0 ? webRequest : undefined,
+   webNavigation: { getFrame: op('webNavigation.getFrame', function (x) { return [x[0] || {}]; }), getAllFrames: op('webNavigation.getAllFrames', function (x) { return [x[0] || {}]; }),
+    onErrorOccurred: ev('webNavigation.onErrorOccurred'), onReferenceFragmentUpdated: ev('webNavigation.onReferenceFragmentUpdated'), onTabReplaced: ev('webNavigation.onTabReplaced'), onCommitted: ev('webNavigation.onCommitted'), onCompleted: ev('webNavigation.onCompleted'), onBeforeNavigate: ev('webNavigation.onBeforeNavigate'), onDOMContentLoaded: ev('webNavigation.onDOMContentLoaded'), onHistoryStateUpdated: ev('webNavigation.onHistoryStateUpdated'), onCreatedNavigationTarget: ev('webNavigation.onCreatedNavigationTarget') },
    commands: { getAll: res([]), onCommand: ev('commands.onCommand') },
    offscreen: { createDocument: function (o) { return wrap(call(ID, CTX, 'offscreen.create', [String((o && o.url) || '')]), arguments); }, closeDocument: function () { return wrap(call(ID, CTX, 'offscreen.close', []), arguments); },
     hasDocument: function () { return wrap(call(ID, CTX, 'offscreen.has', []), arguments); },
@@ -344,57 +447,29 @@ var __plx = (function(){
     services: group('privacy.services.', ['alternateErrorPagesEnabled', 'autofillEnabled', 'autofillAddressEnabled', 'autofillCreditCardEnabled', 'passwordSavingEnabled', 'safeBrowsingEnabled', 'safeBrowsingExtendedReportingEnabled', 'searchSuggestEnabled', 'spellingServiceEnabled', 'translationServiceEnabled']),
     websites: group('privacy.websites.', ['thirdPartyCookiesAllowed', 'hyperlinkAuditingEnabled', 'referrersEnabled', 'doNotTrackEnabled', 'protectedContentEnabled', 'topicsEnabled', 'fledgeEnabled', 'adMeasurementEnabled', 'relatedWebsiteSetsEnabled']),
     IPHandlingPolicy: { DEFAULT: 'default', DEFAULT_PUBLIC_AND_PRIVATE_INTERFACES: 'default_public_and_private_interfaces', DEFAULT_PUBLIC_INTERFACE_ONLY: 'default_public_interface_only', DISABLE_NON_PROXIED_UDP: 'disable_non_proxied_udp' } };
-   // webRequest.onAuthRequired : Plume transmet les demandes d'identifiants du moteur (sites et proxys) à l'arrière-plan
-   var authL = [];
-   function authSync() { call(ID, CTX, 'net.auth.listen', [authL.length > 0, authL.reduce(function (u, x) { return u.concat(x.urls); }, [])]).catch(function () {}); }
-   var onAuth = {
-    addListener: function (f, filter, spec) {
-     if (typeof f !== 'function' || onAuth.hasListener(f)) return;
-     authL.push({ f: f, urls: filter && filter.urls && filter.urls.length ? [].concat(filter.urls) : ['<all_urls>'], types: filter && filter.types, tabId: filter && filter.tabId, spec: [].concat(spec || []) });
-     authSync();
-    },
-    removeListener: function (f) { var n = authL.length; authL = authL.filter(function (x) { return x.f !== f; }); if (authL.length !== n) authSync(); },
-    hasListener: function (f) { return authL.some(function (x) { return x.f === f; }); }, hasListeners: function () { return authL.length > 0; },
-    addRules: function () {}, removeRules: function () {}, getRules: function (a, cb) { if (typeof cb === 'function') cb([]); }
-   };
-   function authMatch(x, d) {
-    if (x.tabId != null && x.tabId !== d.tabId) return false;
-    if (x.types && x.types.length && x.types.indexOf(d.type) < 0) return false;
-    return x.urls.some(function (u) {
-     if (u === '<all_urls>' || u === '*://*/*') return true;
-     var m = /^(\*|https?|wss?|ftp):\/\/([^\/]*)(\/.*)?$/.exec(u); if (!m) return false;
-     var h; try { h = new URL(d.url).hostname; } catch (e) { return false; }
-     var sch = (d.url.split(':')[0] || '').toLowerCase();
-     if (m[1] === '*' ? !/^(https?|wss?)$/.test(sch) : m[1] !== sch) return false;
-     return m[2] === '*' || h === m[2] || (m[2].indexOf('*.') === 0 && (h === m[2].slice(2) || h.slice(-(m[2].length - 1)) === m[2].slice(1)));
-    });
-   }
-   if (CTX === 'bg') ev('webRequest.__auth').addListener(function (d, key) {
-    if (!authL.length) { call(ID, CTX, 'net.auth.reply', [key, null, false, true]).catch(function () {}); return; }
-    var ls = authL.filter(function (x) { return authMatch(x, d); });
+   // webRequest.onAuthRequired : écouteur inscrit chez Plume comme les autres évènements de webRequest (même filtre, voir
+   // WebRequest.cs). Plume transmet les demandes d'identifiants du moteur (sites et proxys) à l'arrière-plan, avec les
+   // écouteurs concernés ; « blocking », « asyncBlocking » ou promesse (style Firefox).
+   if (CTX === 'bg' && api.webRequest) ev('webRequest.__auth').addListener(function (d, key, lids) {
+    var ls = [].concat(lids || []).map(function (l) { return { f: r.wr[l], spec: r.wrs[l] || [] }; }).filter(function (x) { return typeof x.f === 'function'; });
+    if (!ls.length) { call(ID, CTX, 'net.auth.reply', [key, null, false, true]).catch(function () {}); return; }
     P.all(ls.map(function (x) {
      return new P(function (ok) {
       var async = x.spec.indexOf('asyncBlocking') >= 0, block = x.spec.indexOf('blocking') >= 0, done = false;
-      function cb(r) { if (!done) { done = true; ok(r && typeof r === 'object' ? r : {}); } }
-      var r;
-      try { r = x.f(parse(stringify(d)), async ? cb : undefined); } catch (e) { console.error('[Plume extension]', e); cb({}); return; }
+      function cb(v) { if (!done) { done = true; ok(v && typeof v === 'object' ? v : {}); } }
+      var v;
+      try { v = x.f(parse(stringify(d)), async ? cb : undefined); } catch (e) { console.error('[Plume extension]', e); cb({}); return; }
       // Promesse (style Firefox) acceptée aussi
-      if (r && typeof r.then === 'function') { r.then(cb, function () { cb({}); }); return; }
-      if (async && r === undefined) return;
-      cb(block || async ? r : {});
+      if (v && typeof v.then === 'function') { v.then(cb, function () { cb({}); }); return; }
+      if (async && v === undefined) return;
+      cb(block || async ? v : {});
      });
     })).then(function (rs) {
      var cred = null, cancel = false;
-     rs.forEach(function (r) { if (r.authCredentials && !cred) cred = r.authCredentials; if (r.cancel) cancel = true; });
+     rs.forEach(function (v) { if (v.authCredentials && !cred) cred = v.authCredentials; if (v.cancel) cancel = true; });
      call(ID, CTX, 'net.auth.reply', [key, cred ? { username: String(cred.username == null ? '' : cred.username), password: String(cred.password == null ? '' : cred.password) } : null, cancel && !cred, false]).catch(function () {});
     });
    });
-   var wr = api.webRequest || (api.webRequest = {});
-   ['onBeforeRequest', 'onBeforeSendHeaders', 'onSendHeaders', 'onHeadersReceived', 'onResponseStarted', 'onBeforeRedirect', 'onCompleted', 'onErrorOccurred', 'onActionIgnored'].forEach(function (n) { if (!wr[n]) wr[n] = ev('webRequest.' + n); });
-   wr.onAuthRequired = onAuth;
-   if (!wr.handlerBehaviorChanged) wr.handlerBehaviorChanged = res(undefined);
-   if (wr.MAX_HANDLER_BEHAVIOR_CHANGED_CALLS_PER_10_MINUTES == null) wr.MAX_HANDLER_BEHAVIOR_CHANGED_CALLS_PER_10_MINUTES = 20;
-   if (!wr.ResourceType) wr.ResourceType = { MAIN_FRAME: 'main_frame', SUB_FRAME: 'sub_frame', STYLESHEET: 'stylesheet', SCRIPT: 'script', IMAGE: 'image', FONT: 'font', OBJECT: 'object', XMLHTTPREQUEST: 'xmlhttprequest', PING: 'ping', CSP_REPORT: 'csp_report', MEDIA: 'media', WEBSOCKET: 'websocket', WEBBUNDLE: 'webbundle', OTHER: 'other' };
    // chrome.notifications : vraies fenêtres de notification (clic, boutons, fermeture renvoyés à l'extension)
    function img(u) { if (typeof u !== 'string' || !u || /^(data|https?|chrome-extension):/i.test(u)) return u || ''; if (u.charAt(0) === '/') return url(u); try { return new URL(u, location.href.indexOf(BASE) === 0 ? location.href : BASE).href; } catch (e) { return url(u); } }
    function nopts(o) {
@@ -449,7 +524,12 @@ var __plx = (function(){
    api.runtime.getPlatformInfo = res(function () { return { os: 'win', arch: 'x86-64', nacl_arch: 'x86-64' }; });
    if (!api.runtime.PlatformOs) { api.runtime.PlatformOs = { MAC: 'mac', WIN: 'win', ANDROID: 'android', CROS: 'cros', LINUX: 'linux', OPENBSD: 'openbsd', FUCHSIA: 'fuchsia' }; api.runtime.PlatformArch = { ARM: 'arm', ARM64: 'arm64', X86_32: 'x86-32', X86_64: 'x86-64', MIPS: 'mips', MIPS64: 'mips64' }; }
   })();
-  var full = new Proxy(api, { get: function (t, k) { if (k in t) return t[k]; if (probe(k)) return undefined; return stub(String(k)); } });
+  // Espace de noms de Chrome que Plume ne fait pas (encore) : présent, mais muet. Tout autre nom (API propres à Firefox :
+  // publicSuffix, menus, dns…) vaut undefined, comme dans Chrome : sinon la détection « browser.publicSuffix ? … » se trompe
+  // (uBlock Origin croyait avoir l'API publicSuffix de Firefox et recevait des promesses au lieu de noms de domaine)
+  var CHROME_NS = /^(accessibilityFeatures|audio|bookmarks|browsingData|certificateProvider|contentSettings|debugger|declarativeContent|desktopCapture|devtools|documentScan|enterprise|events|extensionTypes|fileBrowserHandler|fileSystemProvider|fontSettings|gcm|history|input|instanceID|loginState|omnibox|pageCapture|platformKeys|power|printerProvider|printing|printingMetrics|processes|proxy|readingList|search|sessions|system|systemLog|tabGroups|topSites|tts|ttsEngine|types|vpnProvider|wallpaper|webAuthenticationProxy|app|csi|loadTimes)$/;
+  try { Object.defineProperty(api.extension, 'lastError', { get: function () { return api.runtime.lastError; }, enumerable: true }); } catch (e) {}
+  var full = new Proxy(api, { get: function (t, k) { if (k in t) return t[k]; if (probe(k) || typeof k !== 'string' || !CHROME_NS.test(k)) return undefined; return stub(k); } });
   // Service worker lu comme un script de page : importScripts, self.clients, skipWaiting…
   if (CTX === 'bg') {
    var swBase = OPT && OPT.sw ? new URL(OPT.sw, BASE).href : location.href;

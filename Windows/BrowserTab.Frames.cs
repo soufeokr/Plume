@@ -6,63 +6,78 @@ using CefSharp.DevTools;
 namespace Plume;
 
 /// <summary>
-/// Cadres de la page, vus comme Chrome les présente aux extensions : frameId (0 = cadre principal), adresse, documentId.
-/// Suivis par le moteur (Page.frameNavigated, Runtime.executionContextCreated) : un script de contenu qui parle depuis
-/// un cadre est reconnu par son contexte (sender.frameId, sender.url, sender.documentId ; tabs.sendMessage vers un cadre).
+/// Cadres de la page, vus comme Chrome les présente aux extensions : frameId, adresse, documentId.
+/// Une seule numérotation des cadres dans Plume : celle de <see cref="FrameIds"/> (cadres du moteur, 0 = cadre principal),
+/// partagée par webRequest, webNavigation, tabs.executeScript / insertCSS, contextMenus et les messages.
+/// Le moteur DevTools (Page.frameNavigated, Runtime.executionContextCreated) apporte ce que CEF ne donne pas : le cadre
+/// d'un contexte JavaScript (monde isolé d'un script de contenu → sender.frameId, sender.url, sender.documentId ;
+/// tabs.sendMessage vers un cadre) et le documentId (loaderId). Un cadre DevTools est rattaché au cadre du moteur de même
+/// adresse, même nom et même parent (une seule fois : deux cadres identiques ne sont jamais confondus).
 /// Plus le filet de sécurité des scripts du monde de la page (voir PageScriptsHandler).
 /// </summary>
 public partial class BrowserTab
 {
-    /// <summary>Un cadre : frameId de Chrome, adresse du document, documentId (identifiant du document chargé).</summary>
+    /// <summary>Un cadre : frameId (numérotation de FrameIds, -1 si le cadre du moteur est introuvable), parent, adresse, documentId.</summary>
     public sealed record FrameInfo(int Id, int ParentId, string Url, string? DocumentId);
 
-    readonly ConcurrentDictionary<string, FrameInfo> _frames = new();     // identifiant du moteur → cadre
-    readonly ConcurrentDictionary<int, string> _contextFrames = new();    // contexte JavaScript → identifiant du moteur
-    readonly ConcurrentDictionary<string, int> _cefFrameIds = new();      // cadre CEF (pont CefSharp) → frameId
-    int _nextFrameId;
+    /// <summary>Cadre vu par DevTools : identifiant DevTools, parent (null pour la page), adresse, nom, document chargé.</summary>
+    sealed record DevFrame(string DevId, string? ParentDevId, string Url, string Name, string? LoaderId);
+
+    readonly ConcurrentDictionary<string, DevFrame> _frames = new();      // identifiant DevTools → cadre
+    readonly ConcurrentDictionary<int, string> _contextFrames = new();    // contexte JavaScript → identifiant DevTools
+    readonly ConcurrentDictionary<string, int> _devFrameIds = new();      // identifiant DevTools → frameId (FrameIds), à la demande
     DevToolsClient? _framesClient;
 
     /// <summary>Identifiant du document du cadre principal (sender.documentId).</summary>
-    public string? MainDocumentId => _frames.Values.FirstOrDefault(f => f.Id == 0)?.DocumentId;
+    public string? MainDocumentId => _frames.Values.FirstOrDefault(f => f.ParentDevId == null)?.LoaderId;
 
     /// <summary>Cadre d'un contexte JavaScript (monde isolé d'un script de contenu), ou null s'il est inconnu.</summary>
     public FrameInfo? ContextFrame(int contextId) =>
-        _contextFrames.TryGetValue(contextId, out var dev) && _frames.TryGetValue(dev, out var f) ? f : null;
+        _contextFrames.TryGetValue(contextId, out var dev) && _frames.TryGetValue(dev, out var f) ? Info(f) : null;
 
-    /// <summary>frameId d'un sous-cadre vu par le pont CefSharp : celui du cadre du moteur à cette adresse, sinon un nouveau.</summary>
-    public int FrameIdForUrl(string url, string cefIdentifier)
+    FrameInfo Info(DevFrame f) => new(FrameIdOfDev(f.DevId), f.ParentDevId == null ? -1 : FrameIdOfDev(f.ParentDevId), f.Url, f.LoaderId);
+
+    /// <summary>documentId du cadre portant ce frameId (null s'il est inconnu).</summary>
+    public string? DocumentIdOf(int frameId)
     {
-        if (_cefFrameIds.TryGetValue(cefIdentifier, out var known)) return known;
-        var match = _frames.Values.Where(f => f.Id != 0 && f.Url == url).Select(f => f.Id).DefaultIfEmpty(-1).First();
-        var id = match >= 0 ? match : Interlocked.Increment(ref _nextFrameId);
-        _cefFrameIds[cefIdentifier] = id;
-        return id;
+        foreach (var f in _frames.Values)
+            if (FrameIdOfDev(f.DevId) == frameId) return f.LoaderId;
+        return null;
     }
 
-    /// <summary>webNavigation.getAllFrames : les cadres connus (au moins le cadre principal).</summary>
-    public List<object> WebNavFrames()
+    /// <summary>frameId (FrameIds) d'un cadre DevTools : 0 pour la page ; sinon le cadre du moteur correspondant, ou -1.</summary>
+    int FrameIdOfDev(string devId, int depth = 0)
     {
-        var list = _frames.Values.OrderBy(f => f.Id).Select(f => WebNavFrame(f)).ToList();
-        if (!_frames.Values.Any(f => f.Id == 0)) list.Insert(0, WebNavFrame(new FrameInfo(0, -1, Url, null)));
-        return list;
-    }
-
-    /// <summary>webNavigation.getFrame : un cadre par frameId ou documentId, ou null.</summary>
-    public object? WebNavFrame(int? frameId, string? documentId)
-    {
-        var f = _frames.Values.FirstOrDefault(x => (frameId == null || x.Id == frameId) && (documentId == null || x.DocumentId == documentId));
-        if (f == null && (frameId ?? 0) == 0 && documentId == null) f = new FrameInfo(0, -1, Url, null);
-        return f == null ? null : WebNavFrame(f);
-    }
-
-    object WebNavFrame(FrameInfo f)
-    {
-        var parentDoc = f.ParentId >= 0 ? _frames.Values.FirstOrDefault(x => x.Id == f.ParentId)?.DocumentId : null;
-        return new
+        if (!_frames.TryGetValue(devId, out var f) || depth > 32) return -1;
+        if (f.ParentDevId == null) return 0;
+        if (_devFrameIds.TryGetValue(devId, out var known)) return known;
+        int parent = FrameIdOfDev(f.ParentDevId, depth + 1);
+        if (parent < 0) return -1;
+        try
         {
-            errorOccurred = false, frameId = f.Id, parentFrameId = f.ParentId, url = f.Url, documentId = f.DocumentId, parentDocumentId = parentDoc,
-            documentLifecycle = "active", frameType = f.Id == 0 ? "outermost_frame" : "sub_frame", processId = 0,
-        };
+            if (Browser is not { IsBrowserInitialized: true } wb || wb.GetBrowser() is not { } br) return -1;
+            var taken = _devFrameIds.Where(kv => kv.Key != devId && _frames.ContainsKey(kv.Key)).Select(kv => kv.Value).ToHashSet();
+            foreach (var cf in br.GetAllFrames())
+                using (cf)
+                {
+                    if (!cf.IsValid || cf.IsMain || !SameDocUrl(cf.Url ?? "", f.Url)) continue;
+                    var name = cf.Name ?? "";
+                    if (f.Name != "" && name != "" && name != f.Name) continue;
+                    if (FrameIds.ParentOf(ExtId, cf) != parent) continue;
+                    int id = FrameIds.Of(ExtId, cf);
+                    if (id < 0 || taken.Contains(id)) continue;
+                    _devFrameIds[devId] = id;
+                    return id;
+                }
+        }
+        catch { }
+        return -1;
+    }
+
+    static bool SameDocUrl(string a, string b)
+    {
+        static string Strip(string s) { int h = s.IndexOf('#'); return h < 0 ? s : s[..h]; }
+        return Strip(a) == Strip(b);
     }
 
     /// <summary>Suivi des cadres sur ce client du moteur (une fois par client).</summary>
@@ -72,7 +87,7 @@ public partial class BrowserTab
         _framesClient = client;
         _frames.Clear();
         _contextFrames.Clear();
-        _cefFrameIds.Clear();
+        _devFrameIds.Clear();
         try
         {
             client.Page.FrameNavigated += (_, e) =>
@@ -80,17 +95,22 @@ public partial class BrowserTab
                 var f = e.Frame;
                 if (f == null || string.IsNullOrEmpty(f.Id)) return;
                 bool main = string.IsNullOrEmpty(f.ParentId);
-                int id = main ? 0 : _frames.TryGetValue(f.Id, out var old) ? old.Id : Interlocked.Increment(ref _nextFrameId);
-                int parent = main ? -1 : _frames.TryGetValue(f.ParentId!, out var pf) ? pf.Id : 0;
-                _frames[f.Id] = new FrameInfo(id, parent, (f.Url ?? "") + (f.UrlFragment ?? ""), f.LoaderId);
+                _frames[f.Id] = new DevFrame(f.Id, main ? null : f.ParentId, (f.Url ?? "") + (f.UrlFragment ?? ""), f.Name ?? "", f.LoaderId);
+                // Nouveau document : le cadre du moteur peut avoir changé (autre processus), il sera recherché à nouveau
+                _devFrameIds.TryRemove(f.Id, out _);
                 if (main)
                 {
                     // Nouvelle page : les sous-cadres de l'ancienne disparaissent
-                    foreach (var (k, v) in _frames) if (v.Id != 0 && k != f.Id) _frames.TryRemove(k, out var _gone);
-                    _cefFrameIds.Clear();
+                    foreach (var (k, v) in _frames) if (v.ParentDevId != null && k != f.Id) _frames.TryRemove(k, out _);
+                    _devFrameIds.Clear();
                 }
             };
-            client.Page.FrameDetached += (_, e) => { if (e.FrameId != null && _frames.TryGetValue(e.FrameId, out var f) && f.Id != 0) _frames.TryRemove(e.FrameId, out var _gone); };
+            client.Page.FrameDetached += (_, e) =>
+            {
+                if (e.FrameId == null || !_frames.TryGetValue(e.FrameId, out var f) || f.ParentDevId == null) return;
+                _frames.TryRemove(e.FrameId, out _);
+                _devFrameIds.TryRemove(e.FrameId, out _);
+            };
             client.Runtime.ExecutionContextCreated += (_, e) =>
             {
                 var c = e.Context;

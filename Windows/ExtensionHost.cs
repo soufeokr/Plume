@@ -19,8 +19,8 @@ namespace Plume;
 ///  • les échanges entre ces parties (runtime.sendMessage, ports, tabs.sendMessage) ;
 ///  • le stockage chrome.storage (fichier par extension), les onglets (tabs.*), scripting.executeScript,
 ///    les badges, les notifications, les alarmes.
-/// Ce qui demande le moteur réseau de Chrome (webRequest bloquant, declarativeNetRequest) n'est pas disponible :
-/// le moteur embarqué de Plume ne fait pas tourner le système d'extensions de Chrome.
+/// Le filtrage du réseau (webRequest bloquant, declarativeNetRequest) est rendu par Plume sur le réseau du moteur
+/// (WebRequest.cs, DeclarativeNetRequest.cs).
 ///
 /// Le pont : chaque partie appelle CefSharp.PostMessage avec un jeton tiré au hasard à chaque lancement (une page
 /// web ne peut donc pas se faire passer pour une extension), et reçoit les réponses par une fonction au nom secret.
@@ -213,6 +213,8 @@ public static class ExtensionHost
             _layer.Children.Remove(b);
             try { b.Dispose(); } catch { }
             Backgrounds.Remove(id);
+            ExtensionFrames.Unregister(id);
+            ExtensionMenus.Forget(id);
         }
         foreach (var ext in wanted.Values)
         {
@@ -228,8 +230,8 @@ public static class ExtensionHost
                 b.BrowserSettings = new BrowserSettings { WindowlessFrameRate = 1 };
                 var id = ext.Id;
                 b.JavascriptMessageReceived += (_, e) => Receive(b, e.Frame, e.Message, null, id);
-                // Arrière-plan (re)chargé : ses écouteurs d'identifiants (onAuthRequired) sont à réinscrire
-                b.FrameLoadStart += (_, e) => { if (e.Frame.IsMain) ExtensionNet.BackgroundReset(id); };
+                // Arrière-plan (re)chargé : ses écouteurs webRequest (onAuthRequired compris) sont à réinscrire
+                b.FrameLoadStart += (_, e) => { if (e.Frame.IsMain) { WebRequest.Drop(b); ExtensionNet.BackgroundReset(id); } };
                 b.FrameLoadEnd += (_, e) =>
                 {
                     if (!e.Frame.IsMain) return;
@@ -243,6 +245,7 @@ public static class ExtensionHost
                 };
                 _layer.Children.Add(b);
                 Backgrounds[ext.Id] = b;
+                ExtensionFrames.Register(ext, b);
             }
             catch (Exception ex) { ChromeExtensions.Log($"Arrière-plan {ext.Id} en échec : {ex.Message}"); }
         }
@@ -317,7 +320,16 @@ public static class ExtensionHost
     static ChromiumWebBrowser CreateExtensionBrowser(ChromeExtension ext, string ctx, string url)
     {
         var b = new ChromiumWebBrowser();
-        b.RequestHandler = new PlumeRequestHandler();
+        b.RequestHandler = new PlumeRequestHandler
+        {
+            // Page plantée : ses écouteurs webRequest ne répondraient plus (chaque requête attendrait) ; l'arrière-plan repart
+            Crashed = () =>
+            {
+                WebRequest.Drop(b);
+                ChromeExtensions.Log($"[{ext.Id} {ctx}] processus de la page arrêté");
+                if (ctx == "bg") Engine.OnUi(() => { try { if (!b.IsDisposed) b.Reload(); } catch { } });
+            },
+        };
         b.DownloadHandler = Engine.Downloads;
         // Erreurs des pages d'extension dans le journal (pour comprendre ce qui manque à une extension)
         var logged = 0;
@@ -555,6 +567,7 @@ public static class ExtensionHost
 
     public static void ContextGone(BrowserTab tab, int contextId)
     {
+        ContentFrames.Remove((tab.ExtId, contextId));
         foreach (var (key, set) in IsoContexts) if (key.Tab == tab.ExtId) set.Remove(contextId);
         DropDeadPorts(tab);
         ForgetTarget(t => t.Tab == tab && t.Context == contextId);
@@ -563,6 +576,7 @@ public static class ExtensionHost
     public static void ContextsCleared(BrowserTab tab)
     {
         foreach (var key in IsoContexts.Keys.Where(k => k.Tab == tab.ExtId).ToList()) IsoContexts.Remove(key);
+        foreach (var key in ContentFrames.Keys.Where(k => k.Tab == tab.ExtId).ToList()) ContentFrames.Remove(key);
         DropDeadPorts(tab);
         ForgetTarget(t => t.Tab == tab && t.Context != 0);
     }
@@ -624,10 +638,10 @@ public static class ExtensionHost
         if (tab.Browser == null) return Array.Empty<Endpoint>();
         if (IsoContexts.TryGetValue((tab.ExtId, extId), out var set) && set.Count > 0)
         {
-            var list = set.Select(c => (c, f: tab.ContextFrame(c))).ToList();
-            if (frameId != null) list = list.Where(x => (x.f?.Id ?? 0) == frameId).ToList();
-            if (documentId != null) list = list.Where(x => x.f?.DocumentId == documentId).ToList();
-            return list.OrderBy(x => x.f?.Id ?? 0).Select(x => new Endpoint(tab.Browser, null, extId, "content", tab, x.c) { Url = x.f?.Url ?? tab.Url }).ToArray();
+            var list = set.Select(c => (c, f: ContextFrameOf(tab, c))).ToList();
+            if (frameId != null) list = list.Where(x => x.f.FrameId == frameId).ToList();
+            if (documentId != null) list = list.Where(x => tab.ContextFrame(x.c)?.DocumentId == documentId).ToList();
+            return list.OrderBy(x => x.f.FrameId).Select(x => new Endpoint(tab.Browser, null, extId, "content", tab, x.c) { Url = x.f.Url }).ToArray();
         }
         if ((frameId ?? 0) != 0 || documentId != null) return Array.Empty<Endpoint>();
         return new[] { new Endpoint(tab.Browser, null, extId, "content", tab) };
@@ -642,6 +656,8 @@ public static class ExtensionHost
             return;
         }
         if (message is not string text || !text.Contains(Token)) return;
+        // Réponse de webRequest bloquant : appliquée tout de suite, sans attendre le fil de l'interface (la requête attend)
+        if (WebRequest.TryReply(source, text)) return;
         // Adresse réelle du cadre qui parle, lue tout de suite (le cadre peut disparaître) : elle décide des droits
         string frameUrl = "";
         bool isMain = true;
@@ -656,7 +672,7 @@ public static class ExtensionHost
     /// <summary>Ce qu'un script de page a le droit de demander (comme dans Chrome).</summary>
     static readonly HashSet<string> ContentOps = new()
     {
-        "storage.get", "storage.set", "storage.remove", "storage.clear", "runtime.sendMessage", "port.open", "port.post", "port.close", "port.accept", "reply", "content.hello",
+        "storage.get", "storage.set", "storage.remove", "storage.clear", "storage.watch", "storage.bytes", "runtime.sendMessage", "port.open", "port.post", "port.close", "port.accept", "reply", "content.hello",
     };
 
     static void Handle(ChromiumWebBrowser source, IFrame? frame, string text, BrowserTab? tab, string? ownerExt, string frameUrl, bool isMain,
@@ -675,7 +691,9 @@ public static class ExtensionHost
         if (isoExt != null) { if (isoExt != extId || tab == null) return; ctx = "content"; }
         else if (Backgrounds.TryGetValue(extId, out var bgb) && bgb == source) ctx = "bg";
         else if (PageOwners.TryGetValue(source, out var owner) && owner == extId) ctx = "popup";
-        else if (tab != null && isMain && frameUrl.StartsWith(ChromeExtensions.BaseUrl(ext), StringComparison.OrdinalIgnoreCase)) ctx = "page";
+        else if (tab != null && frameUrl.StartsWith(ChromeExtensions.BaseUrl(ext), StringComparison.OrdinalIgnoreCase) &&
+                 (isMain || tab.Url.StartsWith(ChromeExtensions.BaseUrl(ext), StringComparison.OrdinalIgnoreCase) ||
+                  (ExtensionWar.IsWebAccessible(frameUrl, out var warExt) && warExt?.Id == extId))) ctx = "page"; // page, ses cadres (tableau de bord), ou cadre web_accessible_resources
         else if (tab != null && !frameUrl.Contains("://" + BrowserTab.StartHost + "/", StringComparison.OrdinalIgnoreCase) &&
                  (ChromeExtensions.MatchesContent(ext, frameUrl) || WasInjected(extId, tab))) ctx = "content";
         else return;
@@ -693,12 +711,46 @@ public static class ExtensionHost
 
         // chrome.declarativeNetRequest : voir DeclarativeNetRequest.cs
         if (op.StartsWith("dnr.", StringComparison.Ordinal)) { DeclarativeNetRequest.Handle(ext, op, args, Ok, Err); return; }
-        // chrome.proxy, privacy, webRequest.onAuthRequired, notifications, permissions : voir ExtensionNet.cs
+        // chrome.proxy, privacy, webRequest.onAuthRequired (réponses), notifications, permissions : voir ExtensionNet.cs
         if (op.StartsWith("net.", StringComparison.Ordinal)) { ExtensionNet.Handle(ext, ctx, op, args, Ok, Err); return; }
+        // chrome.contextMenus : voir ExtensionMenus (ExtensionFrames.cs)
+        if (op.StartsWith("menus.", StringComparison.Ordinal)) { ExtensionMenus.Handle(ext, op, args, Ok, Err); return; }
+        // chrome.webRequest (onAuthRequired compris) : voir WebRequest.cs
+        if (op.StartsWith("webRequest.", StringComparison.Ordinal))
+        {
+            // Les décisions sont envoyées au cadre principal de la page qui écoute : pas d'écouteur depuis une iframe
+            if (!isMain && isoContext == 0) { Err("webRequest : non disponible depuis un cadre."); return; }
+            WebRequest.Handle(ext, source, op, args, Ok, Err);
+            return;
+        }
 
         switch (op)
         {
-            case "content.hello": Ok(null); break;
+            case "content.hello":
+                // Cadre du script de contenu (page ou iframe) : sert à l'expéditeur des messages (sender.frameId, sender.url)
+                if (tab != null && isoContext != 0) ContentFrames[(tab.ExtId, isoContext)] = (Arg(0).ValueKind != JsonValueKind.False, Arg(1).ValueKind == JsonValueKind.String ? Arg(1).GetString() ?? "" : "");
+                Ok(null);
+                break;
+            case "storage.watch": Storage.Watch(me, frame); Ok(null); break;
+            case "storage.bytes": Ok(Storage.Bytes(extId, Arg(0).GetString() ?? "local", Arg(1))); break;
+            case "tabs.exec":
+                _ = ExtensionFrames.ExecAsync(ext, Arg(0).ValueKind == JsonValueKind.Number ? _main?.ExtFindTab(Arg(0).GetInt32()) : tab ?? _main?.ExtActiveTab(), args, Ok, Err);
+                break;
+            case "tabs.css":
+                ExtensionFrames.Css(ext, Arg(0).ValueKind == JsonValueKind.Number ? _main?.ExtFindTab(Arg(0).GetInt32()) : tab ?? _main?.ExtActiveTab(), args, Ok, Err);
+                break;
+            // webNavigation.getFrame / getAllFrames : cadres du moteur (Proton Pass vérifie ainsi le cadre d'un message)
+            case "webNavigation.getFrame":
+            case "webNavigation.getAllFrames":
+            {
+                var q = Arg(0);
+                var wt = q.ValueKind == JsonValueKind.Object && q.TryGetProperty("tabId", out var qt) && qt.TryGetInt32(out var qtid) ? _main?.ExtFindTab(qtid) : null;
+                if (op == "webNavigation.getAllFrames") { Ok(ExtensionFrames.Frames(wt, null, null, true)); break; }
+                int? wf = q.ValueKind == JsonValueKind.Object && q.TryGetProperty("frameId", out var qf) && qf.TryGetInt32(out var qfid) ? qfid : null;
+                string? wd = q.ValueKind == JsonValueKind.Object && q.TryGetProperty("documentId", out var qd) && qd.ValueKind == JsonValueKind.String ? qd.GetString() : null;
+                Ok(ExtensionFrames.Frames(wt, wf ?? (wd == null ? 0 : null), wd, false));
+                break;
+            }
             case "storage.get": Ok(Storage.Get(extId, Arg(0).GetString() ?? "local", Arg(1))); break;
             case "storage.set": Ok(null); Storage.Set(extId, Arg(0).GetString() ?? "local", Arg(1)); break;
             case "storage.remove": Ok(null); Storage.Remove(extId, Arg(0).GetString() ?? "local", Arg(1)); break;
@@ -810,19 +862,6 @@ public static class ExtensionHost
                 break;
 
             case "tabs.query": Ok(QueryTabs(Arg(0))); break;
-            // webNavigation.getFrame / getAllFrames : cadres suivis par l'onglet (Proton Pass vérifie ainsi le cadre d'un message)
-            case "webNav.getFrame":
-            case "webNav.getAllFrames":
-            {
-                var d = Arg(0);
-                var wt = d.ValueKind == JsonValueKind.Object && d.TryGetProperty("tabId", out var wti) && wti.ValueKind == JsonValueKind.Number ? _main?.ExtFindTab(wti.GetInt32()) : null;
-                if (wt == null) { Ok(null); break; }
-                if (op == "webNav.getAllFrames") { Ok(wt.WebNavFrames()); break; }
-                int? wf = d.TryGetProperty("frameId", out var wfi) && wfi.ValueKind == JsonValueKind.Number ? wfi.GetInt32() : null;
-                string? wd = d.TryGetProperty("documentId", out var wdi) && wdi.ValueKind == JsonValueKind.String ? wdi.GetString() : null;
-                Ok(wt.WebNavFrame(wf, wd));
-                break;
-            }
             case "tabs.get": Ok(Arg(0).ValueKind == JsonValueKind.Number && _main?.ExtFindTab(Arg(0).GetInt32()) is { } tg ? TabInfo(tg) : null); break;
             case "tabs.current": Ok(tab != null ? TabInfo(tab) : null); break;
             case "tabs.create":
@@ -878,6 +917,8 @@ public static class ExtensionHost
             {
                 var what = Arg(0).GetString() ?? "";
                 var details = Arg(1);
+                // Réglage propre à un onglet (badge de uBlock Origin : nombre de requêtes bloquées sur cette page)
+                var tabKey = details.ValueKind == JsonValueKind.Object && details.TryGetProperty("tabId", out var dtab) && dtab.TryGetInt32(out var dtid) ? "@" + dtid : "";
                 string? value = what switch
                 {
                     "badge" => details.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "",
@@ -889,15 +930,20 @@ public static class ExtensionHost
                 if (value != null)
                 {
                     if (!ActionState.TryGetValue(extId, out var st)) ActionState[extId] = st = new();
-                    st[what] = value;
+                    st[what + tabKey] = value;
                     ActionChanged?.Invoke();
                 }
                 Ok(null);
                 break;
             }
             case "action.get":
-                Ok(ActionState.TryGetValue(extId, out var st2) && st2.TryGetValue(Arg(0).GetString() ?? "", out var v2) ? v2 : "");
+            {
+                var gk = Arg(0).GetString() ?? "";
+                var gd = Arg(1);
+                var gt = gd.ValueKind == JsonValueKind.Object && gd.TryGetProperty("tabId", out var gtab) && gtab.TryGetInt32(out var gtid) ? "@" + gtid : null;
+                Ok(ActionState.TryGetValue(extId, out var st2) && ((gt != null && st2.TryGetValue(gk + gt, out var v2)) || st2.TryGetValue(gk, out v2)) ? v2 : "");
                 break;
+            }
             case "action.open": Ok(null); if (_main?.ExtToolbarButton is { } anchor) OpenAction(ext, anchor); break;
             case "sidePanel.set":
             {
@@ -909,7 +955,7 @@ public static class ExtensionHost
             case "sidePanel.open": Ok(null); if (_main?.ExtToolbarButton is { } panelAnchor) OpenAction(ext, panelAnchor, panel: true); break;
 
             case "runtime.options": Ok(null); OpenOptions(ext); break;
-            case "runtime.reload": Ok(null); if (Backgrounds.Remove(extId, out var old)) { _layer?.Children.Remove(old); try { old.Dispose(); } catch { } RestartBackgrounds(); } break;
+            case "runtime.reload": Ok(null); if (Backgrounds.Remove(extId, out var old)) { ExtensionFrames.Unregister(extId); _layer?.Children.Remove(old); try { old.Dispose(); } catch { } RestartBackgrounds(); } break;
             case "notify": Ok(null); _main?.ShowToast(ext.Name + " — " + (Arg(0).GetString() ?? "") + (Arg(1).GetString() is { Length: > 0 } msg ? " : " + msg : ""), 5000); break;
             case "downloads.download":
             {
@@ -964,7 +1010,35 @@ public static class ExtensionHost
 
     /// <summary>Le badge ou la fenêtre d'une extension a changé (barre d'outils).</summary>
     public static event Action? ActionChanged;
-    public static string Badge(string extId) => ActionState.TryGetValue(extId, out var st) && st.TryGetValue("badge", out var b) ? b : "";
+    /// <summary>Badge de l'extension pour l'onglet actif (réglage propre à l'onglet, sinon le réglage général).</summary>
+    public static string Badge(string extId)
+    {
+        if (!ActionState.TryGetValue(extId, out var st)) return "";
+        if (_main?.ExtActiveTab() is { } active && st.TryGetValue("badge@" + active.ExtId, out var tb)) return tb;
+        return st.TryGetValue("badge", out var b) ? b : "";
+    }
+
+    /// <summary>Évènement pour l'arrière-plan d'une extension, avec l'onglet concerné en second argument (contextMenus.onClicked…).</summary>
+    public static void FireToBackground(string extId, string name, BrowserTab? tab, object info)
+    {
+        if (Backgrounds.TryGetValue(extId, out var b)) Fire(extId, name, tab != null ? new object[] { info, TabInfo(tab) } : new object[] { info }, b);
+    }
+
+    /// <summary>Code injecté par l'extension dans l'onglet (tabs.executeScript) : ses messages y sont acceptés.</summary>
+    internal static void MarkInjected(string extId, BrowserTab tab)
+    {
+        lock (Injected) Injected.Add((extId, tab.ExtId));
+    }
+
+    /// <summary>Cadre de chaque monde isolé de script de contenu (onglet, contexte) → page principale ?, adresse.</summary>
+    static readonly Dictionary<(int Tab, int Context), (bool Top, string Url)> ContentFrames = new();
+
+    /// <summary>Onglet créé : tabs.onCreated, et webNavigation.onCreatedNavigationTarget s'il a été ouvert par une page.</summary>
+    public static void TabCreated(BrowserTab tab, BrowserTab? opener, string? url)
+    {
+        foreach (var (id, b) in Backgrounds) Fire(id, "tabs.onCreated", new object[] { TabInfo(tab) }, b);
+        if (opener != null && url != null) ExtensionFrames.CreatedNavigationTarget(opener.ExtId, tab.ExtId, url);
+    }
 
     static string? Absolute(ChromeExtension ext, string? url)
     {
@@ -1006,17 +1080,53 @@ public static class ExtensionHost
             var url = from.Url is { Length: > 0 } u ? u : BaseUrl(ext);
             return new { id = ext.Id, url, origin = $"https://{BrowserTab.StartHost}" };
         }
-        if (from.Context != 0 && from.Tab.ContextFrame(from.Context) is { } f)
-            return new { id = ext.Id, tab = TabInfo(from.Tab), frameId = f.Id, documentId = f.DocumentId, documentLifecycle = "active", url = f.Url, origin = Origin(f.Url) };
-        var pageUrl = from.Url is { Length: > 0 } pu ? pu : from.Tab.Url;
-        return new { id = ext.Id, tab = TabInfo(from.Tab), frameId = from.Frame is { } fr ? FrameIdOf(from.Tab, fr) : 0, documentId = from.Tab.MainDocumentId, documentLifecycle = "active", url = pageUrl, origin = Origin(pageUrl) };
+        var (frameId, furl) = FrameOf(from);
+        var doc = from.Context != 0 && from.Tab.ContextFrame(from.Context) is { } cf ? cf.DocumentId
+                : frameId == 0 ? from.Tab.MainDocumentId : from.Tab.DocumentIdOf(frameId);
+        return new { id = ext.Id, tab = TabInfo(from.Tab), frameId, documentId = doc, documentLifecycle = "active", url = furl, origin = Origin(furl) };
     }
 
-    /// <summary>frameId (Chrome) d'un cadre CEF : 0 pour le cadre principal, sinon celui que Plume a noté pour ce cadre.</summary>
+    /// <summary>frameId (numérotation de FrameIds) d'un cadre CEF : 0 pour le cadre principal.</summary>
     static int FrameIdOf(BrowserTab tab, IFrame? frame)
     {
-        try { if (frame == null || !frame.IsValid || frame.IsMain) return 0; return tab.FrameIdForUrl(frame.Url ?? "", frame.Identifier); }
+        try { return frame == null ? 0 : Math.Max(0, FrameIds.Of(tab.ExtId, frame)); }
         catch { return 0; }
+    }
+
+    /// <summary>Cadre (frameId, adresse) d'où parle une partie de l'extension dans un onglet.</summary>
+    static (int FrameId, string Url) FrameOf(Endpoint from)
+    {
+        var tab = from.Tab!;
+        if (from.Context != 0) return ContextFrameOf(tab, from.Context);
+        try { if (from.Frame is { IsValid: true } f) return (FrameIdOf(tab, f), from.Url is { Length: > 0 } fu ? fu : f.Url ?? tab.Url); }
+        catch { }
+        return (0, from.Url is { Length: > 0 } pu ? pu : tab.Url);
+    }
+
+    /// <summary>
+    /// Cadre d'un monde isolé (script de contenu) : d'abord celui que le moteur DevTools a noté pour ce contexte
+    /// (BrowserTab.ContextFrame), sinon l'adresse annoncée par le script (content.hello) rapprochée des cadres du moteur.
+    /// </summary>
+    static (int FrameId, string Url) ContextFrameOf(BrowserTab tab, int context)
+    {
+        try
+        {
+            var known = tab.ContextFrame(context);
+            if (known is { Id: >= 0 }) return (known.Id, known.Url);
+            if (ContentFrames.TryGetValue((tab.ExtId, context), out var cf) && cf.Url != "")
+            {
+                if (cf.Top) return (0, cf.Url);
+                // Script d'une iframe : le cadre du moteur à la même adresse
+                if (tab.Browser is { IsBrowserInitialized: true } wb)
+                    foreach (var fr in wb.GetBrowser().GetAllFrames())
+                        using (fr)
+                            if (fr.IsValid && !fr.IsMain && fr.Url == cf.Url) return (FrameIdOf(tab, fr), cf.Url);
+                return (0, cf.Url);
+            }
+            if (known != null) return (0, known.Url);
+        }
+        catch { }
+        return (0, tab.Url);
     }
 
     static string Origin(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.GetLeftPart(UriPartial.Authority) : "";
@@ -1235,6 +1345,7 @@ public static class ExtensionHost
 
     public static void TabActivated(BrowserTab tab)
     {
+        ActionChanged?.Invoke(); // badge propre à l'onglet
         foreach (var (id, b) in Backgrounds) Fire(id, "tabs.onActivated", new object[] { new { tabId = tab.ExtId, windowId = 1 } }, b);
     }
 
@@ -1242,6 +1353,9 @@ public static class ExtensionHost
     {
         lock (Injected) Injected.RemoveWhere(x => x.Tab == tab.ExtId);
         foreach (var key in IsoContexts.Keys.Where(k => k.Tab == tab.ExtId).ToList()) IsoContexts.Remove(key);
+        foreach (var key in ContentFrames.Keys.Where(k => k.Tab == tab.ExtId).ToList()) ContentFrames.Remove(key);
+        foreach (var st in ActionState.Values) foreach (var k in st.Keys.Where(k => k.EndsWith("@" + tab.ExtId, StringComparison.Ordinal)).ToList()) st.Remove(k);
+        ExtensionFrames.TabClosed(tab.ExtId);
         foreach (var capKey in Captures.Where(cap => cap.Value.Tab == tab).Select(cap => cap.Key).ToList()) Captures.Remove(capKey);
         foreach (var (id, b) in Backgrounds) Fire(id, "tabs.onRemoved", new object[] { tab.ExtId, new { windowId = 1, isWindowClosing = false } }, b);
     }
@@ -1420,15 +1534,87 @@ public static class ExtensionHost
             return a;
         }
 
+        static readonly HashSet<string> Dirty = new();
+        static System.Windows.Threading.DispatcherTimer? _saveTimer;
+        static readonly object WriteLock = new();
+
+        /// <summary>
+        /// Écriture regroupée : au plus une fois par seconde et par extension, le fichier écrit hors du fil de l'interface
+        /// (uBlock Origin range plusieurs Mo de listes compilées dans storage.local, en plusieurs fois).
+        /// </summary>
         static void Save(string ext)
         {
-            if (!Cache.TryGetValue(ext, out var root)) return;
-            try
+            Dirty.Add(ext);
+            if (_saveTimer == null)
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(FileOf(ext))!);
-                File.WriteAllText(FileOf(ext), root.ToJsonString());
+                _saveTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+                _saveTimer.Tick += (_, _) => { _saveTimer!.Stop(); Flush(); };
+                if (Application.Current != null) Application.Current.Exit += (_, _) => Flush(sync: true);
             }
-            catch { }
+            if (!_saveTimer.IsEnabled) _saveTimer.Start();
+        }
+
+        /// <summary>Écrit les fichiers en attente (à la fermeture de Plume : tout de suite).</summary>
+        public static void Flush(bool sync = false)
+        {
+            foreach (var ext in Dirty.ToList())
+            {
+                Dirty.Remove(ext);
+                if (!Cache.TryGetValue(ext, out var root)) continue;
+                string json;
+                try { json = root.ToJsonString(); } catch { continue; }
+                var file = FileOf(ext);
+                void Write()
+                {
+                    lock (WriteLock)
+                        try
+                        {
+                            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                            var tmp = file + ".tmp";
+                            File.WriteAllText(tmp, json);
+                            File.Move(tmp, file, true);
+                        }
+                        catch { }
+                }
+                if (sync) Write(); else _ = Task.Run(Write);
+            }
+        }
+
+        /// <summary>Parties de l'extension qui écoutent storage.onChanged (inscrites par l'API au premier écouteur).</summary>
+        static readonly Dictionary<(ChromiumWebBrowser Browser, int Context, string Frame), Endpoint> Watchers = new();
+
+        public static void Watch(Endpoint me, IFrame? frame)
+        {
+            string fid = "";
+            try { if (frame is { IsValid: true }) fid = frame.Identifier ?? ""; } catch { }
+            if (Watchers.Count > 2000) Prune();
+            Watchers[(me.Browser, me.Context, fid + "|" + me.Ext)] = me;
+        }
+
+        static void Prune()
+        {
+            foreach (var (k, ep) in Watchers.ToList())
+            {
+                bool dead = ep.Browser.IsDisposed || (ep.Frame != null && !ep.Frame.IsValid) ||
+                            (ep.Context != 0 && ep.Tab != null && !(IsoContexts.TryGetValue((ep.Tab.ExtId, ep.Ext), out var set) && set.Contains(ep.Context)));
+                if (dead) Watchers.Remove(k);
+            }
+        }
+
+        /// <summary>storage.*.getBytesInUse : taille JSON des valeurs (toutes, ou celles des clés demandées).</summary>
+        public static long Bytes(string ext, string area, JsonElement keys)
+        {
+            var a = Area(ext, area);
+            IEnumerable<string> names = keys.ValueKind switch
+            {
+                JsonValueKind.String => new[] { keys.GetString()! },
+                JsonValueKind.Array => keys.EnumerateArray().Select(x => x.GetString()).OfType<string>(),
+                _ => a.Select(p => p.Key).ToList(),
+            };
+            long total = 0;
+            foreach (var k in names)
+                if (a.TryGetPropertyValue(k, out var v)) total += Encoding.UTF8.GetByteCount(k) + (v == null ? 4 : Encoding.UTF8.GetByteCount(v.ToJsonString()));
+            return total;
         }
 
         public static JsonObject Get(string ext, string area, JsonElement keys)
@@ -1461,8 +1647,11 @@ public static class ExtensionHost
             if (items.ValueKind != JsonValueKind.Object) return;
             var a = Area(ext, area);
             var changes = new JsonObject();
+            // Personne n'écoute : pas de copie des anciennes et nouvelles valeurs
+            bool track = Watchers.Values.Any(w => w.Ext == ext);
             foreach (var p in items.EnumerateObject())
             {
+                if (!track) { a[p.Name] = JsonNode.Parse(p.Value.GetRawText()); continue; }
                 var old = a.TryGetPropertyValue(p.Name, out var o) ? o?.DeepClone() : null;
                 var nv = JsonNode.Parse(p.Value.GetRawText());
                 a[p.Name] = nv;
@@ -1497,21 +1686,15 @@ public static class ExtensionHost
         {
             if (area != "session") Save(ext);
             if (changes.Count == 0) return;
+            // Seules les parties de l'extension qui écoutent l'apprennent (pages, popup, cadres, mondes isolés des onglets) :
+            // les changements peuvent peser plusieurs Mo (listes de filtres de uBlock Origin)
+            Prune();
+            var targets = Watchers.Values.Where(w => w.Ext == ext).ToList();
+            if (targets.Count == 0) return;
             var json = changes.ToJsonString();
             var payloadArgs = new object[] { JsonSerializer.Deserialize<JsonElement>(json), area };
             var areaArgs = new object[] { JsonSerializer.Deserialize<JsonElement>(json) };
-            // Toutes les parties de l'extension l'apprennent : pages, popup, onglets
-            var endpoints = ExtensionPages(ext).Where(p => p.Tab == null).Select(p => p.Browser).Distinct().Select(b => new Endpoint(b, null, ext, "", null)).ToList();
-            // … et les onglets où ses scripts tournent (leurs mondes isolés), ou ses pages ouvertes dans un onglet
-            var extInfo = ChromeExtensions.Installed.FirstOrDefault(e => e.Id == ext);
-            if (_main != null && extInfo != null)
-                foreach (var t in _main.ExtTabs().Where(t => t.Browser != null))
-                {
-                    if (t.Url.StartsWith(ChromeExtensions.BaseUrl(extInfo), StringComparison.OrdinalIgnoreCase)) endpoints.Add(new Endpoint(t.Browser!, null, ext, "", t));
-                    else if (IsoContexts.TryGetValue((t.ExtId, ext), out var set))
-                        endpoints.AddRange(set.Select(c => new Endpoint(t.Browser!, null, ext, "content", t, c)));
-                }
-            foreach (var ep in endpoints)
+            foreach (var ep in targets)
             {
                 ep.Send(new { k = "event", ext, name = "storage.onChanged", args = payloadArgs });
                 ep.Send(new { k = "event", ext, name = "storage." + area + ".onChanged", args = areaArgs });

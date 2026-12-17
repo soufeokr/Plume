@@ -714,6 +714,8 @@ public partial class BrowserTab
             Crashed = () => Engine.OnUi(() => { IsLoading = false; UpdateIcon(); Changed?.Invoke(this); }),
         };
         b.RequestHandler = requests;
+        // Extensions : chrome.webNavigation (onCommitted, onCompleted…)
+        ExtensionFrames.AttachTab(this, b);
         b.LifeSpanHandler = new PlumeLifeSpanHandler
         {
             Popup = (url, background, gesture) => Engine.OnUi(() => OnPopup(url, background, gesture)),

@@ -144,6 +144,8 @@ public static class Engine
                 if (ExtensionHost.TabPageFile(frame, request) is { } file) return file;
             }
             catch (Exception ex) { ChromeExtensions.Log("Page d'extension : " + ex.Message); }
+            // Page web_accessible_resources d'une extension dans une iframe de site (sélecteur d'éléments de uBlock Origin…)
+            try { if (ExtensionWar.FrameHandler(request) is { } war) return war; } catch { }
             return _inner.Create(browser, frame, schemeName, request);
         }
     }
@@ -336,10 +338,18 @@ public sealed class PlumeRequestHandler : RequestHandler
     protected override bool OnBeforeBrowse(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request, bool userGesture, bool isRedirect)
     {
         // Les pages internes de Plume ne s'ouvrent jamais dans un cadre d'un site
+        bool cancel;
         if (!frame.IsMain)
-            return Uri.TryCreate(request.Url, UriKind.Absolute, out var sub) && sub.Host.Equals(BrowserTab.StartHost, StringComparison.OrdinalIgnoreCase);
-        try { return BeforeBrowse?.Invoke(frame, request, isRedirect) == true; }
-        catch { return false; }
+            cancel = Uri.TryCreate(request.Url, UriKind.Absolute, out var sub) && sub.Host.Equals(BrowserTab.StartHost, StringComparison.OrdinalIgnoreCase) &&
+                     !ExtensionWar.IsWebAccessible(request.Url ?? "", out _); // sauf les pages web_accessible_resources d'une extension
+        else
+        {
+            try { cancel = BeforeBrowse?.Invoke(frame, request, isRedirect) == true; }
+            catch { cancel = false; }
+        }
+        // Extensions : webNavigation.onBeforeNavigate
+        if (!cancel && !isRedirect && DnrTabId is int tab) ExtensionFrames.BeforeNavigate(tab, frame, request);
+        return cancel;
     }
 
     protected override IResourceRequestHandler GetResourceRequestHandler(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame,
@@ -377,8 +387,37 @@ public sealed class PlumeResourceHandler : ResourceRequestHandler
     // Pages d'extension : appels vers les sites sans blocage CORS (voir ExtensionCors)
     protected override IResourceHandler? GetResourceHandler(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request)
     {
+        // Ressource redirigée par une extension (webRequest) vers data: ou vers un de ses fichiers : servie ici
+        try { if (_owner.DnrTabId != null && WebRequest.Substitute(request) is { } sub) return sub; } catch { }
         try { if (ExtensionCors.Applies(browser, request)) return new ExtensionCors.Handler(); } catch { }
         return null;
+    }
+
+    // chrome.webRequest : évènements de la réponse (onBeforeRedirect, onHeadersReceived, onResponseStarted, onCompleted, onErrorOccurred)
+    protected override void OnResourceRedirect(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request, IResponse response, ref string newUrl)
+    {
+        try { if (_owner.DnrTabId is int tab && WebRequest.Active && browser != null) WebRequest.OnRedirect(browser, frame, request, response, newUrl, tab); } catch { }
+    }
+
+    protected override bool OnResourceResponse(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request, IResponse response)
+    {
+        try { if (_owner.DnrTabId is int tab && WebRequest.Active && browser != null) WebRequest.OnResponse(browser, frame, request, response, tab); } catch { }
+        return false;
+    }
+
+    // Fin de la requête : webRequest.onCompleted / onErrorOccurred (WebRequest.cs) ; erreur de proxy → proxy.onProxyError (ExtensionNet.cs)
+    protected override void OnResourceLoadComplete(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request, IResponse response, UrlRequestStatus status, long receivedContentLength)
+    {
+        try { if (_owner.DnrTabId is int tab && WebRequest.Active && browser != null) WebRequest.OnComplete(browser, frame, request, response, status, tab); } catch { }
+        if (status == UrlRequestStatus.Failed) try { ExtensionNet.OnLoadFailed(response?.ErrorCode ?? CefErrorCode.Failed); } catch { }
+    }
+
+    /// <summary>chrome.webRequest (extensions MV2) : null = rien à attendre, sinon la décision arrivera par le rappel.</summary>
+    CefReturnValue WebRequestOrContinue(IBrowser? browser, IFrame? frame, IRequest request, IRequestCallback callback)
+    {
+        if (_owner.DnrTabId is int tab && browser != null && WebRequest.Active)
+            return WebRequest.OnBeforeResourceLoad(browser, frame, request, callback, tab, _owner.Blocked) ?? CefReturnValue.Continue;
+        return CefReturnValue.Continue;
     }
 
     protected override CefReturnValue OnBeforeResourceLoad(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request, IRequestCallback callback)
@@ -403,26 +442,19 @@ public sealed class PlumeResourceHandler : ResourceRequestHandler
                 if (verdict == 2) return CefReturnValue.Continue; // redirigée : la nouvelle adresse repasse par ici
             }
             var context = Engine.Context(request.ResourceType);
-            // La page demandée elle-même n'est jamais bloquée, seulement ce qu'elle charge
-            if (context == CoreWebView2WebResourceContext.Document && frame?.IsMain == true) return CefReturnValue.Continue;
+            // La page demandée elle-même n'est jamais bloquée par Plume, seulement ce qu'elle charge
+            if (context == CoreWebView2WebResourceContext.Document && frame?.IsMain == true) return WebRequestOrContinue(browser, frame, request, callback);
             var pageUrl = browser?.MainFrame?.Url ?? "";
             if (_owner.Block(request.Url, context, pageUrl))
             {
                 _owner.Blocked?.Invoke();
                 return CefReturnValue.Cancel;
             }
+            // Extensions à webRequest bloquant (uBlock Origin…) : après le bloqueur de Plume
+            return WebRequestOrContinue(browser, frame, request, callback);
         }
         catch { }
         return CefReturnValue.Continue;
-    }
-
-    // Requête échouée : proxy.onProxyError et webRequest.onErrorOccurred des extensions (VPN : proxy injoignable…)
-    protected override void OnResourceLoadComplete(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request, IResponse response,
-        UrlRequestStatus status, long receivedContentLength)
-    {
-        if (status != UrlRequestStatus.Failed) return;
-        try { ExtensionNet.OnLoadFailed(response?.ErrorCode ?? CefErrorCode.Failed, request.Url, request.ResourceType, request.Method, _owner.DnrTabId, frame?.IsMain == true); }
-        catch { }
     }
 }
 

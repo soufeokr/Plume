@@ -17,7 +17,7 @@ namespace Plume;
 ///  • chrome.privacy (webRTCIPHandlingPolicy → « webrtc.ip_handling_policy », cookies tiers, ping, DNT ; le reste est gardé) ;
 ///  • webRequest.onAuthRequired (blocking / asyncBlocking) → IRequestHandler.GetAuthCredentials, proxys compris :
 ///    c'est ainsi que les VPN (Proton VPN, Windscribe, Browsec…) donnent leurs identifiants à leur proxy ;
-///  • proxy.onProxyError et webRequest.onErrorOccurred (erreurs de chargement relevées par le moteur) ;
+///  • proxy.onProxyError (erreurs de proxy relevées par le moteur ; webRequest.onErrorOccurred vient de WebRequest.cs) ;
 ///  • chrome.notifications : de vraies fenêtres de notification (coin de l'écran), cliquables, avec boutons ;
 ///  • chrome.permissions (permissions facultatives accordées et gardées) ; état « verrouillé » de chrome.idle.
 /// Comme dans Chrome, les réglages des extensions sont gardés (ext-settings.json) et réappliqués au démarrage ;
@@ -60,12 +60,14 @@ public static class ExtensionNet
             ["privacy.websites.thirdPartyCookiesAllowed"] = new("privacy", "profile.cookie_controls_mode",
                 v => v.ValueKind is JsonValueKind.True or JsonValueKind.False ? (v.GetBoolean() ? 0 : 1, null) : (null, BoolError), () => true),
             ["privacy.websites.hyperlinkAuditingEnabled"] = new("privacy", "enable_a_ping", Bool, () => true),
+            // Prédiction réseau (préchargement DNS/connexions) : 2 = jamais, 0 = standard
+            ["privacy.network.networkPredictionEnabled"] = new("privacy", "net.network_prediction_options",
+                v => v.ValueKind is JsonValueKind.True or JsonValueKind.False ? (v.GetBoolean() ? 0 : 2, null) : (null, BoolError), () => true),
             ["privacy.websites.doNotTrackEnabled"] = new("privacy", "enable_do_not_track", Bool, () => App.Settings.GlobalPrivacyControl),
         };
         // Réglages gardés pour l'extension (lus et relus comme dans Chrome) sans équivalent dans Plume
         foreach (var (name, value) in new (string, bool)[]
         {
-            ("privacy.network.networkPredictionEnabled", true),
             ("privacy.services.alternateErrorPagesEnabled", false), ("privacy.services.autofillEnabled", true),
             ("privacy.services.autofillAddressEnabled", true), ("privacy.services.autofillCreditCardEnabled", true),
             ("privacy.services.passwordSavingEnabled", true), ("privacy.services.safeBrowsingEnabled", true),
@@ -430,7 +432,6 @@ public static class ExtensionNet
             foreach (var ext in Granted.Keys.ToList()) if (!installed.Contains(ext)) Granted.Remove(ext);
             if (changed.Count > 0) Save();
         }
-        foreach (var ext in AuthListeners.Keys.ToList()) if (!enabled.Contains(ext)) AuthListeners.TryRemove(ext, out _);
         foreach (var (name, before) in changed)
         {
             _ = ApplyAsync(name);
@@ -594,21 +595,6 @@ public static class ExtensionNet
                 return;
             }
 
-            case "net.auth.listen":
-                // Seul l'arrière-plan reçoit les demandes d'identifiants (comme le service worker dans Chrome)
-                if (ctx != "bg") { ok(null); return; }
-                if (Arg(0).ValueKind == JsonValueKind.True)
-                {
-                    var urls = Arg(1).ValueKind == JsonValueKind.Array
-                        ? Arg(1).EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToArray()
-                        : new[] { "<all_urls>" };
-                    AuthListeners[ext.Id] = urls;
-                    ChromeExtensions.Log($"[{ext.Id}] webRequest.onAuthRequired : écoute ({string.Join(" ", urls.Take(4))})");
-                    FlushWaiting();
-                }
-                else AuthListeners.TryRemove(ext.Id, out _);
-                ok(null);
-                return;
             case "net.auth.reply":
             {
                 ok(null);
@@ -703,8 +689,6 @@ public static class ExtensionNet
 
     // ───────── webRequest.onAuthRequired → GetAuthCredentials du moteur ─────────
 
-    /// <summary>Extensions dont l'arrière-plan écoute onAuthRequired (filtre d'adresses).</summary>
-    static readonly ConcurrentDictionary<string, string[]> AuthListeners = new();
     static readonly ConcurrentDictionary<string, AuthAsk> AuthPending = new();
     static readonly List<AuthAsk> Waiting = new();
     static long _authSeq;
@@ -716,6 +700,7 @@ public static class ExtensionNet
         public required object Details;
         public required string Url;
         public required bool IsProxy;
+        public required int TabId;
         public readonly List<string> Asked = new();
         public string? Current;
         public Timer? Timer;
@@ -732,7 +717,7 @@ public static class ExtensionNet
         try
         {
             var proxyOwner = isProxy ? ProxyOwner() : null;
-            var willAnswer = Candidates(originUrl, isProxy, Array.Empty<string>()).Any();
+            var willAnswer = Candidates(originUrl, isProxy, tabId ?? -1, Array.Empty<string>()).Any();
             // Proxy posé par une extension dont l'arrière-plan n'écoute pas encore (démarrage de Plume) : on l'attend un peu
             var wait = !willAnswer && proxyOwner != null && ChromeExtensions.Installed.FirstOrDefault(e => e.Id == proxyOwner && e.Enabled) is { } owner
                        && (HasPermission(owner, "webRequestAuthProvider") || HasPermission(owner, "webRequest"));
@@ -747,7 +732,7 @@ public static class ExtensionNet
                 statusLine = isProxy ? "HTTP/1.1 407 Proxy Authentication Required" : "HTTP/1.1 401 Unauthorized",
                 responseHeaders = Array.Empty<object>(), documentLifecycle = "active", frameType = "outermost_frame",
             };
-            var ask = new AuthAsk { Key = key, Callback = callback, Details = details, Url = url, IsProxy = isProxy };
+            var ask = new AuthAsk { Key = key, Callback = callback, Details = details, Url = url, IsProxy = isProxy, TabId = tabId ?? -1 };
             AuthPending[key] = ask;
             if (willAnswer) Engine.OnUi(() => Next(ask));
             else
@@ -770,29 +755,25 @@ public static class ExtensionNet
         lock (Gate) return Effective("proxy", false)?.Ext;
     }
 
-    static IEnumerable<string> Candidates(string url, bool isProxy, IReadOnlyCollection<string> asked)
+    /// <summary>
+    /// Extensions dont l'arrière-plan écoute webRequest.onAuthRequired pour cette adresse, avec leurs écouteurs : ce sont les
+    /// écouteurs de webRequest (WebRequest.cs, mêmes filtres). Le propriétaire du proxy passe en premier.
+    /// </summary>
+    static List<(string Ext, List<string> Lids)> Candidates(string url, bool isProxy, int tabId, IReadOnlyCollection<string> asked)
     {
         var owner = isProxy ? ProxyOwner() : null;
-        var list = AuthListeners.Where(kv => !asked.Contains(kv.Key) && Matches(kv.Value, url)).Select(kv => kv.Key).ToList();
+        var list = WebRequest.AuthListeners(url, tabId, isProxy).Where(kv => !asked.Contains(kv.Key)).Select(kv => (kv.Key, kv.Value)).ToList();
         // Le propriétaire du proxy d'abord : c'est lui qui en connaît les identifiants
-        if (owner != null && list.Remove(owner)) list.Insert(0, owner);
-        return list.Where(id => ChromeExtensions.Installed.Any(e => e.Id == id && e.Enabled));
+        var mine = list.FindIndex(x => x.Key == owner);
+        if (mine > 0) { var o = list[mine]; list.RemoveAt(mine); list.Insert(0, o); }
+        return list.Where(x => ChromeExtensions.Installed.Any(e => e.Id == x.Key && e.Enabled)).ToList();
     }
 
-    static bool Matches(string[] patterns, string url)
+    /// <summary>Un arrière-plan vient d'inscrire un écouteur onAuthRequired (WebRequest.Handle) : les demandes en attente partent.</summary>
+    public static void AuthListenerAdded(string extId)
     {
-        foreach (var p in patterns)
-        {
-            if (p is "<all_urls>" or "*://*/*") return true;
-            if (string.IsNullOrEmpty(url)) continue;
-            try
-            {
-                if (ChromeExtensions.PatternRegex(p) is { } rx && System.Text.RegularExpressions.Regex.IsMatch(url, rx)) return true;
-                if (Covers(p, url)) return true;
-            }
-            catch { }
-        }
-        return false;
+        ChromeExtensions.Log($"[{extId}] webRequest.onAuthRequired : écoute");
+        Engine.OnUi(FlushWaiting);
     }
 
     static void FlushWaiting()
@@ -811,10 +792,10 @@ public static class ExtensionNet
     {
         if (Volatile.Read(ref ask.Done) != 0) return;
         try { ask.Timer?.Dispose(); } catch { }
-        foreach (var ext in Candidates(ask.Url, ask.IsProxy, ask.Asked).ToList())
+        foreach (var (ext, lids) in Candidates(ask.Url, ask.IsProxy, ask.TabId, ask.Asked))
         {
             ask.Asked.Add(ext);
-            if (!ExtensionHost.Emit(ext, "webRequest.__auth", new[] { ask.Details, ask.Key }, backgroundOnly: true)) continue;
+            if (!ExtensionHost.Emit(ext, "webRequest.__auth", new object[] { ask.Details, ask.Key, lids }, backgroundOnly: true)) continue;
             ask.Current = ext;
             // Arrière-plan muet : on passe à la suite au bout de 30 s
             ask.Timer = new Timer(_ => Engine.OnUi(() => { if (ask.Current == ext) Next(ask); }), null, 30000, Timeout.Infinite);
@@ -840,10 +821,9 @@ public static class ExtensionNet
         catch { }
     }
 
-    /// <summary>L'arrière-plan de l'extension (re)charge : ses écouteurs d'avant n'existent plus.</summary>
+    /// <summary>L'arrière-plan de l'extension (re)charge : ses écouteurs d'avant n'existent plus (retirés de WebRequest par ExtensionHost).</summary>
     public static void BackgroundReset(string extId)
     {
-        AuthListeners.TryRemove(extId, out _);
         foreach (var ask in AuthPending.Values.Where(a => a.Current == extId).ToList()) Engine.OnUi(() => Next(ask));
     }
 
@@ -857,7 +837,6 @@ public static class ExtensionNet
         CefErrorCode.NetworkChanged, CefErrorCode.NetworkIoSuspended, CefErrorCode.UnexpectedProxyAuth, CefErrorCode.ProxyAuthRequestedWithNoConnection,
     };
     static readonly ConcurrentDictionary<string, long> LastError = new();
-    static long _errorSeq;
 
     /// <summary>« ProxyConnectionFailed » → « net::ERR_PROXY_CONNECTION_FAILED » (nom des erreurs de Chrome).</summary>
     internal static string ErrorName(CefErrorCode code)
@@ -872,42 +851,25 @@ public static class ExtensionNet
         return sb.ToString();
     }
 
-    /// <summary>Une requête a échoué (fil réseau du moteur) : les extensions intéressées sont prévenues, sans inonder les pages.</summary>
-    public static void OnLoadFailed(CefErrorCode code, string url, ResourceType type, string method, int? tabId, bool mainFrame)
+    /// <summary>
+    /// Une requête a échoué (fil réseau du moteur) : proxy.onProxyError pour les extensions qui gèrent le proxy, sans inonder les pages.
+    /// webRequest.onErrorOccurred, lui, part de WebRequest.OnComplete (mêmes écouteurs et filtres que les autres évènements).
+    /// </summary>
+    public static void OnLoadFailed(CefErrorCode code)
     {
         try
         {
-            if (code is CefErrorCode.None or CefErrorCode.Aborted or CefErrorCode.BlockedByClient or CefErrorCode.BlockedByResponse) return;
-            var proxyError = _proxyActiveFlag && ProxyErrors.Contains(code);
-            var frame = type is ResourceType.MainFrame or ResourceType.SubFrame;
-            if (!proxyError && !frame) return;
-            // Au plus une fois par seconde pour une même erreur sur un même genre de ressource
+            if (!_proxyActiveFlag || !ProxyErrors.Contains(code)) return;
+            // Au plus une fois par seconde pour une même erreur
             var now = Environment.TickCount64;
-            var throttle = code + "|" + type;
+            var throttle = code.ToString();
             if (LastError.TryGetValue(throttle, out var last) && now - last < 1000) return;
             LastError[throttle] = now;
             var error = ErrorName(code);
-            var kind = type switch
-            {
-                ResourceType.MainFrame => "main_frame", ResourceType.SubFrame => "sub_frame", ResourceType.Stylesheet => "stylesheet",
-                ResourceType.Script => "script", ResourceType.Image => "image", ResourceType.FontResource => "font",
-                ResourceType.Xhr => "xmlhttprequest", ResourceType.Media => "media", ResourceType.Ping => "ping", _ => "other",
-            };
             Engine.OnUi(() =>
             {
-                foreach (var e in ChromeExtensions.Installed.Where(x => x.Enabled).ToList())
-                {
-                    if (proxyError && HasPermission(e, "proxy"))
-                        ExtensionHost.Emit(e.Id, "proxy.onProxyError", new object[] { new { fatal = true, error, details = "" } }, backgroundOnly: true);
-                    if (HasPermission(e, "webRequest"))
-                        ExtensionHost.Emit(e.Id, "webRequest.onErrorOccurred", new object[] { new
-                        {
-                            requestId = "plume-err-" + Interlocked.Increment(ref _errorSeq), url, method = string.IsNullOrEmpty(method) ? "GET" : method,
-                            frameId = mainFrame ? 0 : 1, parentFrameId = mainFrame ? -1 : 0, tabId = tabId ?? -1, type = kind,
-                            timeStamp = (double)DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), error, fromCache = false,
-                            documentLifecycle = "active", frameType = mainFrame ? "outermost_frame" : "sub_frame",
-                        } }, backgroundOnly: true);
-                }
+                foreach (var e in ChromeExtensions.Installed.Where(x => x.Enabled && HasPermission(x, "proxy")).ToList())
+                    ExtensionHost.Emit(e.Id, "proxy.onProxyError", new object[] { new { fatal = true, error, details = "" } }, backgroundOnly: true);
             });
         }
         catch { }

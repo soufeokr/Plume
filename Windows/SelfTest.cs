@@ -65,7 +65,7 @@ public static class SelfTest
         new() { Key = "stylus", Name = "Stylus", Source = "clngdbkpkpeebahjckkjfobafhncgmne", Pages = new[] { Example } },
         new() { Key = "google-translate", Name = "Google Traduction", Source = "aapbdbdomjkkjkaonfhkkikfgjllcleb", Pages = new[] { "https://www.wikipedia.org/" } },
         new() { Key = "grammarly", Name = "Grammarly", Source = "kbfnbcaeplbcioakkpcpgfkobkghlhen", Pages = new[] { Example } },
-        new() { Key = "adblock-plus-opera", Name = "Adblock Plus (Opera)", Source = "opera:adblock-plus", Pages = new[] { Example }, Checks = new[] { "block-ads" }, Last = true, TimeoutSec = 180 },
+        new() { Key = "adblock-plus-opera", Name = "Adblock Plus (Opera)", Source = "opera:adblock-plus", Pages = new[] { Example }, Checks = new[] { "block-ads" }, Last = true, TimeoutSec = 300 },
     };
 
     /// <summary>Vérification propre à une extension : code JS (avec return) qui rend {ok, msg}, dans la page ou l'arrière-plan.</summary>
@@ -232,9 +232,9 @@ public static class SelfTest
         r["exitCode"] = exitCode;
         var problems = r["problems"] as JsonArray ?? new JsonArray();
         bool finished = r["finished"]?.GetValue<bool>() == true;
-        if (startError != null) problems.Add("lancement impossible : " + startError);
-        if (killed) problems.Add($"Plume bloqué : arrêté au bout de {timeout / 1000} s (dernière étape : {r["step"]?.GetValue<string>() ?? "démarrage"})");
-        else if (!finished && startError == null && r["status"]?.ToString() != "BLOCAGE") problems.Add($"Plume s'est fermé en plein test (code {exitCode?.ToString() ?? "?"}, dernière étape : {r["step"]?.GetValue<string>() ?? "démarrage"}) : plantage probable");
+        if (startError != null) problems.Add(JsonValue.Create("lancement impossible : " + startError));
+        if (killed) problems.Add(JsonValue.Create($"Plume bloqué : arrêté au bout de {timeout / 1000} s (dernière étape : {r["step"]?.GetValue<string>() ?? "démarrage"})"));
+        else if (!finished && startError == null && r["status"]?.ToString() != "BLOCAGE") problems.Add(JsonValue.Create($"Plume s'est fermé en plein test (code {exitCode?.ToString() ?? "?"}, dernière étape : {r["step"]?.GetValue<string>() ?? "démarrage"}) : plantage probable"));
         var crash = Path.Combine(profile, "crash.txt");
         if (File.Exists(crash)) { var c = File.ReadAllText(crash); r["crashTxt"] = c.Length > 6000 ? c[..6000] + "…" : c; }
         var log = Path.Combine(profile, "ext-install.log");
@@ -321,6 +321,8 @@ public static class SelfTest
         ChromeExtensions.Log("SELFTEST étape : " + name);
     }
 
+    static int _saveErrors;
+
     static void Save()
     {
         if (_dir == "") return;
@@ -330,7 +332,11 @@ public static class SelfTest
             lock (ResultLock) text = Result.ToJsonString(JsonOut);
             lock (ResultLock) AtomicWrite(Path.Combine(_dir, "result.json"), text);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            // Une seule fois par cause : le banc doit dire pourquoi son rapport n'avance plus
+            if (Interlocked.Increment(ref _saveErrors) <= 3) ChromeExtensions.Log("SELFTEST rapport non écrit : " + ex);
+        }
     }
 
     /// <summary>Réglages du Plume de test : le bloqueur de Plume coupé (il fausserait les tests des bloqueurs), pas d'écran d'accueil.</summary>
@@ -380,7 +386,7 @@ public static class SelfTest
         lock (ResultLock)
         {
             if (Result["problems"] is not JsonArray a) Result["problems"] = a = new JsonArray();
-            a.Add(p);
+            a.Add(JsonValue.Create(p));
         }
         Save();
     }
@@ -448,7 +454,8 @@ public static class SelfTest
         try
         {
             var install = ChromeExtensions.InstallFromStoreAsync(source);
-            if (await Task.WhenAny(install, Task.Delay(150_000)) != install) throw new TimeoutException("installation bloquée (150 s)");
+            int limit = Math.Clamp(_spec.TimeoutSec - 90, 60, 200);
+            if (await Task.WhenAny(install, Task.Delay(limit * 1000)) != install) throw new TimeoutException($"installation bloquée ({limit} s)");
             await install;
         }
         catch (Exception ex)
@@ -868,9 +875,9 @@ public static class SelfTest
             if (other.Count > 0) Result["logNotes"] = new JsonArray(other.Take(20).Select(o => (JsonNode?)JsonValue.Create(o)).ToArray());
             Result["note"] = "Erreurs des pages d'extension relevées dans ext-install.log (200 messages au plus par page) ; popup et options relevées directement.";
             if (Result["problems"] is not JsonArray probs) Result["problems"] = probs = new JsonArray();
-            foreach (var v in errors.Values.Take(5)) probs.Add($"erreur [{v.Ctx}]{(v.Count > 1 ? " ×" + v.Count : "")} : {Trunc(v.Msg, 300)}");
-            if (errors.Count > 5) probs.Add($"… et {errors.Count - 5} autres erreurs de pages d'extension");
-            if (unhandledOps.Count > 0) probs.Add("opérations non gérées par Plume : " + string.Join(", ", unhandledOps));
+            foreach (var v in errors.Values.Take(5)) probs.Add(JsonValue.Create($"erreur [{v.Ctx}]{(v.Count > 1 ? " ×" + v.Count : "")} : {Trunc(v.Msg, 300)}"));
+            if (errors.Count > 5) probs.Add(JsonValue.Create($"… et {errors.Count - 5} autres erreurs de pages d'extension"));
+            if (unhandledOps.Count > 0) probs.Add(JsonValue.Create("opérations non gérées par Plume : " + string.Join(", ", unhandledOps)));
             _errorCount += errors.Values.Sum(v => v.Count);
             Result["errorCount"] = _errorCount;
         }

@@ -437,7 +437,7 @@ public static class ChromeExtensions
     public static IReadOnlyList<string> Scripts() => Parts().Select(p => p.Code).ToList();
 
     /// <summary>Un script du monde de la page : son code, et quand il sert (pour le rattrapage, voir FallbackScripts).</summary>
-    sealed record PagePart(string Code, string Kind, bool AllFrames);
+    sealed record PagePart(string Code, string Kind, bool AllFrames, string Guard);
 
     static IReadOnlyList<PagePart> Parts()
     {
@@ -456,17 +456,17 @@ public static class ChromeExtensions
     /// Filet de sécurité (contexte JavaScript créé, voir BrowserTab) : les scripts du monde de la page utiles à ce cadre,
     /// à relancer s'ils n'ont pas tourné. Chacun a sa garde : rien ne tourne deux fois.
     /// </summary>
-    public static List<string> FallbackScripts(string url, bool mainFrame)
+    public static List<(string Guard, string Code)> FallbackScripts(string url, bool mainFrame)
     {
-        var result = new List<string>();
+        var result = new List<(string Guard, string Code)>();
         if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return result;
         bool plume = Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Host.Equals(BrowserTab.StartHost, StringComparison.OrdinalIgnoreCase);
         foreach (var p in Parts())
         {
-            if (p.Kind == "pages") { if (plume && mainFrame && url.Contains("/ext/", StringComparison.OrdinalIgnoreCase)) result.Add(p.Code); }
+            if (p.Kind == "pages") { if (plume && mainFrame && url.Contains("/ext/", StringComparison.OrdinalIgnoreCase)) result.Add((p.Guard, p.Code)); }
             else if (plume) continue;
-            else if (p.Kind == "external") { if (Installed.Any(e => e.Enabled && e.ExternalMatches.Select(PatternToRegex).Any(r => r != null && Regex.IsMatch(url, r)))) result.Add(p.Code); }
-            else if (mainFrame || p.AllFrames) result.Add(p.Code);
+            else if (p.Kind == "external") { if (Installed.Any(e => e.Enabled && e.ExternalMatches.Select(PatternToRegex).Any(r => r != null && Regex.IsMatch(url, r)))) result.Add((p.Guard, p.Code)); }
+            else if (mainFrame || p.AllFrames) result.Add((p.Guard, p.Code));
         }
         return result;
     }
@@ -476,7 +476,7 @@ public static class ChromeExtensions
         var list = new List<PagePart>();
         var enabled = Installed.Where(e => e.Enabled).ToList();
         if (enabled.Count == 0) return list;
-        if (BuildExternal(enabled) is { } external) list.Add(new PagePart(external, "external", true));
+        if (BuildExternal(enabled) is { } external) list.Add(new PagePart(external, "external", true, "__plumeExtX"));
         // Pages de Plume : rien, sauf les pages d'une extension (options, onboarding…) ouvertes dans un onglet, qui reçoivent son chrome.*
         var pages = new StringBuilder();
         pages.Append("(function(){if(location.host!==").Append(Json(BrowserTab.StartHost)).Append("||window.__plumeExtP)return;");
@@ -489,20 +489,21 @@ public static class ChromeExtensions
         pages.Append(string.Join(',', enabled.Select(e => Json(e.Id) + ":[" + JsonSerializer.Serialize(e.Messages) + "," + e.ManifestJson + "]")));
         pages.Append("};var c=__plx.api(hit[0],'page',hit[1],info[hit[0]][0],info[hit[0]][1]);");
         pages.Append("try{Object.defineProperty(window,'chrome',{value:c,configurable:true,writable:true});}catch(e){window.chrome=c;}window.browser=c;})();");
-        list.Add(new PagePart(pages.ToString(), "pages", false));
+        list.Add(new PagePart(pages.ToString(), "pages", false, "__plumeExtP"));
         // Dans la page elle-même : seulement les scripts « MAIN », sans API ni pont (la page ne voit jamais chrome.* des extensions)
         foreach (var ext in enabled.Where(e => AllScripts(e).Any(s => s.World == "MAIN")))
         {
             try
             {
                 var sb = new StringBuilder();
-                var guard = Json("__plumeM_" + Regex.Replace(ext.Id, "[^A-Za-z0-9_]", "_"));
+                var guardName = "__plumeM_" + Regex.Replace(ext.Id, "[^A-Za-z0-9_]", "_");
+                var guard = Json(guardName);
                 sb.Append("(function(){if(location.host===").Append(Json(BrowserTab.StartHost)).Append("||window[").Append(guard).Append("])return;");
                 sb.Append("try{Object.defineProperty(window,").Append(guard).Append(",{value:1});}catch(e){}window.__plumeExt=1;var top=window===window.top,href=location.href;");
                 sb.Append(Runtime);
                 AppendExtension(sb, ext, mainWorld: true);
                 sb.Append("})();");
-                list.Add(new PagePart(sb.ToString(), "main", AllScripts(ext).Any(s => s.World == "MAIN" && s.AllFrames)));
+                list.Add(new PagePart(sb.ToString(), "main", AllScripts(ext).Any(s => s.World == "MAIN" && s.AllFrames), guardName));
             }
             catch (Exception ex) { Log($"Scripts MAIN de {ext.Id} illisibles : {ex.Message}"); }
         }

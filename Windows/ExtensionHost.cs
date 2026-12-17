@@ -156,10 +156,12 @@ public static class ExtensionHost
     {
         public required Endpoint Asker;
         public required long Callback;
-        public required Endpoint[] Targets { get; set; }
+        public required Endpoint[] Targets;
         public int Remaining;
         public int NoListener;
         public bool Done;
+        /// <summary>Destinataires (indices dans Targets) déjà comptés : réponse, « rien », ou disparus.</summary>
+        public readonly HashSet<int> Counted = new();
     }
 
     const string NoConnection = "Could not establish connection. Receiving end does not exist.";
@@ -697,8 +699,12 @@ public static class ExtensionHost
             case "reply":
             {
                 var key = Arg(0).GetString() ?? "";
-                if (!Replies.TryGetValue(key, out var pr) || pr.Done || !pr.Targets.Any(t => t.Same(me))) break;
+                if (!Replies.TryGetValue(key, out var pr) || pr.Done) break;
+                int who = -1;
+                for (int i = 0; i < pr.Targets.Length && who < 0; i++) if (!pr.Counted.Contains(i) && pr.Targets[i].Same(me)) who = i;
+                if (who < 0) break;
                 bool none = Arg(2).ValueKind == JsonValueKind.True;
+                pr.Counted.Add(who);
                 pr.Remaining--;
                 if (Arg(3).ValueKind == JsonValueKind.True) pr.NoListener++;
                 if (!none)
@@ -1044,15 +1050,17 @@ public static class ExtensionHost
         foreach (var (key, pr) in Replies.ToList())
         {
             if (pr.Done) continue;
-            int n = pr.Targets.Count(gone);
+            // Seuls les destinataires qui n'ont pas encore répondu comptent : ils attendaient une réponse asynchrone
+            int n = 0;
+            for (int i = 0; i < pr.Targets.Length; i++)
+                if (!pr.Counted.Contains(i) && gone(pr.Targets[i])) { pr.Counted.Add(i); n++; }
             if (n == 0) continue;
-            pr.Targets = pr.Targets.Where(t => !gone(t)).ToArray();
             pr.Remaining -= n;
             if (pr.Remaining > 0) continue;
             pr.Done = true;
             Replies.Remove(key);
-            if (pr.Targets.Length == 0 || pr.NoListener >= pr.Targets.Length) pr.Asker.Send(new { k = "res", cb = pr.Callback, error = AsyncClosed });
-            else pr.Asker.Send(new { k = "res", cb = pr.Callback, noResponse = true });
+            // Un destinataire avait promis une réponse (return true) puis a disparu : erreur de Chrome pour ce cas
+            pr.Asker.Send(new { k = "res", cb = pr.Callback, error = AsyncClosed });
         }
     }
 

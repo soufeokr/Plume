@@ -117,18 +117,39 @@ public partial class BrowserTab
     /// </summary>
     sealed class PageScriptsHandler : IRenderProcessMessageHandler
     {
+        // Un seul contrôle à la fois par cadre (plusieurs contextes créés de suite pour un même document)
+        static readonly ConcurrentDictionary<string, byte> Busy = new();
+
         public void OnContextCreated(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame)
         {
             try
             {
                 if (frame == null || !frame.IsValid) return;
-                var url = frame.Url ?? "";
-                var scripts = ChromeExtensions.FallbackScripts(url, frame.IsMain);
+                var scripts = ChromeExtensions.FallbackScripts(frame.Url ?? "", frame.IsMain);
                 if (scripts.Count == 0) return;
-                frame.ExecuteJavaScriptAsync("window.__plumeLate=1;");
-                foreach (var code in scripts) frame.ExecuteJavaScriptAsync(code);
+                var key = frame.Identifier;
+                if (!Busy.TryAdd(key, 0)) return;
+                _ = CheckAsync(frame, key, scripts);
             }
             catch (Exception ex) { ChromeExtensions.Log("Scripts de page (rattrapage) : " + ex.Message); }
+        }
+
+        /// <summary>Lit d'abord les gardes (quelques octets) ; n'envoie que les scripts qui n'ont pas tourné.</summary>
+        static async Task CheckAsync(IFrame frame, string key, List<(string Guard, string Code)> scripts)
+        {
+            try
+            {
+                var probe = "[" + string.Join(",", scripts.Select(x => "!!window[" + JsonSerializer.Serialize(x.Guard) + "]")) + "]";
+                var r = await frame.EvaluateScriptAsync(probe, timeout: TimeSpan.FromSeconds(5));
+                if (!r.Success || r.Result is not IList<object> seen || !frame.IsValid) return;
+                var missing = scripts.Where((x, i) => i < seen.Count && seen[i] is false).ToList();
+                if (missing.Count == 0) return;
+                ChromeExtensions.Log($"Scripts de page rattrapés ({missing.Count}) dans {(frame.IsMain ? "la page" : "un cadre")} {(frame.Url ?? "").Split('?')[0]}");
+                frame.ExecuteJavaScriptAsync("window.__plumeLate=1;");
+                foreach (var (_, code) in missing) frame.ExecuteJavaScriptAsync(code);
+            }
+            catch { }
+            finally { Busy.TryRemove(key, out var _done); }
         }
 
         public void OnContextReleased(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame) { }

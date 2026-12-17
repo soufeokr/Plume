@@ -9,6 +9,9 @@ public partial class App : Application
     /// <summary>Paramètres réinitialisés : plus aucune sauvegarde jusqu'à la fermeture.</summary>
     public static bool SkipSettingsSave;
 
+    /// <summary>Lancé par le banc de test (plume.exe --selftest) : aucune fenêtre bloquante, rapport dans un fichier.</summary>
+    public static bool SelfTestMode;
+
     public static Settings Settings { get; private set; } = new();
 
     public App()
@@ -18,6 +21,7 @@ public partial class App : Application
         DispatcherUnhandledException += (_, e) =>
         {
             e.Handled = true;
+            if (SelfTestMode) { SelfTest.NoteCrash(e.Exception.ToString()); return; }
             var now = DateTime.UtcNow;
             _errors.RemoveAll(t => now - t > TimeSpan.FromSeconds(15));
             _errors.Add(now);
@@ -37,6 +41,7 @@ public partial class App : Application
         }
 
         Settings = Settings.Load();
+        if (SelfTestMode) SelfTest.PrepareSettings(Settings);
         Task.Run(Updater.Cleanup); // fichiers laissés par la mise à jour précédente
 
         // Couleurs du thème choisi (et couleur d'accent forcée dans settings.json, s'il y en a une)
@@ -70,6 +75,7 @@ public partial class App : Application
         StartPage.Prepare();
         if (!Engine.Init())
         {
+            if (SelfTestMode) { SelfTest.ChildFatal("Le moteur Chromium n'a pas pu démarrer."); Shutdown(2); return; }
             // Un Plume tourne déjà avec ce profil : il ouvre lui-même la fenêtre ou le lien demandé (Engine.cs)
             bool otherPlume = System.Diagnostics.Process.GetProcessesByName("Plume").Any(p => p.Id != Environment.ProcessId);
             bool trial = System.Diagnostics.Process.GetProcessesByName("PlumeChromium").Length > 0;
@@ -84,6 +90,7 @@ public partial class App : Application
         Task.Run(LegacyIdentity.RemoveOnce); // ancienne version WebView2 : paquet d'identité retiré une fois
 
         base.OnStartup(e);
+        if (SelfTestMode) SelfTest.StartChild();
     }
 
     /// <summary>Thème selon le mode choisi : clair (Nacre), sombre (le dernier thème sombre), ou comme Windows.</summary>
@@ -125,6 +132,7 @@ public partial class App : Application
         var text = ex?.ToString() ?? "Erreur inconnue";
         var log = Path.Combine(Settings.Folder, "crash.txt");
         try { Directory.CreateDirectory(Settings.Folder); File.WriteAllText(log, text); } catch { }
+        if (SelfTestMode) { SelfTest.NoteCrash(text); return; }
         try { Clipboard.SetText(text); } catch { }
         if (_showing) return; // une seule fenêtre d'erreur à la fois
         _showing = true;
@@ -152,6 +160,9 @@ public static class Program
     {
         int exit = CefSharp.BrowserSubprocess.SelfHost.Main(args);
         if (exit >= 0) return exit;
+        // Banc de test des extensions : le chef d'orchestre lance un Plume isolé par extension (SelfTest.cs)
+        if (args.Length > 0 && args[0] == "--selftest") return SelfTest.Orchestrate(args);
+        if (args.Contains("--selftest-child")) App.SelfTestMode = true;
         var app = new App();
         app.InitializeComponent();
         return app.Run();

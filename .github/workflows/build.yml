@@ -120,6 +120,42 @@ jobs:
           path: Plume-*-windows-x64.zip
           if-no-files-found: error
 
+  # Banc de test des extensions (Windows/SelfTest.cs) : seulement à la demande (onglet Actions → « Run workflow »),
+  # jamais sur un push. Il ne bloque rien : la publication ne l'attend pas et son échec n'arrête pas le build.
+  # Résultat : artefact « selftest » (report.json, summary.md, captures PNG, ext-install.log par extension).
+  selftest:
+    name: Test des extensions
+    if: github.event_name == 'workflow_dispatch'
+    needs: windows
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 40
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Plume-windows
+          path: plume
+
+      - name: Banc de test
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          $exe = (Resolve-Path plume/Plume.exe).Path
+          # Plume est une application fenêtrée : on attend sa fin explicitement (délai global borné)
+          $p = Start-Process -FilePath $exe -ArgumentList @('--selftest', (Resolve-Path out).Path, '--parallel', '3', '--timeout-min', '24') -PassThru
+          if (-not $p.WaitForExit(28 * 60 * 1000)) { Write-Warning "Banc de test arrêté (délai dépassé)"; $p.Kill($true) }
+          Get-Process Plume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          if (Test-Path out/summary.md) { Get-Content out/summary.md -Encoding utf8 | Out-String | Write-Output; Get-Content out/summary.md -Encoding utf8 -Raw | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY }
+          else { Write-Warning "Pas de summary.md" }
+          if (Test-Path out/selftest.log) { Get-Content out/selftest.log -Encoding utf8 }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: selftest
+          path: out/
+          if-no-files-found: warn
+
   android:
     name: Android
     runs-on: ubuntu-latest

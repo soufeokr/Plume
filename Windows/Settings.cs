@@ -6,8 +6,10 @@ namespace Plume;
 /// <summary>Réglages, enregistrés dans %AppData%\Plume\settings.json (modifiable à la main).</summary>
 public class Settings
 {
+    /// <summary>Dossier du profil : %AppData%\Plume, ou PLUME_PROFILE s'il est défini (banc de test : profil isolé).</summary>
     public static readonly string Folder =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Plume");
+        Environment.GetEnvironmentVariable("PLUME_PROFILE") is { Length: > 0 } profile ? Path.GetFullPath(profile)
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Plume");
 
     static string FilePath => Path.Combine(Folder, "settings.json");
 

@@ -676,8 +676,11 @@ public static class SelfTest
         {
             tab = await main.ExtCreateTab("about:blank", true);
             if (!await WaitUntil(() => tab.Browser is { IsBrowserInitialized: true }, 20_000)) { rep["status"] = "NON CHARGÉE"; AddProblem("options : onglet pas créé"); return rep; }
+            var consoleAll = new List<string>();
+            rep["console"] = null;
             tab.Browser!.ConsoleMessage += (_, e) =>
             {
+                lock (consoleAll) if (consoleAll.Count < 30) consoleAll.Add(Trunc($"{e.Level}: {e.Message} @ {e.Source}:{e.Line}", 300));
                 if (!(e.Source ?? "").StartsWith(url[..url.IndexOf("/ext/", StringComparison.Ordinal)], StringComparison.OrdinalIgnoreCase) && !(e.Message ?? "").StartsWith("PLX-STACK", StringComparison.Ordinal)) return;
                 var msg = $"{e.Message} @ {e.Source}:{e.Line}";
                 lock (errors)
@@ -703,6 +706,7 @@ public static class SelfTest
             rep["dom"] = dom.Value?.DeepClone();
             if (dom.Error != null) rep["domError"] = dom.Error;
             lock (navs) rep["navigations"] = ToArray(navs);
+            lock (consoleAll) rep["console"] = ToArray(consoleAll);
             var png = await ScreenshotAsync(tab.Browser!);
             if (png != null)
             {

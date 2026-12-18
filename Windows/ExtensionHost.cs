@@ -127,7 +127,7 @@ public static partial class ExtensionHost
         if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return null;
         var html = File.ReadAllText(full).TrimStart('\uFEFF');
         var api = Regex.Replace(ApiScript(ext, "page"), "</(script)", "<\\/$1", RegexOptions.IgnoreCase);
-        var inject = "<meta charset=\"utf-8\">" + BaseTag(ext) + "<script>if(!window.__plumeExtP){try{Object.defineProperty(window,'__plumeExtP',{value:1});}catch(e){}window.__plumeExt=1;" + api + "}</script>";
+        var inject = "<meta charset=\"utf-8\">" + BaseTag(ext) + "<script>if(!window.__plumeExtP){try{Object.defineProperty(window,'__plumeExtP',{value:1});}catch(e){}window.__plumeExt=1;" + api + "}" + RootPathJs(ext) + "</script>";
         var doctype = Regex.Match(html, @"^\s*<!doctype[^>]*>", RegexOptions.IgnoreCase);
         var page = doctype.Success ? html[..doctype.Length] + inject + html[doctype.Length..] : inject + html;
         return ResourceHandler.FromByteArray(Encoding.UTF8.GetBytes(page), "text/html");
@@ -388,8 +388,7 @@ public static partial class ExtensionHost
         var guard = ctx == "bg" ? "location.href.indexOf(" + J($"https://{BrowserTab.StartHost}/_generated_background_page.html") + ")!==0&&"
                   : RootPath(ext) ? "location.origin!==" + J($"https://{BrowserTab.StartHost}") + "&&" : "";
         // Page d'une extension « RootPath » : elle prend son adresse à la racine (voir RootPath)
-        var rootPath = ctx != "bg" && RootPath(ext)
-            ? "try{var B=" + J(BaseUrl(ext)) + ";if(location.href.indexOf(B)===0)history.replaceState(history.state,'','/'+location.href.slice(B.length));}catch(e){}" : "";
+        var rootPath = ctx != "bg" ? RootPathJs(ext) : "";
         return "(function(){if(" + guard + "location.href.indexOf(" + J(BaseUrl(ext)) + ")!==0)return;" + ExtensionApi.For() +
                "var c=__plx.api(" + J(ext.Id) + "," + J(ctx) + "," + J(BaseUrl(ext)) + "," + JsonSerializer.Serialize(ext.Messages) + "," + ext.ManifestJson + "," + opt + ");" +
                "try{Object.defineProperty(window,'chrome',{value:c,configurable:true,writable:true});}catch(e){window.chrome=c;}window.browser=c;" + rootPath +
@@ -420,6 +419,17 @@ public static partial class ExtensionHost
         var path = Uri.UnescapeDataString(q >= 0 ? rel[..q] : rel);
         return path.Length > 0 && File.Exists(Path.Combine(ext.Folder, path)) ? BaseUrl(ext) + rel : url;
     }
+
+    /// <summary>
+    /// sender.url d'une page d'extension « RootPath », comme Chrome : chrome-extension://id/page.html, sans origin. Tampermonkey
+    /// ne reconnaît ses propres pages (popup, options) qu'à ce préfixe codé en dur et refuse sinon loadTree & co.
+    /// </summary>
+    static string ChromeUrl(ChromeExtension ext, string url) =>
+        url.StartsWith(BaseUrl(ext), StringComparison.OrdinalIgnoreCase) ? "chrome-extension://" + ext.Id + "/" + url[BaseUrl(ext).Length..] : url;
+
+    /// <summary>Script qui met une page d'extension « RootPath » à son adresse racine (rien pour les autres).</summary>
+    static string RootPathJs(ChromeExtension ext) => RootPath(ext)
+        ? "try{var B=" + J(BaseUrl(ext)) + ";if(location.href.indexOf(B)===0)history.replaceState(history.state,'','/'+location.href.slice(B.length));}catch(e){}" : "";
 
     /// <summary>En-tête injecté dans le HTML d'une page d'extension : &lt;base&gt; pour les extensions « RootPath ».</summary>
     static string BaseTag(ChromeExtension ext) => RootPath(ext) ? $"<base href=\"{System.Net.WebUtility.HtmlEncode(BaseUrl(ext))}\">" : "";
@@ -1277,11 +1287,14 @@ public static partial class ExtensionHost
         if (from.Tab == null)
         {
             var url = from.Url is { Length: > 0 } u ? u : BaseUrl(ext);
+            if (RootPath(ext)) return new { id = ext.Id, url = ChromeUrl(ext, url) };
             return new { id = ext.Id, url, origin = BaseUrl(ext).TrimEnd('/') };
         }
         var (frameId, furl) = FrameOf(from);
         var doc = from.Context != 0 && from.Tab.ContextFrame(from.Context) is { } cf ? cf.DocumentId
                 : frameId == 0 ? from.Tab.MainDocumentId : from.Tab.DocumentIdOf(frameId);
+        if (RootPath(ext) && furl.StartsWith(BaseUrl(ext), StringComparison.OrdinalIgnoreCase))
+            return new { id = ext.Id, tab = TabInfo(from.Tab), frameId, documentId = doc, documentLifecycle = "active", url = ChromeUrl(ext, furl) };
         return new { id = ext.Id, tab = TabInfo(from.Tab), frameId, documentId = doc, documentLifecycle = "active", url = furl, origin = Origin(furl) };
     }
 

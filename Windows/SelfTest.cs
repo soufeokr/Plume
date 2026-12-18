@@ -648,7 +648,21 @@ public static partial class SelfTest
 
         // ── Popup et options, hors écran ──
         Step("popup");
+        // Comme l'utilisateur : la popup s'ouvre au-dessus d'un site (onglet actif), pas de la page d'accueil de Plume
+        // (Adblock Plus y lit l'état du site ; sur une page interne, son arrière-plan ne répond rien)
+        BrowserTab? under = null;
+        if (ext.Popup != null)
+        {
+            try
+            {
+                under = await main.ExtCreateTab(Example, true);
+                await WaitUntil(() => (under.Browser?.Address ?? "").StartsWith(Example, StringComparison.OrdinalIgnoreCase) && !under.IsLoading, 20_000, 300);
+                await Task.Delay(1500);
+            }
+            catch { }
+        }
         Set("popup", ext.Popup == null ? new JsonObject { ["status"] = "aucune" } : await TestPageAsync(ext, ext.Popup, "popup", 400, 600));
+        if (under != null) { try { if (main.ExtTabs().Count() > 1) main.ExtClose(under); } catch { } }
         Step("options");
         // Plume ouvre toujours la page d'options dans un onglet (ExtensionHost.OpenOptions) : elle est testée là, avec son
         // onglet (sender.tab), comme l'utilisateur la voit

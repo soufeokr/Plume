@@ -87,7 +87,11 @@ public static partial class SelfTest
             // ouverte (ni popup, ni panneau latéral, ni document hors écran) : Chrome rejette de même (« Receiving end does not exist »).
             new() { Ctx = "bg", Pattern = @"Could not establish connection\. Receiving end does not exist\.", Why = "messages du service worker d'Acrobat vers ses pages alors qu'aucune n'est ouverte, rejet identique dans Chrome" } } },
         new() { Key = "dark-reader", Name = "Dark Reader", Source = "eimadpbcbfnmbkopoojfekhnkhdbieeh", Pages = new[] { Example }, Checks = new[] { "dark-page" } },
-        new() { Key = "bitwarden", Name = "Bitwarden", Source = "nngceckbapebfimnlniiiahkandclblb", Pages = new[] { Example } },
+        new() { Key = "bitwarden", Name = "Bitwarden", Source = "nngceckbapebfimnlniiiahkandclblb", Pages = new[] { Example }, Known = new KnownError[] {
+            // Le service worker diffuse ses messages internes (BrowserApi.sendMessage → chrome.runtime.sendMessage, promesse non
+            // interceptée) même quand aucune de ses pages n'est ouverte (popup fermée) : Chrome rejette de même, l'erreur
+            // « Could not establish connection » apparaît aussi dans la console du service worker de Bitwarden sous Chrome.
+            new() { Ctx = "bg", Pattern = @"Could not establish connection\. Receiving end does not exist\.", Why = "diffusion des messages internes du service worker de Bitwarden sans page ouverte, rejet identique dans Chrome" } } },
         new() { Key = "sponsorblock", Name = "SponsorBlock", Source = "mnjggcdmjocbbbhaepdhchncahnbgone", Pages = new[] { YouTubeWatch } },
         new() { Key = "tampermonkey", Name = "Tampermonkey", Source = "dhdgffkkebhmkfjojejmpbldmpobfkfo", Pages = new[] { Example } },
         new() { Key = "return-youtube-dislike", Name = "Return YouTube Dislike", Source = "gebbhagfogifgggkldgodflihgfeippi", Pages = new[] { YouTubeWatch } },

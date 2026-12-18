@@ -858,6 +858,8 @@ public static partial class ExtensionHost
             return;
         }
         if (message is not string text || !text.Contains(Token)) return;
+        // Page déjà fermée (popup, arrière-plan recréé) : ses derniers messages n'ont plus personne à qui répondre
+        if (source.IsDisposed) return;
         // Réponse de webRequest bloquant : appliquée tout de suite, sans attendre le fil de l'interface (la requête attend)
         if (WebRequest.TryReply(source, text)) return;
         // Adresse réelle du cadre qui parle, lue tout de suite (le cadre peut disparaître) : elle décide des droits
@@ -899,7 +901,12 @@ public static partial class ExtensionHost
             else if (frame != null) diag = "cadre invalide";
             if (frame == null && source.GetBrowser()?.MainFrame is { IsValid: true } mf0) url = mf0.Url ?? "";
         }
-        catch (Exception ex) { diag += " exception " + ex.GetType().Name; }
+        catch (Exception ex)
+        {
+            diag += " exception " + ex.GetType().Name;
+            // Cadre déjà libéré : l'adresse de la page qui parle (arrière-plan, popup), si elle existe encore
+            try { if (!source.IsDisposed && source.GetBrowser()?.MainFrame is { IsValid: true } mf1) { url = mf1.Url ?? ""; isMain = true; } } catch { }
+        }
         if (url.Length == 0 && TraceOn) ChromeExtensions.Log("message d'une page sans adresse de cadre : " + diag);
         return (url, isMain);
     }
@@ -1333,14 +1340,15 @@ public static partial class ExtensionHost
         if (from.Tab == null)
         {
             var url = from.Url is { Length: > 0 } u ? u : BaseUrl(ext);
-            if (RootPath(ext)) return new { id = ext.Id, url = ChromeUrl(ext, url) };
+            // (adresse racine de la page, https://plume.local/action.html, ramenée d'abord à celle de l'extension)
+            if (RootPath(ext)) return new { id = ext.Id, url = ChromeUrl(ext, FromRoot(ext, url)) };
             return new { id = ext.Id, url, origin = BaseUrl(ext).TrimEnd('/') };
         }
         var (frameId, furl) = FrameOf(from);
         var doc = from.Context != 0 && from.Tab.ContextFrame(from.Context) is { } cf ? cf.DocumentId
                 : frameId == 0 ? from.Tab.MainDocumentId : from.Tab.DocumentIdOf(frameId);
-        if (RootPath(ext) && furl.StartsWith(BaseUrl(ext), StringComparison.OrdinalIgnoreCase))
-            return new { id = ext.Id, tab = TabInfo(from.Tab), frameId, documentId = doc, documentLifecycle = "active", url = ChromeUrl(ext, furl) };
+        if (RootPath(ext) && FromRoot(ext, furl) is var rf && rf.StartsWith(BaseUrl(ext), StringComparison.OrdinalIgnoreCase))
+            return new { id = ext.Id, tab = TabInfo(from.Tab), frameId, documentId = doc, documentLifecycle = "active", url = ChromeUrl(ext, rf) };
         return new { id = ext.Id, tab = TabInfo(from.Tab), frameId, documentId = doc, documentLifecycle = "active", url = furl, origin = Origin(furl) };
     }
 
@@ -1944,6 +1952,9 @@ public static partial class ExtensionHost
                 var old = a.TryGetPropertyValue(p.Name, out var o) ? o?.DeepClone() : null;
                 var nv = JsonNode.Parse(p.Value.GetRawText());
                 a[p.Name] = nv;
+                // Comme Chrome : valeur identique, pas d'évènement. Sinon une extension qui réécrit dans son onChanged
+                // (Adobe Acrobat) tourne en boucle : des milliers d'écritures et de messages, jusqu'au plantage de Plume
+                if (old != null && nv != null && old.ToJsonString() == nv.ToJsonString()) continue;
                 var change = new JsonObject { ["newValue"] = nv?.DeepClone() };
                 if (old != null) change["oldValue"] = old;
                 changes[p.Name] = change;

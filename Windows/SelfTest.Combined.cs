@@ -517,6 +517,8 @@ public static partial class SelfTest
         Step("préchauffage");
         await Task.Delay(Math.Clamp(_spec.WarmupSec, 10, 300) * 1000);
         Set("backgroundsAfterWarmup", await BackgroundsReadyAsync(exts, 20));
+        Set("dnrExplain", ExplainDnr());
+        Set("sessionAfterWarmup", new JsonArray(main.ExtTabs().Select(t => (JsonNode?)JsonValue.Create(t.RawUrl + " | " + t.Browser?.Address + " | " + t.Title)).ToArray()));
         Step("fin");
     }
 
@@ -547,6 +549,7 @@ public static partial class SelfTest
             Step("observation");
             await Task.Delay(45_000);
             Set("backgroundsAfter", await BackgroundsReadyAsync(exts, 15));
+            Set("dnrExplain", ExplainDnr());
             Step("fin");
             return;
         }
@@ -587,12 +590,70 @@ public static partial class SelfTest
         Step("page " + ProtonAccount);
         pages.Add(await TestTabAsync(main, only, ProtonAccount, 2, new() { ("proton-external", proton) }, checkResults));
         Set("pages", pages.DeepClone());
+        // Qui bloque quoi (règles DNR de chaque extension ; à défaut, un écouteur webRequest) et qui a reçu les messages externes
+        Set("dnrExplain", ExplainDnr());
+        foreach (var c in checkResults.OfType<JsonObject>().Where(c => c["name"]?.ToString() == "proton-external"))
+        {
+            var lines = ReadLogLines();
+            bool Delivered(string id) => lines.Any(l => l.Contains("externe [" + id + "]") && l.Contains("accepté"));
+            c["deliveredToPass"] = Delivered(PassId);
+            c["deliveredToVpn"] = Delivered(VpnId);
+            c["externalLog"] = new JsonArray(lines.Where(l => l.Contains("externe [")).TakeLast(12).Select(l => (JsonNode?)JsonValue.Create(Trunc(l, 300))).ToArray());
+            // VPN : une absence de réponse est normale si son écouteur ne répond pas à un message inconnu ; il doit l'avoir reçu
+            var msg = c["msg"]?.ToString() ?? "";
+            bool vpnTimeoutOnly = msg.Contains("VPN (") && msg[msg.IndexOf("VPN (")..].StartsWith("VPN (onMessageExternal dans son code : true) : pas de réponse");
+            if (c["ok"]?.GetValue<bool>() != true && vpnTimeoutOnly && Delivered(VpnId) && msg.StartsWith("Pass : réponse") && msg.Contains("extension non autorisée : erreur"))
+                c["ok"] = true;
+            c["msg"] = msg + $" ; livré à Pass : {Delivered(PassId)}, livré au VPN : {Delivered(VpnId)}";
+        }
         Set("checks", checkResults.DeepClone());
         foreach (var c in checkResults.OfType<JsonObject>().Where(c => c["ok"]?.GetValue<bool>() != true))
             AddProblem($"vérification {c["name"]} : {c["msg"]}");
         // Arrière-plans toujours là après tout ça (aucun n'a planté pendant les tests)
         Set("backgroundsAfter", await BackgroundsReadyAsync(exts, 15));
         Step("fin");
+    }
+
+    /// <summary>
+    /// Règles DNR qui décident de quelques requêtes de test, extension par extension (règle, liste, action, priorité) :
+    /// pour savoir quel bloqueur bloque une requête normale ou laisse passer une régie quand ils sont ensemble.
+    /// </summary>
+    static JsonObject ExplainDnr()
+    {
+        var o = new JsonObject();
+        try
+        {
+            var active = typeof(DeclarativeNetRequest).GetField("_active", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)?.GetValue(null) as DeclarativeNetRequest.ExtRules[];
+            if (active == null) { o["error"] = "règles DNR inaccessibles"; return o; }
+            o["extensions"] = new JsonArray(active.Select(x => (JsonNode?)JsonValue.Create($"{x.ExtId} : {x.Sets.Length} listes")).ToArray());
+            var probes = new (string Url, string? Init, int Type)[]
+            {
+                ("https://www.youtube.com/", null, DeclarativeNetRequest.TMainFrame),
+                ("https://www.wikipedia.org/static/favicon/wikipedia.ico", Example, DeclarativeNetRequest.TXhr),
+                ("https://upload.wikimedia.org/wikipedia/commons/6/63/Wikipedia-logo.png", Example, DeclarativeNetRequest.TXhr),
+                ("https://example.org/", Example, DeclarativeNetRequest.TXhr),
+                ("https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js", Example, DeclarativeNetRequest.TXhr),
+                ("https://www.google-analytics.com/analytics.js", Example, DeclarativeNetRequest.TScript),
+                ("https://securepubads.g.doubleclick.net/tag/js/gpt.js", Example, DeclarativeNetRequest.TScript),
+            };
+            foreach (var (url, init, type) in probes)
+            {
+                var r = new DeclarativeNetRequest.Request(url, init, type, DeclarativeNetRequest.MethodIndex("GET"), 1);
+                var per = new JsonObject();
+                foreach (var x in active)
+                {
+                    DeclarativeNetRequest.Rule? best = null;
+                    foreach (var set in x.Sets) set.Best(r, ref best);
+                    if (best != null)
+                        per[x.ExtId] = $"{best.Action} (règle {best.Id}, liste {best.Ruleset}, priorité {best.Priority}{(best.RegexSource != null ? ", regex " + Trunc(best.RegexSource, 120) : "")})";
+                }
+                var d = DeclarativeNetRequest.Decide(r, null);
+                per["=> décision"] = d.Kind switch { 1 => "bloquée", 2 => "redirigée " + d.Url, _ => "autorisée" };
+                o[url] = per;
+            }
+        }
+        catch (Exception ex) { o["error"] = ex.Message; }
+        return o;
     }
 
     /// <summary>Le code de l'extension écoute-t-il runtime.onMessageExternal ? (fichiers JavaScript du paquet)</summary>

@@ -471,6 +471,16 @@ public static partial class ExtensionHost
     /// <summary>Journal détaillé des appels d'extension : actif si le fichier Plume\\ext-trace.txt existe.</summary>
     internal static readonly bool TraceOn = File.Exists(Path.Combine(Settings.Folder, "ext-trace.txt")) &&
         File.ReadAllText(Path.Combine(Settings.Folder, "ext-trace.txt")).Contains("on", StringComparison.OrdinalIgnoreCase);
+    /// <summary>Forme d'un message (clés et type), sans son contenu : trace seulement.</summary>
+    static string MsgShape(JsonElement m)
+    {
+        if (m.ValueKind != JsonValueKind.Object) return m.ValueKind.ToString();
+        var parts = new List<string>();
+        foreach (var p in m.EnumerateObject().Take(12))
+            parts.Add(p.Value.ValueKind == JsonValueKind.String && p.Name is "type" or "name" or "method" or "kind" or "action" or "event"
+                ? $"{p.Name}={Trunc(p.Value.GetString() ?? "", 40)}" : p.Name);
+        return "{" + string.Join(",", parts) + "}";
+    }
     static string Trunc(string s, int n) => s.Length <= n ? s : s[..n] + "…";
 
     // ───────── Sites autorisés à parler à une extension (externally_connectable) ─────────
@@ -847,6 +857,7 @@ public static partial class ExtensionHost
                 // Port pas encore accepté de l'autre côté : le message attend (Chrome les garde aussi jusqu'à l'ouverture)
                 if (to == pair.B && PortCandidates.ContainsKey(portId)) { QueuePortMessage(portId, Arg(1)); break; }
                 if (to == pair.A) AcceptPort(portId);
+                if (TraceOn) ChromeExtensions.Log($"port [{extId}] {me.Ctx}→{to?.Ctx ?? "personne"} {portId} : {MsgShape(Arg(1))}");
                 to?.Send(new { k = "port.msg", ext = extId, port = to != null ? PortIdFor(to, portId) : portId, msg = Arg(1) });
                 break;
             }

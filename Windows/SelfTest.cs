@@ -128,12 +128,14 @@ public static partial class SelfTest
             if (!p || !p.settings || typeof p.settings.get !== 'function') return { ok: false, msg: 'chrome.proxy absent ou incomplet' };
             var call = function (fn, arg) { return new Promise(function (r) { var done = false; try { fn.call(p.settings, arg, function (x) { done = true; var le = chrome.runtime.lastError; r({ v: x, e: le && (le.message || String(le)) }); }); } catch (e) { r({ e: 'exception ' + e }); } setTimeout(function () { if (!done) r({ e: 'pas de réponse en 5 s' }); }, 5000); }); };
             var net = function () { return fetch('https://example.org/?' + Date.now(), { cache: 'no-store', mode: 'no-cors' }).then(function () { return 'chargé'; }, function () { return 'échec'; }); };
+            // Le moteur applique un changement de proxy de façon asynchrone : jusqu'à 8 s pour le voir sur le réseau
+            var until = async function (want) { var v; for (var i = 0; i < 16; i++) { v = await net(); if (v === want) break; await new Promise(function (r) { setTimeout(r, 500); }); } return v; };
             var before = await call(p.settings.get, {});
             var set = await call(p.settings.set, { value: { mode: 'fixed_servers', rules: { singleProxy: { scheme: 'http', host: '127.0.0.1', port: 9 }, bypassList: ['<local>'] } }, scope: 'regular' });
             var after = await call(p.settings.get, {});
-            var through = await net();
+            var through = await until('échec');
             await call(p.settings.clear, { scope: 'regular' });
-            var direct = await net();
+            var direct = await until('chargé');
             var roundTrip = !!(after.v && after.v.value && after.v.value.mode === 'fixed_servers');
             var applied = through === 'échec' && direct === 'chargé';
             var auth = !!(chrome.webRequest && chrome.webRequest.onAuthRequired && typeof chrome.webRequest.onAuthRequired.addListener === 'function');

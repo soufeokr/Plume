@@ -667,6 +667,13 @@ public static partial class SelfTest
                 o["netSettings"] = Trunc(System.Text.Json.JsonSerializer.Serialize(values, new System.Text.Json.JsonSerializerOptions { IncludeFields = true }), 3000);
         }
         catch (Exception ex) { o["stateError"] = ex.Message; }
+        // Proxy réellement en vigueur dans le moteur (préférence « proxy » du contexte global)
+        try
+        {
+            var t = Cef.UIThreadTaskFactory.StartNew(() => System.Text.Json.JsonSerializer.Serialize(Cef.GetGlobalRequestContext().GetPreference("proxy")));
+            o["engineProxy"] = t.Wait(5000) ? t.Result : "pas de réponse du moteur";
+        }
+        catch (Exception ex) { o["engineProxy"] = "illisible : " + ex.Message; }
         return o;
     }
 
@@ -767,7 +774,7 @@ public static partial class SelfTest
             }
         }
         // Erreurs du chef d'orchestre de Plume (onglets, moteur) notées dans le journal pendant cette phase
-        var plume = lines.Where(l => l.Contains("SELFTEST") || l.Contains("DNR :") || l.Contains("en échec")).Take(60)
+        var plume = lines.Where(l => l.Contains("SELFTEST") || l.Contains("DNR :") || l.Contains("en échec") || l.Contains("Proxy des extensions") || l.Contains("refusé par le moteur")).Take(60)
             .Select(l => (JsonNode?)JsonValue.Create(Trunc(l, 400))).ToArray();
         lock (ResultLock)
         {

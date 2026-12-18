@@ -151,8 +151,16 @@ public static class ExtensionNet
             }
             catch { }
         }
-        // Personne ne contrôle le réglage : celui de Plume (WebRTC) ou la valeur par défaut du moteur
-        return name == "privacy.network.webRTCIPHandlingPolicy" ? UserWebRtcPolicy() : null;
+        // Personne ne contrôle le réglage : celui de Plume (WebRTC) ou la valeur par défaut du moteur.
+        // Proxy : « system » écrit explicitement. Remettre la préférence à null ne défait pas toujours, dans le moteur, un proxy
+        // posé avant (gardé dans le profil d'une session à l'autre) : Proton VPN déconnecté laissait tout le réseau en
+        // ERR_PROXY_CONNECTION_FAILED (banc de test, profil combiné).
+        return name switch
+        {
+            "privacy.network.webRTCIPHandlingPolicy" => UserWebRtcPolicy(),
+            "proxy" => new Dictionary<string, object> { ["mode"] = "system" },
+            _ => null,
+        };
     }
 
     /// <summary>Applique un réglage au moteur (contexte normal, et privé s'il existe). Renvoie l'erreur du moteur, ou null.</summary>

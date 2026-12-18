@@ -58,6 +58,7 @@ public static partial class ExtensionHost
             rel = url[rootUrl.Length..];
             fromRoot = true;
         }
+        else if (EscapedRelative(url) is { } esc) { rel = esc; fromRoot = true; }
         else return null;
         int q = rel.IndexOfAny(new[] { '?', '#' });
         if (q >= 0) rel = rel[..q];
@@ -88,13 +89,14 @@ public static partial class ExtensionHost
     {
         var rootUrl = $"https://{BrowserTab.StartHost}/";
         var url = request.Url ?? "";
-        if (!url.StartsWith(rootUrl, StringComparison.OrdinalIgnoreCase) || url[rootUrl.Length..].StartsWith("ext/", StringComparison.OrdinalIgnoreCase)) return null;
+        var escaped = EscapedRelative(url);
+        if (escaped == null && (!url.StartsWith(rootUrl, StringComparison.OrdinalIgnoreCase) || url[rootUrl.Length..].StartsWith("ext/", StringComparison.OrdinalIgnoreCase))) return null;
         string from = "";
         try { if (frame is { IsValid: true }) from = frame.Url ?? ""; } catch { }
         if (!from.StartsWith(rootUrl + "ext/", StringComparison.OrdinalIgnoreCase)) from = request.ReferrerUrl ?? "";
         var owner = ChromeExtensions.Installed.FirstOrDefault(e => e.Enabled && from.StartsWith(BaseUrl(e), StringComparison.OrdinalIgnoreCase));
         if (owner == null) return null;
-        var rel = url[rootUrl.Length..];
+        var rel = escaped ?? url[rootUrl.Length..];
         int q = rel.IndexOfAny(new[] { '?', '#' });
         if (q >= 0) rel = rel[..q];
         rel = Uri.UnescapeDataString(rel);
@@ -102,6 +104,23 @@ public static partial class ExtensionHost
         var full = Path.GetFullPath(Path.Combine(owner.Folder, rel));
         if (!full.StartsWith(Path.GetFullPath(owner.Folder), StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return null;
         return ResourceHandler.FromByteArray(File.ReadAllBytes(full), MimeOf(full));
+    }
+
+    /// <summary>
+    /// « ../../../dist/x.js » depuis browser/js/ (Acrobat) : dans Chrome, « .. » s'arrête à la racine de l'extension.
+    /// Ici l'adresse sort du dossier de l'extension (/ext/dist/x.js) : chemin relatif à la racine de l'extension, si le
+    /// premier segment n'est pas le dossier d'une extension installée.
+    /// </summary>
+    static string? EscapedRelative(string url)
+    {
+        var extRoot = $"https://{BrowserTab.StartHost}/ext/";
+        if (!url.StartsWith(extRoot, StringComparison.OrdinalIgnoreCase)) return null;
+        var rest = url[extRoot.Length..];
+        int slash = rest.IndexOf('/');
+        if (slash <= 0) return null;
+        var seg = Uri.UnescapeDataString(rest[..slash]);
+        if (ChromeExtensions.Installed.Any(e => string.Equals(Path.GetFileName(e.Folder), seg, StringComparison.OrdinalIgnoreCase))) return null;
+        return rest;
     }
 
     /// <summary>Type d'un fichier de l'extension servi par PageHandler.</summary>
@@ -713,6 +732,13 @@ public static partial class ExtensionHost
         else if (tab != null && !frameUrl.Contains("://" + BrowserTab.StartHost + "/", StringComparison.OrdinalIgnoreCase) &&
                  (ChromeExtensions.MatchesContent(ext, frameUrl) || WasInjected(extId, tab))) ctx = "content";
         else return;
+        // Arrière-plan, popup : le moteur ne donne pas toujours l'adresse du cadre ; sender.url doit être celle de la page,
+        // comme dans Chrome (Dark Reader ne répond qu'à getURL('/ui/popup/index.html')) ; service worker : son script
+        if (frameUrl == "" && tab == null && ctx is "bg" or "popup")
+        {
+            try { frameUrl = ctx == "bg" && ext.Background?.ServiceWorker is { } swUrl ? ChromeExtensions.BaseUrl(ext) + swUrl.TrimStart('/') : source.Address ?? ""; }
+            catch { }
+        }
         var op = m.GetProperty("op").GetString() ?? "";
         if (ctx == "content" && !ContentOps.Contains(op)) { if (m.TryGetProperty("cb", out var dc) && dc.TryGetInt64(out var dcv)) new Endpoint(source, frame, extId, ctx, tab, isoContext).Send(new { k = "res", cb = dcv, error = "Non disponible depuis un script de page." }); return; }
         var args = m.TryGetProperty("a", out var a) && a.ValueKind == JsonValueKind.Array ? a.EnumerateArray().Select(x => x.Clone()).ToArray() : Array.Empty<JsonElement>();

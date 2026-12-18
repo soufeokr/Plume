@@ -716,7 +716,8 @@ diag('installé sur '+href.split('?')[0]+' ok='+okk+' cadre='+(window===window.t
                     foreach (var js in s.Js)
                         if (ReadFile(ext.Folder, js) is { } code)
                             // Chaque fichier dans sa propre fonction : « chrome » et « browser » désignent l'API de Plume
-                            sb.Append(mainWorld ? "try{(function(){\n" : "try{(function(chrome,browser){\n").Append(code).Append(mainWorld ? "\n}).call(window);}catch(e){console.warn('[Plume] extension " : "\n}).call(window,c,c);}catch(e){console.warn('[Plume] extension ")
+                            // Monde isolé : ses déclarations de premier niveau sont publiées dans le monde, comme dans Chrome (ContentScriptScope)
+                            sb.Append(mainWorld ? "try{(function(){\n" : "try{(function(chrome,browser){\n").Append(mainWorld ? code : ContentScriptScope.WithExports(code)).Append(mainWorld ? "\n}).call(window);}catch(e){console.warn('[Plume] extension " : "\n}).call(window,c,c);}catch(e){console.warn('[Plume] extension ")
                               .Append(Json(ext.Name)[1..^1].Replace("'", "")).Append(" :',e);}");
                     sb.Append("});");
                 }
@@ -735,6 +736,7 @@ diag('installé sur '+href.split('?')[0]+' ok='+okk+' cadre='+(window===window.t
 function __plumeMatch(u,inc,exc){try{for(var i=0;i<exc.length;i++)if(new RegExp(exc[i]).test(u))return false;for(var j=0;j<inc.length;j++)if(new RegExp(inc[j]).test(u))return true;}catch(e){}return false;}
 function __plumeRoot(f){if(document.documentElement)return f();var o=new MutationObserver(function(){if(!document.documentElement)return;o.disconnect();f();});o.observe(document,{childList:true});}
 function __plumeCss(t){__plumeRoot(function(){try{var s=new CSSStyleSheet();s.replaceSync(t);document.adoptedStyleSheets=[].concat(document.adoptedStyleSheets,[s]);}catch(e){var st=document.createElement('style');st.textContent=t;(document.head||document.documentElement).appendChild(st);}});}
+function __plumeX(o){var g=globalThis,s=g.__plxXs||(g.__plxXs=new Set());for(var k in o){if(k in g&&!s.has(k))continue;try{Object.defineProperty(g,k,{get:o[k][0],set:o[k][1],configurable:true,enumerable:false});s.add(k);}catch(e){}}}
 function __plumeRun(at,f){if(at==='document_start')return __plumeRoot(f);if(at==='document_end'){if(document.readyState!=='loading')f();else document.addEventListener('DOMContentLoaded',f,{once:true});return;}var idle=function(){setTimeout(f,0);};if(document.readyState==='complete')idle();else window.addEventListener('load',idle,{once:true});}
 """;
 

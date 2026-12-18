@@ -1237,12 +1237,25 @@ public static partial class ExtensionHost
     static object TabInfo(BrowserTab t) => new
     {
         id = t.ExtId, index = _main?.ExtIndex(t) ?? 0, windowId = 1, active = t.IsActive, highlighted = t.IsActive, selected = t.IsActive,
-        pinned = t.IsPinned, incognito = t.IsPrivate, url = t.Url, title = t.Title, status = t.IsLoading ? "loading" : "complete",
+        pinned = t.IsPinned, incognito = t.IsPrivate, url = ChromeUrl(t), title = t.Title, status = t.IsLoading ? "loading" : "complete",
         audible = t.IsPlayingAudio, discarded = t.Browser == null && !t.IsActive, autoDiscardable = true, groupId = -1,
         mutedInfo = new { muted = t.IsMuted }, lastAccessed = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), frozen = false,
         width = t.Browser != null ? (int)t.Browser.ActualWidth : 0, height = t.Browser != null ? (int)t.Browser.ActualHeight : 0,
         favIconUrl = FavIconOf(t), openerTabId = (int?)null, pendingUrl = (string?)null,
     };
+
+    /// <summary>
+    /// Adresse d'onglet vue par les extensions : les pages internes de Plume (nouvel onglet…) apparaissent comme celles de
+    /// Chrome (chrome://newtab/, about:blank), jamais comme une adresse vide : les extensions y reconnaissent une page où
+    /// elles n'ont pas de script (popup de Grammarly, qui attendait sinon son script de contenu).
+    /// </summary>
+    static string ChromeUrl(BrowserTab t)
+    {
+        var u = t.Url;
+        if (u != "") return u;
+        var raw = t.RawUrl;
+        return raw == "" || raw == "about:blank" ? "about:blank" : "chrome://newtab/";
+    }
 
     static object[] QueryTabs(JsonElement q)
     {

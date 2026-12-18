@@ -692,7 +692,11 @@ public static class SelfTest
             var navs = new List<string>();
             tab.Browser!.FrameLoadStart += (_, e) => { if (e.Frame.IsMain) lock (navs) if (navs.Count < 10) navs.Add(e.Url); };
             tab.Navigate(url);
-            bool started = await WaitUntil(() => (tab.Browser?.Address ?? "").StartsWith(url[..url.IndexOf('/', 8)], StringComparison.OrdinalIgnoreCase) || tab.IsLoading, 15_000);
+            var hostRoot = url[..url.IndexOf('/', 8)];
+            bool started = await WaitUntil(() => (tab.Browser?.Address ?? "").StartsWith(hostRoot, StringComparison.OrdinalIgnoreCase), 12_000);
+            // Onglet neuf dont la première navigation s'est perdue (scripts de page enregistrés en retard) : on la redonne,
+            // comme l'utilisateur qui clique une seconde fois (Plume ouvre les options directement à leur adresse)
+            if (!started) { rep["navigationRetry"] = true; tab.Navigate(url); started = await WaitUntil(() => (tab.Browser?.Address ?? "").StartsWith(hostRoot, StringComparison.OrdinalIgnoreCase), 12_000); }
             rep["loaded"] = started && await WaitUntil(() => !tab.IsLoading, 25_000, 300);
             await Task.Delay(3500); // rendu des frameworks et appels à l'arrière-plan
             // Page encore vide (initialisation qui attend l'arrière-plan) : jusqu'à 10 s de plus, comme un utilisateur patient

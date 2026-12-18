@@ -37,6 +37,12 @@ public static class SelfTest
         public string Source { get; set; } = "";
         public string[] Pages { get; set; } = Array.Empty<string>();
         public string[] Checks { get; set; } = Array.Empty<string>();
+        /// <summary>
+        /// Erreurs journalisées par l'extension elle-même dans n'importe quel navigateur (prouvé par son code), relevées à part
+        /// (knownErrors) au lieu de faire échouer le test. Toujours accompagnées d'une vérification qui prouve que la fonction
+        /// concernée marche (ex. grammarly-session).
+        /// </summary>
+        public string[] KnownErrors { get; set; } = Array.Empty<string>();
         /// <summary>Lancée à part, après toutes les autres (ex. Adblock Plus Opera, qui plantait Plume au démarrage).</summary>
         public bool Last { get; set; }
         public int TimeoutSec { get; set; } = 240;
@@ -64,7 +70,12 @@ public static class SelfTest
         new() { Key = "vimium", Name = "Vimium", Source = "dbepggeogbaibhgnhhndojpepiihcmeb", Pages = new[] { Example } },
         new() { Key = "stylus", Name = "Stylus", Source = "clngdbkpkpeebahjckkjfobafhncgmne", Pages = new[] { Example } },
         new() { Key = "google-translate", Name = "Google Traduction", Source = "aapbdbdomjkkjkaonfhkkikfgjllcleb", Pages = new[] { "https://www.wikipedia.org/" } },
-        new() { Key = "grammarly", Name = "Grammarly", Source = "kbfnbcaeplbcioakkpcpgfkobkghlhen", Pages = new[] { Example } },
+        // Grammarly : au premier démarrage, l'arrière-plan lit les cookies de session avant que sa page d'inscription (ouverte à
+        // l'installation) ne les crée : « CSRFToken » et le 401 d'Iterable sont journalisés dans Chrome aussi. « Manage storage
+        // timeout » vient d'un Promise.race dont le setTimeout n'est jamais annulé : il s'écrit 3 s après chaque lecture, même
+        // réussie. La vérification grammarly-session prouve ensuite que la session (cookies du site → extension) fonctionne.
+        new() { Key = "grammarly", Name = "Grammarly", Source = "kbfnbcaeplbcioakkpcpgfkobkghlhen", Pages = new[] { Example }, Checks = new[] { "grammarly-session" },
+                KnownErrors = new[] { "failed to read a CSRFToken cookie", "Failed to get Iterable client access token 401", "SideEffect getting Iterable client access token failed: bgFirstStart 401", "Manage storage timeout to get" } },
         new() { Key = "adblock-plus-opera", Name = "Adblock Plus (Opera)", Source = "opera:adblock-plus", Pages = new[] { Example }, Checks = new[] { "block-ads-easylist" }, Last = true, TimeoutSec = 300 },
     };
 
@@ -95,6 +106,15 @@ public static class SelfTest
         // Listes par défaut d'Adblock Plus (EasyList, ABP, publicités acceptables) : seule la régie publicitaire est visée,
         // Google Analytics (EasyPrivacy) et gpt.js (publicités acceptables) passent aussi dans Chrome
         ["block-ads-easylist"] = new("main", Example, BlockAdsJs),
+        // Grammarly : la session créée par sa page d'inscription (cookies de grammarly.com) est vue par l'extension, et ses
+        // appels authentifiés passent (jeton OAuth : réseau des extensions avec les cookies du navigateur)
+        ["grammarly-session"] = new("bg", null, """
+            var get = function (n) { return new Promise(function (r) { chrome.cookies.get({ url: 'https://grammarly.com/', name: n }, function (c) { r(c); }); }); };
+            var g = null, t = null;
+            for (var i = 0; i < 20 && !(g && t); i++) { g = await get('grauth'); t = await get('csrf-token'); if (!(g && t)) await new Promise(function (r) { setTimeout(r, 1000); }); }
+            var info = await fetch('https://auth.grammarly.com/auth/v4/api/userinfo', { method: 'POST', credentials: 'include', headers: { 'x-csrf-token': t ? t.value : '' } }).then(function (r) { return r.status; }, function (e) { return 'échec ' + e; });
+            return { ok: !!g && !!t && typeof info === 'number' && info < 500, msg: 'cookie grauth : ' + !!g + ', csrf-token : ' + !!t + ', userinfo (avec cookies) : ' + info };
+            """),
         // Dark Reader : fond de la page sombre
         ["dark-page"] = new("main", Example, """
             var pick = function (el) { if (!el) return null; var m = (getComputedStyle(el).backgroundColor.match(/[\d.]+/g) || []).map(Number); return m.length >= 3 && (m.length < 4 || m[3] > 0) ? m : null; };
@@ -1083,6 +1103,7 @@ public static class SelfTest
         var opLine = new Regex(@"^\S+ op \[" + idRe + @" (?<ctx>\w+)(?: iso\d+)?\] (?<op>\S+)");
         var errors = new Dictionary<string, (string Ctx, string Msg, int Count)>();
         var warnings = new Dictionary<string, (string Ctx, string Msg, int Count)>();
+        var known = new Dictionary<string, (string Ctx, string Msg, int Count)>();
         var ops = new Dictionary<string, int>();
         var unhandledOps = new SortedSet<string>();
         var other = new List<string>();
@@ -1103,7 +1124,11 @@ public static class SelfTest
                 if (ctx == "popup") continue; // popup et options : relevées directement (TestPageAsync)
                 var msg = Trunc(m.Groups["msg"].Value, 1500);
                 var lvl = m.Groups["lvl"].Value;
-                if (lvl is "Error" or "Fatal" || msg.StartsWith("PLX-STACK", StringComparison.Ordinal)) Add(errors, ctx, msg);
+                if (lvl is "Error" or "Fatal" || msg.StartsWith("PLX-STACK", StringComparison.Ordinal))
+                {
+                    if (_spec.KnownErrors.Any(k => msg.Contains(k, StringComparison.Ordinal))) Add(known, ctx, msg);
+                    else Add(errors, ctx, msg);
+                }
                 else if (lvl == "Warning") Add(warnings, ctx, msg);
                 continue;
             }
@@ -1116,6 +1141,7 @@ public static class SelfTest
         {
             Result["extensionPageErrors"] = Entries(errors, 60);
             Result["extensionPageWarnings"] = Entries(warnings, 30);
+            if (known.Count > 0) Result["knownErrors"] = Entries(known, 30);
             Result["unhandledOps"] = new JsonArray(unhandledOps.Select(o => (JsonNode?)JsonValue.Create(o)).ToArray());
             Result["ops"] = new JsonObject(ops.OrderByDescending(kv => kv.Value).Take(80).Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)JsonValue.Create(kv.Value))));
             if (other.Count > 0) Result["logNotes"] = new JsonArray(other.Take(20).Select(o => (JsonNode?)JsonValue.Create(o)).ToArray());

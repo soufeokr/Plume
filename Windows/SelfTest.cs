@@ -646,6 +646,9 @@ public static partial class SelfTest
         var worlds = exts.ToDictionary(e => ChromeExtensions.WorldName(e), e => exts.Count > 1 ? e.Name + " : " : "");
         var errors = new List<string>();
         var contexts = new Dictionary<int, string>();
+        // Requêtes ratées vues par le moteur (net::ERR_BLOCKED_BY_CLIENT = annulée par Plume/une extension, ERR_PROXY_… = proxy)
+        var requests = new Dictionary<string, string>();
+        var failures = new List<string>();
         BrowserTab? tab = null;
         CefSharp.DevTools.DevToolsClient? client = null;
         try
@@ -660,6 +663,20 @@ public static partial class SelfTest
                 {
                     try
                     {
+                        if (e.EventName is "Network.requestWillBeSent" or "Network.loadingFailed")
+                        {
+                            using var nd = JsonDocument.Parse(e.ParametersAsJsonString);
+                            var np = nd.RootElement;
+                            var rid = np.GetProperty("requestId").GetString() ?? "";
+                            lock (errors)
+                            {
+                                if (e.EventName == "Network.requestWillBeSent") { if (requests.Count < 3000) requests[rid] = np.GetProperty("request").GetProperty("url").GetString() ?? ""; }
+                                else if (failures.Count < 40)
+                                    failures.Add(Trunc(requests.GetValueOrDefault(rid, "?"), 160) + " → " + (np.TryGetProperty("errorText", out var et) ? et.GetString() : "?") +
+                                                 (np.TryGetProperty("blockedReason", out var br) ? " (" + br.GetString() + ")" : "") + (np.TryGetProperty("canceled", out var cn) && cn.ValueKind == JsonValueKind.True ? " (annulée)" : ""));
+                            }
+                            return;
+                        }
                         if (e.EventName is not ("Runtime.executionContextCreated" or "Runtime.exceptionThrown" or "Runtime.consoleAPICalled")) return;
                         using var d = JsonDocument.Parse(e.ParametersAsJsonString);
                         var p = d.RootElement;
@@ -693,6 +710,8 @@ public static partial class SelfTest
                 };
                 var en = client.ExecuteDevToolsMethodAsync("Runtime.enable");
                 await Task.WhenAny(en, Task.Delay(5000));
+                var net = client.ExecuteDevToolsMethodAsync("Network.enable");
+                await Task.WhenAny(net, Task.Delay(5000));
             }
             catch (Exception ex) { rep["devtoolsError"] = ex.Message; }
 
@@ -738,7 +757,7 @@ public static partial class SelfTest
             try { client?.Dispose(); } catch { }
             if (tab != null) { try { if (main.ExtTabs().Count() > 1) main.ExtClose(tab); } catch { } }
         }
-        lock (errors) rep["errors"] = ToArray(errors);
+        lock (errors) { rep["errors"] = ToArray(errors); if (failures.Count > 0) rep["networkFailures"] = ToArray(failures); }
         if (errors.Count > 0) AddProblem($"scripts de contenu sur {url} : {errors.Count} erreur(s) — {Trunc(errors[0], 300)}");
         AddErrorCount(errors.Count);
         return rep;

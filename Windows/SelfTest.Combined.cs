@@ -653,6 +653,20 @@ public static partial class SelfTest
             }
         }
         catch (Exception ex) { o["error"] = ex.Message; }
+        // Écouteurs webRequest inscrits (extension, évènement, bloquant, filtre) et réglages réseau posés par les extensions (proxy…)
+        try
+        {
+            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+            if (typeof(WebRequest).GetField("_all", flags)?.GetValue(null) is Array all)
+                o["webRequestListeners"] = new JsonArray(all.Cast<object>().Select(l =>
+                {
+                    string F(string n) => l.GetType().GetField(n)?.GetValue(l)?.ToString() ?? "";
+                    return (JsonNode?)JsonValue.Create($"{F("Ext")} {F("Event")}{(F("Blocking") == "True" ? " bloquant" : "")} urls={Trunc(F("Urls"), 80)} types={F("Types")}");
+                }).Distinct().Take(60).ToArray());
+            if (typeof(ExtensionNet).GetField("Values", flags)?.GetValue(null) is System.Collections.IDictionary values)
+                o["netSettings"] = Trunc(System.Text.Json.JsonSerializer.Serialize(values, new System.Text.Json.JsonSerializerOptions { IncludeFields = true }), 3000);
+        }
+        catch (Exception ex) { o["stateError"] = ex.Message; }
         return o;
     }
 

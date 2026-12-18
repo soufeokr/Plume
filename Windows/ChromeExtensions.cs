@@ -525,12 +525,29 @@ public static class ChromeExtensions
         "__plxb_" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(ExtensionHost.Token + "|" + ext.Id)))[..16].ToLowerInvariant();
 
     /// <summary>Installe l'API chrome.* de l'extension dans son monde isolé (une seule fois par monde).</summary>
-    public static string IsolatedBootstrap(ChromeExtension ext) =>
+    public static string IsolatedBootstrap(ChromeExtension ext) => IsolatedTrustedTypes +
         "var __plxIsoPost=globalThis[" + Json(BindingName(ext)) + "];if(!globalThis.__plxC&&typeof __plxIsoPost==='function'){" + ExtensionApi.For() +
         "globalThis.__plxC=__plx.api(" + Json(ext.Id) + ",'content'," + Json(BaseUrl(ext)) + "," + JsonSerializer.Serialize(ext.Messages) + "," + ext.ManifestJson + ");" +
         // Scripts utilisateur (chrome.userScripts) : leurs messages arrivent à runtime.onUserScriptMessage / onUserScriptConnect
         "globalThis.__plxU=__plx.api(" + Json(ext.Id) + ",'userscript'," + Json(BaseUrl(ext)) + "," + JsonSerializer.Serialize(ext.Messages) + "," + ext.ManifestJson + ");" +
         "try{Object.defineProperty(globalThis,'chrome',{value:globalThis.__plxC,configurable:true,writable:true});}catch(e){globalThis.chrome=globalThis.__plxC;}globalThis.browser=globalThis.__plxC;}";
+
+    /// <summary>
+    /// Trusted Types : dans Chrome, le monde isolé d'une extension a sa propre CSP et n'est pas soumis à
+    /// « require-trusted-types-for 'script' » de la page (YouTube…). Sous CEF, un monde créé par DevTools partage la CSP
+    /// de la page (aucune CSP de monde possible par le protocole) : innerHTML, script.src… y lèveraient une exception
+    /// (SponsorBlock, Return YouTube Dislike). Plume crée donc, dans ce seul monde, la règle « default » qui laisse passer
+    /// les valeurs telles quelles : chaque monde a sa propre fabrique trustedTypes, la page et ses règles ne changent pas.
+    /// Si l'extension crée elle-même sa règle « default », elle reçoit celle-ci, qui applique alors ses fonctions.
+    /// </summary>
+    const string IsolatedTrustedTypes =
+        "(function(){var T=globalThis.trustedTypes;if(globalThis.__plxTT||!T||typeof T.createPolicy!=='function')return;" +
+        "try{Object.defineProperty(globalThis,'__plxTT',{value:1});}catch(e){return;}" +
+        "var own=null,f=function(k){return function(s){var r=own&&typeof own[k]==='function'?own[k].apply(own,arguments):s;return r;};},def;" +
+        "try{def=T.createPolicy('default',{createHTML:f('createHTML'),createScript:f('createScript'),createScriptURL:f('createScriptURL')});}catch(e){return;}" +
+        "var cp=T.createPolicy;try{Object.defineProperty(T,'createPolicy',{configurable:true,writable:true,value:function(n,r){" +
+        "if(n==='default'){if(own)throw new TypeError(\"Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy with name \\\"default\\\" already exists.\");own=r||{};return def;}" +
+        "return cp.apply(T,arguments);}});}catch(e){}})();";
 
     /// <summary>Liaisons à créer dans chaque onglet (une par extension active) : nom de la liaison, nom du monde.</summary>
     public static List<(string Binding, string World)> Bindings() =>
@@ -699,7 +716,8 @@ diag('installé sur '+href.split('?')[0]+' ok='+okk+' cadre='+(window===window.t
                     foreach (var js in s.Js)
                         if (ReadFile(ext.Folder, js) is { } code)
                             // Chaque fichier dans sa propre fonction : « chrome » et « browser » désignent l'API de Plume
-                            sb.Append(mainWorld ? "try{(function(){\n" : "try{(function(chrome,browser){\n").Append(code).Append(mainWorld ? "\n}).call(window);}catch(e){console.warn('[Plume] extension " : "\n}).call(window,c,c);}catch(e){console.warn('[Plume] extension ")
+                            // Monde isolé : ses déclarations de premier niveau sont publiées dans le monde, comme dans Chrome (ContentScriptScope)
+                            sb.Append(mainWorld ? "try{(function(){\n" : "try{(function(chrome,browser){\n").Append(mainWorld ? code : ContentScriptScope.WithExports(code)).Append(mainWorld ? "\n}).call(window);}catch(e){console.warn('[Plume] extension " : "\n}).call(window,c,c);}catch(e){console.warn('[Plume] extension ")
                               .Append(Json(ext.Name)[1..^1].Replace("'", "")).Append(" :',e);}");
                     sb.Append("});");
                 }
@@ -718,6 +736,7 @@ diag('installé sur '+href.split('?')[0]+' ok='+okk+' cadre='+(window===window.t
 function __plumeMatch(u,inc,exc){try{for(var i=0;i<exc.length;i++)if(new RegExp(exc[i]).test(u))return false;for(var j=0;j<inc.length;j++)if(new RegExp(inc[j]).test(u))return true;}catch(e){}return false;}
 function __plumeRoot(f){if(document.documentElement)return f();var o=new MutationObserver(function(){if(!document.documentElement)return;o.disconnect();f();});o.observe(document,{childList:true});}
 function __plumeCss(t){__plumeRoot(function(){try{var s=new CSSStyleSheet();s.replaceSync(t);document.adoptedStyleSheets=[].concat(document.adoptedStyleSheets,[s]);}catch(e){var st=document.createElement('style');st.textContent=t;(document.head||document.documentElement).appendChild(st);}});}
+function __plumeX(o){var g=globalThis,s=g.__plxXs||(g.__plxXs=new Set());for(var k in o){if(k in g&&!s.has(k))continue;try{Object.defineProperty(g,k,{get:o[k][0],set:o[k][1],configurable:true,enumerable:false});s.add(k);}catch(e){}}}
 function __plumeRun(at,f){if(at==='document_start')return __plumeRoot(f);if(at==='document_end'){if(document.readyState!=='loading')f();else document.addEventListener('DOMContentLoaded',f,{once:true});return;}var idle=function(){setTimeout(f,0);};if(document.readyState==='complete')idle();else window.addEventListener('load',idle,{once:true});}
 """;
 

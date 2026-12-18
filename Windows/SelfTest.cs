@@ -40,6 +40,19 @@ public static class SelfTest
         /// <summary>Lancée à part, après toutes les autres (ex. Adblock Plus Opera, qui plantait Plume au démarrage).</summary>
         public bool Last { get; set; }
         public int TimeoutSec { get; set; } = 240;
+        /// <summary>
+        /// Erreurs de l'extension elle-même, identiques dans Chrome (vérifiées dans son code) : notées à part (knownErrors),
+        /// elles ne font pas échouer le test. Une entrée ne doit jamais couvrir un défaut de Plume.
+        /// </summary>
+        public KnownError[] Known { get; set; } = Array.Empty<KnownError>();
+    }
+
+    /// <summary>Erreur connue : contexte (popup, options, bg, content ; vide = tous), expression régulière, explication.</summary>
+    public sealed class KnownError
+    {
+        public string Ctx { get; set; } = "";
+        public string Pattern { get; set; } = "";
+        public string Why { get; set; } = "";
     }
 
     const string Example = "https://example.com/";
@@ -53,8 +66,16 @@ public static class SelfTest
         new() { Key = "proton-vpn", Name = "Proton VPN", Source = "jplgfhpmjnbigmhklmmbgecoobifkmpa", Checks = new[] { "proxy" } },
         new() { Key = "ublock-origin", Name = "uBlock Origin (Opera, complet MV2)", Source = "opera:ublock", Pages = new[] { Example }, Checks = new[] { "block-ads" } },
         new() { Key = "ublock-lite", Name = "uBlock Origin Lite", Source = "ddkjiahejlhfcafbddmgiahcphecmpfh", Pages = new[] { Example }, Checks = new[] { "block-ads" } },
-        new() { Key = "shazam", Name = "Shazam", Source = "mmioliijnhnoblpgimnlajmefafdfilb", Pages = new[] { YouTubeWatch } },
-        new() { Key = "acrobat", Name = "Adobe Acrobat", Source = "efaidnbmnnnibpcajpcglclefindmkaj", Pages = new[] { Example } },
+        new() { Key = "shazam", Name = "Shazam", Source = "mmioliijnhnoblpgimnlajmefafdfilb", Pages = new[] { YouTubeWatch }, Known = new KnownError[] {
+            // popup.bundle.js : à la fin d'une écoute (silence, morceau trouvé ou non), terminateAndCleanup() fait r.close(),
+            // puis la popup renvoie « stopRecording » et son écouteur refait r.close() sur le même AudioContext : rejet non
+            // intercepté, dans Chrome aussi (close() d'un contexte déjà fermé → InvalidStateError).
+            new() { Ctx = "popup", Pattern = @"InvalidStateError: Cannot close a closed AudioContext\.", Why = "double r.close() de Shazam (terminateAndCleanup puis stopRecording), identique dans Chrome" } } },
+        new() { Key = "acrobat", Name = "Adobe Acrobat", Source = "efaidnbmnnnibpcajpcglclefindmkaj", Pages = new[] { Example }, Known = new KnownError[] {
+            // Le service worker envoie lui-même par runtime.sendMessage (promesse sans catch) des messages destinés à ses pages
+            // (getFloodgateFlag, page_switched, webpage_to_pdf_eligibility, pdf_viewer_registry_changed) alors qu'aucune n'est
+            // ouverte (ni popup, ni panneau latéral, ni document hors écran) : Chrome rejette de même (« Receiving end does not exist »).
+            new() { Ctx = "bg", Pattern = @"Could not establish connection\. Receiving end does not exist\.", Why = "messages du service worker d'Acrobat vers ses pages alors qu'aucune n'est ouverte, rejet identique dans Chrome" } } },
         new() { Key = "dark-reader", Name = "Dark Reader", Source = "eimadpbcbfnmbkopoojfekhnkhdbieeh", Pages = new[] { Example }, Checks = new[] { "dark-page" } },
         new() { Key = "bitwarden", Name = "Bitwarden", Source = "nngceckbapebfimnlniiiahkandclblb", Pages = new[] { Example } },
         new() { Key = "sponsorblock", Name = "SponsorBlock", Source = "mnjggcdmjocbbbhaepdhchncahnbgone", Pages = new[] { YouTubeWatch } },
@@ -572,7 +593,7 @@ public static class SelfTest
             var msg = $"{e.Message} @ {e.Source}:{e.Line}";
             lock (errors)
             {
-                if (e.Level >= LogSeverity.Error || (e.Message ?? "").StartsWith("PLX-STACK", StringComparison.Ordinal)) { if (errors.Count < 40) errors.Add(Trunc(msg, 1500)); }
+                if (e.Level >= LogSeverity.Error || (e.Message ?? "").StartsWith("PLX-STACK", StringComparison.Ordinal)) { if (!Known(label, msg) && errors.Count < 40) errors.Add(Trunc(msg, 1500)); }
                 else if (e.Level == LogSeverity.Warning && warnings.Count < 20) warnings.Add(Trunc(msg, 600));
             }
         };
@@ -654,7 +675,7 @@ public static class SelfTest
                                 int ctxId = ed.TryGetProperty("executionContextId", out var ci) ? ci.GetInt32() : 0;
                                 if (!contexts.TryGetValue(ctxId, out var name) || name != world) return;
                                 var text = ed.TryGetProperty("exception", out var ex) && ex.TryGetProperty("description", out var desc) ? desc.GetString() : ed.GetProperty("text").GetString();
-                                if (errors.Count < 40) errors.Add("exception : " + Trunc(text ?? "?", 1500));
+                                if (!Known("content", text ?? "") && errors.Count < 40) errors.Add("exception : " + Trunc(text ?? "?", 1500));
                             }
                             else
                             {
@@ -662,7 +683,8 @@ public static class SelfTest
                                 int ctxId = p.TryGetProperty("executionContextId", out var ci) ? ci.GetInt32() : 0;
                                 if (!contexts.TryGetValue(ctxId, out var name) || name != world) return;
                                 var parts = p.GetProperty("args").EnumerateArray().Select(a => a.TryGetProperty("value", out var v) ? v.ToString() : a.TryGetProperty("description", out var ds) ? ds.GetString() : a.GetProperty("type").GetString());
-                                if (errors.Count < 40) errors.Add("console.error : " + Trunc(string.Join(" ", parts), 1500));
+                                var line = string.Join(" ", parts);
+                                if (!Known("content", line) && errors.Count < 40) errors.Add("console.error : " + Trunc(line, 1500));
                             }
                         }
                     }
@@ -734,6 +756,25 @@ public static class SelfTest
 
     static int _errorCount;
     static void AddErrorCount(int n) { _errorCount += n; Set("errorCount", _errorCount); }
+
+    /// <summary>Erreur connue de l'extension (Spec.Known) ? Elle est alors notée dans knownErrors, à part.</summary>
+    static bool Known(string ctx, string msg)
+    {
+        foreach (var k in _spec.Known)
+        {
+            if (k.Ctx != "" && k.Ctx != ctx) continue;
+            try { if (!Regex.IsMatch(msg, k.Pattern)) continue; } catch { continue; }
+            lock (ResultLock)
+            {
+                if (Result["knownErrors"] is not JsonArray a) Result["knownErrors"] = a = new JsonArray();
+                var entry = a.OfType<JsonObject>().FirstOrDefault(o => o["ctx"]?.ToString() == ctx && o["why"]?.ToString() == k.Why);
+                if (entry != null) entry["count"] = (entry["count"]?.GetValue<int>() ?? 0) + 1;
+                else a.Add(new JsonObject { ["ctx"] = ctx, ["why"] = k.Why, ["count"] = 1, ["msg"] = Trunc(msg, 300) });
+            }
+            return true;
+        }
+        return false;
+    }
 
     static JsonArray ToArray(IEnumerable<string> items) => new(items.Select(s => (JsonNode?)JsonValue.Create(s)).ToArray());
 
@@ -857,7 +898,7 @@ public static class SelfTest
                 if (ctx == "popup") continue; // popup et options : relevées directement (TestPageAsync)
                 var msg = Trunc(m.Groups["msg"].Value, 1500);
                 var lvl = m.Groups["lvl"].Value;
-                if (lvl is "Error" or "Fatal" || msg.StartsWith("PLX-STACK", StringComparison.Ordinal)) Add(errors, ctx, msg);
+                if (lvl is "Error" or "Fatal" || msg.StartsWith("PLX-STACK", StringComparison.Ordinal)) { if (!Known(ctx, msg)) Add(errors, ctx, msg); }
                 else if (lvl == "Warning") Add(warnings, ctx, msg);
                 continue;
             }

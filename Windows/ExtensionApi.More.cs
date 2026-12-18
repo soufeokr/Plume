@@ -165,6 +165,19 @@ public static partial class ExtensionApi
 
   // ── raccourcis clavier (manifeste « commands ») ──
   api.commands = { getAll: op('commands.all', function () { return []; }), onCommand: ev('commands.onCommand'), onChanged: ev('commands.onChanged') };
+  // chrome.fontSettings (permission « fontSettings ») : polices installées (Dark Reader en remplit son choix de police) ;
+  // les réglages de police du moteur ne sont pas modifiables, ils sont rendus comme dans un profil neuf
+  if (PERMS.indexOf('fontSettings') >= 0) {
+   var fsCtl = function (v) { return function () { return wrap(P.resolve(Object.assign({ levelOfControl: 'controllable_by_this_extension' }, v)), arguments); }; };
+   api.fontSettings = { getFontList: op('fontSettings.list', function () { return []; }), getFont: fsCtl({ fontId: '' }), setFont: res(undefined), clearFont: res(undefined),
+    getDefaultFontSize: fsCtl({ pixelSize: 16 }), getDefaultFixedFontSize: fsCtl({ pixelSize: 13 }), getMinimumFontSize: fsCtl({ pixelSize: 0 }),
+    setDefaultFontSize: res(undefined), setDefaultFixedFontSize: res(undefined), setMinimumFontSize: res(undefined),
+    clearDefaultFontSize: res(undefined), clearDefaultFixedFontSize: res(undefined), clearMinimumFontSize: res(undefined),
+    onFontChanged: ev('fontSettings.onFontChanged'), onDefaultFontSizeChanged: ev('fontSettings.onDefaultFontSizeChanged'),
+    onDefaultFixedFontSizeChanged: ev('fontSettings.onDefaultFixedFontSizeChanged'), onMinimumFontSizeChanged: ev('fontSettings.onMinimumFontSizeChanged'),
+    GenericFamily: { STANDARD: 'standard', SANSSERIF: 'sansserif', SERIF: 'serif', FIXED: 'fixed', CURSIVE: 'cursive', FANTASY: 'fantasy', MATH: 'math' },
+    LevelOfControl: { NOT_CONTROLLABLE: 'not_controllable', CONTROLLED_BY_OTHER_EXTENSIONS: 'controlled_by_other_extensions', CONTROLLABLE_BY_THIS_EXTENSION: 'controllable_by_this_extension', CONTROLLED_BY_THIS_EXTENSION: 'controlled_by_this_extension' } };
+  }
 
   // ── onglets ──
   var T = api.tabs;

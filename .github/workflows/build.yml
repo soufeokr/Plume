@@ -18,6 +18,11 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Banc de test : extensions à tester seulement (clés séparées par des virgules, vide = toutes)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -138,11 +143,16 @@ jobs:
 
       - name: Banc de test
         shell: pwsh
+        env:
+          ONLY: ${{ inputs.only }}
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
           $exe = (Resolve-Path plume/Plume.exe).Path
           # Plume est une application fenêtrée : on attend sa fin explicitement (délai global borné)
-          $p = Start-Process -FilePath $exe -ArgumentList @('--selftest', (Resolve-Path out).Path, '--parallel', '3', '--timeout-min', '24') -PassThru
+          $argv = @('--selftest', (Resolve-Path out).Path, '--parallel', '3', '--timeout-min', '24')
+          # Clés d'extensions (lettres, chiffres, tirets, virgules) : jamais autre chose dans la ligne de commande
+          if ($env:ONLY -match '^[a-z0-9,-]+$') { $argv += @('--only', $env:ONLY) }
+          $p = Start-Process -FilePath $exe -ArgumentList $argv -PassThru
           if (-not $p.WaitForExit(28 * 60 * 1000)) { Write-Warning "Banc de test arrêté (délai dépassé)"; $p.Kill($true) }
           Get-Process Plume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           if (Test-Path out/summary.md) { Get-Content out/summary.md -Encoding utf8 | Out-String | Write-Output; Get-Content out/summary.md -Encoding utf8 -Raw | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY }

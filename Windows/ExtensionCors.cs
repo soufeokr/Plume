@@ -1,6 +1,5 @@
 using System.Collections.Specialized;
 using System.IO;
-using System.Net.Http;
 using CefSharp;
 using CefSharp.Handler;
 
@@ -8,15 +7,17 @@ namespace Plume;
 
 /// <summary>
 /// Les pages d'une extension (arrière-plan, popup, hors écran) appellent les sites de leurs permissions comme dans Chrome :
-/// sans blocage CORS. Plume fait la requête lui-même (avec les cookies du navigateur) et répond avec les en-têtes CORS.
+/// sans blocage CORS. La requête est refaite par le réseau du moteur lui-même (CefURLRequest, contexte global) : mêmes
+/// cookies (envoyés et enregistrés par le vrai magasin, SameSite compris, comme Chrome pour une extension avec permission
+/// d'hôte), même proxy (celui posé par chrome.proxy), mêmes identifiants (webRequest.onAuthRequired), en-têtes intacts
+/// (Content-Type d'un GET compris). Plume répond ensuite à la page avec les en-têtes CORS.
 /// </summary>
 static class ExtensionCors
 {
-    static readonly HttpClient Http = new(ChromeExtensions.NewHandler()) { Timeout = TimeSpan.FromSeconds(90) };
     static readonly HashSet<string> SkipRequest = new(StringComparer.OrdinalIgnoreCase)
-        { "Host", "Origin", "Cookie", "Content-Length", "Content-Type", "Connection", "Accept-Encoding", "Sec-Fetch-Mode", "Sec-Fetch-Site", "Sec-Fetch-Dest" };
+        { "Host", "Origin", "Cookie", "Referer", "Content-Length", "Connection", "Accept-Encoding", "Sec-Fetch-Mode", "Sec-Fetch-Site", "Sec-Fetch-Dest" };
     static readonly HashSet<string> SkipResponse = new(StringComparer.OrdinalIgnoreCase)
-        { "Set-Cookie", "Content-Encoding", "Content-Length", "Transfer-Encoding", "Connection", "Access-Control-Allow-Origin",
+        { "Set-Cookie", "Set-Cookie2", "Content-Encoding", "Content-Length", "Transfer-Encoding", "Connection", "Access-Control-Allow-Origin",
           "Access-Control-Allow-Credentials", "Access-Control-Allow-Headers", "Access-Control-Allow-Methods", "Access-Control-Expose-Headers" };
 
     /// <summary>Faut-il passer par Plume ? Appel (fetch/XHR) d'une page d'extension vers un autre site.</summary>
@@ -28,12 +29,38 @@ static class ExtensionCors
         return !u.Host.Equals(BrowserTab.StartHost, StringComparison.OrdinalIgnoreCase);
     }
 
-    public sealed class Handler : ResourceHandler
+    public sealed class Handler : ResourceHandler, IResourceHandler
     {
+        /// <summary>Erreur réseau à rendre à la page (fetch rejeté, comme Chrome), ou None.</summary>
+        CefErrorCode _error = CefErrorCode.None;
+
+        // Réponse : celle de ResourceHandler, ou une vraie erreur réseau. (Annuler par le rappel ne suffit pas : le moteur
+        // en fait une réponse 404, voire relance la requête sans passer par ici.)
+        void IResourceHandler.GetResponseHeaders(IResponse response, out long responseLength, out string redirectUrl)
+        {
+            redirectUrl = null!;
+            if (_error != CefErrorCode.None)
+            {
+                response.ErrorCode = _error;
+                responseLength = 0;
+                return;
+            }
+            response.MimeType = MimeType;
+            response.StatusCode = StatusCode;
+            response.StatusText = StatusText;
+            response.Headers = Headers;
+            if (!string.IsNullOrEmpty(Charset)) response.Charset = Charset;
+            responseLength = ResponseLength ?? Stream?.Length ?? 0;
+            if (Stream is { CanSeek: true }) Stream.Position = 0;
+        }
+
         public override CefReturnValue ProcessRequestAsync(IRequest request, ICallback callback)
         {
             var url = request.Url;
             var method = request.Method ?? "GET";
+            // Mode de cache de la page (fetch « no-store », « reload »…) gardé pour la requête du moteur
+            var cache = UrlRequestFlags.None;
+            try { cache = request.Flags & (UrlRequestFlags.SkipCache | UrlRequestFlags.OnlyFromCache | UrlRequestFlags.DisableCache); } catch { }
             var headers = new NameValueCollection(request.Headers);
             byte[]? body = null;
             try
@@ -48,18 +75,26 @@ static class ExtensionCors
             }
             catch { }
             var origin = headers["Origin"] is { Length: > 0 } o ? o : "https://" + BrowserTab.StartHost;
+            if (method.Equals("OPTIONS", StringComparison.OrdinalIgnoreCase))
+            {
+                // Pré-vérification CORS : acceptée d'office (Chrome ne la fait pas pour une extension qui a la permission)
+                StatusCode = 204; StatusText = "No Content"; MimeType = "text/plain";
+                Stream = new MemoryStream(); ResponseLength = 0;
+                Cors(origin, headers);
+                callback.Dispose();
+                return CefReturnValue.Continue;
+            }
             _ = Task.Run(async () =>
             {
                 using (callback)
                 {
-                    try { await Run(url, method, headers, body, origin); }
+                    try { await Run(url, method, headers, body, origin, cache); }
                     catch (Exception ex)
                     {
                         ChromeExtensions.Log($"Réseau d'extension raté ({method} {url}) : {ex.Message}");
-                        StatusCode = 502; StatusText = "Bad Gateway"; MimeType = "text/plain";
-                        Stream = new MemoryStream(); ResponseLength = 0;
-                        Cors(origin, headers);
+                        _error = CefErrorCode.Failed;
                     }
+                    // Échec réseau (proxy injoignable, DNS, connexion refusée…) : erreur réseau pour la page (fetch rejeté), comme Chrome
                     callback.Continue();
                 }
             });
@@ -76,77 +111,109 @@ static class ExtensionCors
             Headers["Access-Control-Max-Age"] = "600";
         }
 
-        async Task Run(string url, string method, NameValueCollection reqHeaders, byte[]? body, string origin)
+        /// <summary>Requête par le réseau du moteur ; sans réponse HTTP, _error reçoit l'erreur du moteur.</summary>
+        async Task Run(string url, string method, NameValueCollection reqHeaders, byte[]? body, string origin, UrlRequestFlags cache)
         {
-            if (method.Equals("OPTIONS", StringComparison.OrdinalIgnoreCase))
+            var client = new Client(url);
+            await Cef.UIThreadTaskFactory.StartNew(() =>
             {
-                StatusCode = 204; StatusText = "No Content"; MimeType = "text/plain";
-                Stream = new MemoryStream(); ResponseLength = 0;
-                Cors(origin, reqHeaders);
+                var req = new CefSharp.Request { Url = url, Method = method.ToUpperInvariant() };
+                // Cookies et identifiants du navigateur ; pas de nouvel essai automatique sur une erreur 5xx (fetch n'en fait pas)
+                req.Flags = UrlRequestFlags.AllowStoredCredentials | UrlRequestFlags.NoRetryOn5XX | cache;
+                var h = new NameValueCollection();
+                foreach (string? key in reqHeaders.AllKeys)
+                {
+                    if (key == null || SkipRequest.Contains(key)) continue;
+                    foreach (var v in reqHeaders.GetValues(key) ?? Array.Empty<string>()) h.Add(key, v);
+                }
+                req.Headers = h;
+                if (body is { Length: > 0 } && !method.Equals("GET", StringComparison.OrdinalIgnoreCase) && !method.Equals("HEAD", StringComparison.OrdinalIgnoreCase))
+                {
+                    req.InitializePostData();
+                    req.PostData.AddData(body);
+                }
+                client.Request = new CefSharp.UrlRequest(req, client, Cef.GetGlobalRequestContext());
+            });
+            var done = await Task.WhenAny(client.Done.Task, Task.Delay(TimeSpan.FromMinutes(5)));
+            if (done != client.Done.Task)
+            {
+                try { await Cef.UIThreadTaskFactory.StartNew(() => client.Request?.Dispose()); } catch { }
+                throw new TimeoutException("délai dépassé");
+            }
+            var (status, resp, data) = await client.Done.Task;
+            if (status != UrlRequestStatus.Success || resp == null || resp.StatusCode <= 0)
+            {
+                ChromeExtensions.Log($"Réseau d'extension : {method} {url} → {resp?.ErrorCode.ToString() ?? status.ToString()}");
+                _error = resp is { ErrorCode: not CefErrorCode.None } ? resp.ErrorCode : CefErrorCode.Failed;
                 return;
             }
-            using var msg = new HttpRequestMessage(new HttpMethod(method), url);
-            foreach (string? key in reqHeaders.AllKeys)
+            if (ExtensionHost.TraceOn)
             {
-                if (key == null || SkipRequest.Contains(key)) continue;
-                msg.Headers.TryAddWithoutValidation(key, reqHeaders.GetValues(key) ?? Array.Empty<string>());
+                int q = url.IndexOf('?');
+                var names = resp.Headers.Where(h => h.Item1.Equals("Set-Cookie", StringComparison.OrdinalIgnoreCase))
+                    .SelectMany(h => h.Item2).Select(v => v.Split('=', 2)[0].Trim());
+                ChromeExtensions.Log($"Réseau d'extension : {method} {(q < 0 ? url : url[..q])} → {resp.StatusCode}, {data.Length} o, cookies reçus : {string.Join(" ", names)}");
             }
-            // Cookies du navigateur (session Proton, etc.)
-            var cookieManager = Cef.GetGlobalCookieManager();
-            try
-            {
-                var cookies = await cookieManager.VisitUrlCookiesAsync(url, true);
-                if (cookies.Count > 0) msg.Headers.TryAddWithoutValidation("Cookie", string.Join("; ", cookies.Select(c => c.Name + "=" + c.Value)));
-            }
-            catch { }
-            if (body != null && !method.Equals("GET", StringComparison.OrdinalIgnoreCase) && !method.Equals("HEAD", StringComparison.OrdinalIgnoreCase))
-            {
-                msg.Content = new ByteArrayContent(body);
-                if (reqHeaders["Content-Type"] is { Length: > 0 } ct) msg.Content.Headers.TryAddWithoutValidation("Content-Type", ct);
-            }
-            using var resp = await Http.SendAsync(msg);
-            var data = await resp.Content.ReadAsByteArrayAsync();
-            StatusCode = (int)resp.StatusCode;
-            StatusText = resp.ReasonPhrase ?? "";
-            MimeType = resp.Content.Headers.ContentType?.MediaType ?? "application/octet-stream";
-            if (resp.Content.Headers.ContentType?.CharSet is { Length: > 0 } cs) Charset = cs.Trim('"');
+            StatusCode = resp.StatusCode;
+            StatusText = resp.StatusText ?? "";
+            MimeType = string.IsNullOrEmpty(resp.MimeType) ? "application/octet-stream" : resp.MimeType;
+            if (!string.IsNullOrEmpty(resp.Charset)) Charset = resp.Charset.Trim('"');
             Headers.Clear();
-            foreach (var (k, v) in resp.Headers.Concat(resp.Content.Headers))
-                if (!SkipResponse.Contains(k)) foreach (var one in v) Headers.Add(k, one);
+            foreach (var (k, vs) in resp.Headers)
+                if (!SkipResponse.Contains(k)) foreach (var one in vs) Headers.Add(k, one);
             Cors(origin, reqHeaders);
-            if (resp.Headers.TryGetValues("Set-Cookie", out var setCookies))
-                foreach (var sc in setCookies) { try { await cookieManager.SetCookieAsync(url, ParseCookie(sc, url)); } catch { } }
             Stream = new MemoryStream(data);
             ResponseLength = data.Length;
         }
     }
 
-    /// <summary>En-tête Set-Cookie → cookie du moteur.</summary>
-    static Cookie ParseCookie(string header, string url)
+    /// <summary>Réponse copiée hors du moteur (l'objet du moteur ne vit que pendant le rappel).</summary>
+    sealed record Reply(int StatusCode, string? StatusText, string? MimeType, string? Charset, CefErrorCode ErrorCode, List<(string, string[])> Headers);
+
+    /// <summary>Client de la requête du moteur (rappels sur le fil de l'interface du moteur, où elle a été créée).</summary>
+    sealed class Client : IUrlRequestClient
     {
-        var parts = header.Split(';');
-        var nv = parts[0];
-        int eq = nv.IndexOf('=');
-        var cookie = new Cookie { Name = eq > 0 ? nv[..eq].Trim() : nv.Trim(), Value = eq > 0 ? nv[(eq + 1)..].Trim() : "", Path = "/" };
-        foreach (var raw in parts.Skip(1))
+        readonly string _url;
+        readonly MemoryStream _body = new();
+        public IUrlRequest? Request;
+        public readonly TaskCompletionSource<(UrlRequestStatus, Reply?, byte[])> Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Client(string url) => _url = url;
+
+        // Proxy ou site qui demande des identifiants : les extensions qui écoutent webRequest.onAuthRequired répondent
+        // (le VPN donne ceux de son proxy pour ses propres appels aussi, comme dans Chrome)
+        public bool GetAuthCredentials(bool isProxy, string host, int port, string realm, string scheme, IAuthCallback callback)
         {
-            var p = raw.Trim();
-            int i = p.IndexOf('=');
-            var key = (i > 0 ? p[..i] : p).Trim().ToLowerInvariant();
-            var val = i > 0 ? p[(i + 1)..].Trim() : "";
-            switch (key)
-            {
-                case "domain": cookie.Domain = val; break;
-                case "path": cookie.Path = val; break;
-                case "secure": cookie.Secure = true; break;
-                case "httponly": cookie.HttpOnly = true; break;
-                case "max-age": if (long.TryParse(val, out var s)) cookie.Expires = DateTime.UtcNow.AddSeconds(s); break;
-                case "expires": if (DateTime.TryParse(val, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var d)) cookie.Expires = d; break;
-                case "samesite":
-                    cookie.SameSite = val.ToLowerInvariant() switch { "none" => CefSharp.Enums.CookieSameSite.NoRestriction, "strict" => CefSharp.Enums.CookieSameSite.StrictMode, _ => CefSharp.Enums.CookieSameSite.LaxMode };
-                    break;
-            }
+            if (ExtensionNet.GetAuthCredentials(null, _url, isProxy, host, port, realm, scheme, callback)) return true;
+            callback.Dispose();
+            return false;
         }
-        return cookie;
+
+        public void OnDownloadData(IUrlRequest request, Stream data) => data.CopyTo(_body);
+        public void OnDownloadProgress(IUrlRequest request, long current, long total) { }
+        public void OnUploadProgress(IUrlRequest request, long current, long total) { }
+
+        public void OnRequestComplete(IUrlRequest request)
+        {
+            Reply? reply = null;
+            try
+            {
+                var r = request.Response;
+                if (r != null)
+                {
+                    var hs = new List<(string, string[])>();
+                    var nv = r.Headers;
+                    if (nv != null)
+                        foreach (string? k in nv.AllKeys)
+                            if (k != null) hs.Add((k, nv.GetValues(k) ?? Array.Empty<string>()));
+                    reply = new Reply(r.StatusCode, r.StatusText, r.MimeType, r.Charset, r.ErrorCode, hs);
+                }
+            }
+            catch { }
+            var status = UrlRequestStatus.Unknown;
+            try { status = request.RequestStatus; } catch { }
+            Done.TrySetResult((status, reply, _body.ToArray()));
+            try { Request?.Dispose(); } catch { }
+            Request = null;
+        }
     }
 }

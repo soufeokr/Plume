@@ -77,7 +77,12 @@ public static partial class ExtensionHost
         html = html.TrimStart('\uFEFF');
         var doctype = Regex.Match(html, @"^\s*<!doctype[^>]*>", RegexOptions.IgnoreCase);
         var page = doctype.Success ? html[..doctype.Length] + inject + html[doctype.Length..] : inject + html;
-        return ResourceHandler.FromByteArray(Encoding.UTF8.GetBytes(page), "text/html");
+        var handler = new ResourceHandler("text/html", new MemoryStream(Encoding.UTF8.GetBytes(page)), true, "utf-8");
+        // Chrome ne bloque pas le contenu mixte dans une page chrome-extension:// (police « http://fonts.googleapis.com » de
+        // Google Traduction…). Ici la page est en https : dans les pages visibles (popup, options…), ses ressources http passent
+        // en https au lieu d'être bloquées. Jamais dans l'arrière-plan ni le document hors écran (ws://localhost de PreMiD…).
+        if (owner.Ctx is not ("bg" or "offscreen")) handler.Headers["Content-Security-Policy"] = "upgrade-insecure-requests";
+        return handler;
     }
 
     /// <summary>
@@ -487,8 +492,18 @@ public static partial class ExtensionHost
 
     /// <summary>Message d'une page (onglet, arrière-plan, popup). Appelé sur le fil du moteur.</summary>
     /// <summary>Journal détaillé des appels d'extension : actif si le fichier Plume\\ext-trace.txt existe.</summary>
-    static readonly bool TraceOn = File.Exists(Path.Combine(Settings.Folder, "ext-trace.txt")) &&
+    internal static readonly bool TraceOn = File.Exists(Path.Combine(Settings.Folder, "ext-trace.txt")) &&
         File.ReadAllText(Path.Combine(Settings.Folder, "ext-trace.txt")).Contains("on", StringComparison.OrdinalIgnoreCase);
+    /// <summary>Forme d'un message (clés et type), sans son contenu : trace seulement.</summary>
+    static string MsgShape(JsonElement m)
+    {
+        if (m.ValueKind != JsonValueKind.Object) return m.ValueKind.ToString();
+        var parts = new List<string>();
+        foreach (var p in m.EnumerateObject().Take(12))
+            parts.Add(p.Value.ValueKind == JsonValueKind.String && p.Name is "type" or "name" or "method" or "kind" or "action" or "event"
+                ? $"{p.Name}={Trunc(p.Value.GetString() ?? "", 40)}" : p.Name);
+        return "{" + string.Join(",", parts) + "}";
+    }
     static string Trunc(string s, int n) => s.Length <= n ? s : s[..n] + "…";
 
     // ───────── Sites autorisés à parler à une extension (externally_connectable) ─────────
@@ -872,6 +887,7 @@ public static partial class ExtensionHost
                 // Port pas encore accepté de l'autre côté : le message attend (Chrome les garde aussi jusqu'à l'ouverture)
                 if (to == pair.B && PortCandidates.ContainsKey(portId)) { QueuePortMessage(portId, Arg(1)); break; }
                 if (to == pair.A) AcceptPort(portId);
+                if (TraceOn) ChromeExtensions.Log($"port [{extId}] {me.Ctx}→{to?.Ctx ?? "personne"} {portId} : {MsgShape(Arg(1))}");
                 to?.Send(new { k = "port.msg", ext = extId, port = to != null ? PortIdFor(to, portId) : portId, msg = Arg(1) });
                 break;
             }
@@ -1262,12 +1278,25 @@ public static partial class ExtensionHost
     static object TabInfo(BrowserTab t) => new
     {
         id = t.ExtId, index = _main?.ExtIndex(t) ?? 0, windowId = 1, active = t.IsActive, highlighted = t.IsActive, selected = t.IsActive,
-        pinned = t.IsPinned, incognito = t.IsPrivate, url = t.Url, title = t.Title, status = t.IsLoading ? "loading" : "complete",
+        pinned = t.IsPinned, incognito = t.IsPrivate, url = ChromeUrl(t), title = t.Title, status = t.IsLoading ? "loading" : "complete",
         audible = t.IsPlayingAudio, discarded = t.Browser == null && !t.IsActive, autoDiscardable = true, groupId = -1,
         mutedInfo = new { muted = t.IsMuted }, lastAccessed = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), frozen = false,
         width = t.Browser != null ? (int)t.Browser.ActualWidth : 0, height = t.Browser != null ? (int)t.Browser.ActualHeight : 0,
         favIconUrl = FavIconOf(t), openerTabId = (int?)null, pendingUrl = (string?)null,
     };
+
+    /// <summary>
+    /// Adresse d'onglet vue par les extensions : les pages internes de Plume (nouvel onglet…) apparaissent comme celles de
+    /// Chrome (chrome://newtab/, about:blank), jamais comme une adresse vide : les extensions y reconnaissent une page où
+    /// elles n'ont pas de script (popup de Grammarly, qui attendait sinon son script de contenu).
+    /// </summary>
+    static string ChromeUrl(BrowserTab t)
+    {
+        var u = t.Url;
+        if (u != "") return u;
+        var raw = t.RawUrl;
+        return raw == "" || raw == "about:blank" ? "about:blank" : "chrome://newtab/";
+    }
 
     static object[] QueryTabs(JsonElement q)
     {

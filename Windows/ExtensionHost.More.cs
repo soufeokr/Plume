@@ -416,6 +416,7 @@ public static partial class ExtensionHost
         {
             if (Str(d, "url") == null || Str(d, "name") == null) { err("Invalid url or name."); return; }
             var c = (await CookiesFor(d)).OrderByDescending(x => x.Path.Length).FirstOrDefault();
+            if (TraceOn) ChromeExtensions.Log($"cookies.get {Str(d, "name")} @ {Str(d, "url")} : {(c != null ? "trouvé (" + c.Domain + ")" : "absent")}");
             ok(c != null ? CookieInfo(c) : null);
         }
         catch (Exception ex) { err(ex.Message); }
@@ -452,7 +453,9 @@ public static partial class ExtensionHost
                 SameSite = Str(d, "sameSite") switch { "no_restriction" => CefSharp.Enums.CookieSameSite.NoRestriction, "lax" => CefSharp.Enums.CookieSameSite.LaxMode, "strict" => CefSharp.Enums.CookieSameSite.StrictMode, _ => CefSharp.Enums.CookieSameSite.Unspecified },
             };
             if (Num(d, "expirationDate") is double exp) c.Expires = DateTimeOffset.FromUnixTimeMilliseconds((long)(exp * 1000)).UtcDateTime;
-            if (!await mgr.SetCookieAsync(url, c)) { err("Failed to parse or set cookie named \"" + c.Name + "\"."); return; }
+            var set = await mgr.SetCookieAsync(url, c);
+            if (TraceOn) ChromeExtensions.Log($"cookies.set {c.Name} @ {url} (domaine « {c.Domain} ») : {(set ? "ok" : "refusé")}");
+            if (!set) { err("Failed to parse or set cookie named \"" + c.Name + "\"."); return; }
             var check = new JsonObject { ["url"] = url, ["name"] = c.Name };
             var stored = (await CookiesFor(JsonSerializer.Deserialize<JsonElement>(check.ToJsonString()))).FirstOrDefault();
             var info = stored != null ? CookieInfo(stored) : CookieInfo(c);

@@ -158,6 +158,8 @@ jobs:
           if (Test-Path out/summary.md) { Get-Content out/summary.md -Encoding utf8 | Out-String | Write-Output; Get-Content out/summary.md -Encoding utf8 -Raw | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY }
           else { Write-Warning "Pas de summary.md" }
           if (Test-Path out/selftest.log) { Get-Content out/selftest.log -Encoding utf8 }
+          # Banc restreint (only) : journaux complets des extensions testées, pour le diagnostic
+          if ($env:ONLY -match '^[a-z0-9,-]+$') { Get-ChildItem out -Recurse -Filter ext-install.log | ForEach-Object { Write-Output "===== $($_.FullName) ====="; Get-Content $_.FullName -Encoding utf8 | Where-Object { $_ -notmatch ' op \[' } | Select-Object -Last 400 } }
           # Rapport complet aussi dans le journal du job (lisible sans télécharger l'artefact)
           if (Test-Path out/report.json) { Write-Output "===== report.json ====="; Get-Content out/report.json -Encoding utf8 }
 
@@ -167,6 +169,7 @@ jobs:
           name: selftest
           path: out/
           if-no-files-found: warn
+
 
   android:
     name: Android

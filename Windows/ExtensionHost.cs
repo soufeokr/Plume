@@ -817,6 +817,7 @@ public static partial class ExtensionHost
                 for (int i = 0; i < pr.Targets.Length && who < 0; i++) if (!pr.Counted.Contains(i) && pr.Targets[i].Same(me)) who = i;
                 if (who < 0) break;
                 bool none = Arg(2).ValueKind == JsonValueKind.True;
+                { var rv = Arg(1).ValueKind == JsonValueKind.Undefined ? "" : Arg(1).GetRawText(); ChromeExtensions.Log($"DBG-F3 reply {ctx} {key} none={none} nl={Arg(3).ValueKind} asker={pr.Asker.Ctx} {(rv.Length > 120 ? rv[..120] : rv)}"); }
                 pr.Counted.Add(who);
                 pr.Remaining--;
                 if (Arg(3).ValueKind == JsonValueKind.True) pr.NoListener++;

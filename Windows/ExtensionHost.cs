@@ -817,7 +817,6 @@ public static partial class ExtensionHost
                 for (int i = 0; i < pr.Targets.Length && who < 0; i++) if (!pr.Counted.Contains(i) && pr.Targets[i].Same(me)) who = i;
                 if (who < 0) break;
                 bool none = Arg(2).ValueKind == JsonValueKind.True;
-                { var rv = Arg(1).ValueKind == JsonValueKind.Undefined ? "" : Arg(1).GetRawText(); ChromeExtensions.Log($"DBG-F3 reply {ctx} {key} none={none} nl={Arg(3).ValueKind} asker={pr.Asker.Ctx} {(rv.Length > 120 ? rv[..120] : rv)}"); }
                 pr.Counted.Add(who);
                 pr.Remaining--;
                 if (Arg(3).ValueKind == JsonValueKind.True) pr.NoListener++;
@@ -1192,7 +1191,6 @@ public static partial class ExtensionHost
         }
         // Comme Chrome : un message arrive aux pages de l'extension (arrière-plan, popup, pages en onglet), pas aux scripts de contenu
         var targets = ExtensionPages(ext.Id).Where(p => !p.Same(me)).ToArray();
-        { var raw = msg.ValueKind == JsonValueKind.Undefined ? "" : msg.GetRawText(); ChromeExtensions.Log($"DBG-F3 msg {me.Ctx} url={me.Url} → {targets.Length} [{string.Join(",", targets.Select(t => t.Ctx + ":" + t.Url))}] {(raw.Length > 160 ? raw[..160] : raw)}"); }
         if (targets.Length == 0) { me.Send(new { k = "res", cb, error = NoConnection }); return; }
         Ask(me, cb, targets, msg, SenderOf(me, ext), userScript: userScript);
     }

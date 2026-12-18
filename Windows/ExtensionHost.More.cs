@@ -37,6 +37,10 @@ public static partial class ExtensionHost
         {
             // ── runtime ──
             case "runtime.contexts": ok(Contexts(ext, Arg(0))); return true;
+            case "fontSettings.list":
+                ok(System.Windows.Media.Fonts.SystemFontFamilies.Select(f => f.Source).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct().OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+                    .Select(n => new { fontId = n, displayName = n }).ToArray());
+                return true;
             case "runtime.uninstallUrl": SetUninstallUrl(extId, Arg(0).GetString() ?? ""); ok(null); return true;
 
             // ── alarmes ──

@@ -20,9 +20,9 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: "Banc de test : clés d'extensions séparées par des virgules (vide = toutes)"
+        description: "Banc de test : extensions à tester seulement (clés séparées par des virgules, vide = toutes)"
         required: false
-        default: ''
+        default: ""
 
 permissions:
   contents: read
@@ -144,14 +144,15 @@ jobs:
       - name: Banc de test
         shell: pwsh
         env:
-          PLUME_ONLY: ${{ github.event.inputs.only }}
+          ONLY: ${{ inputs.only }}
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
           $exe = (Resolve-Path plume/Plume.exe).Path
           # Plume est une application fenêtrée : on attend sa fin explicitement (délai global borné)
-          $args2 = @('--selftest', (Resolve-Path out).Path, '--parallel', '3', '--timeout-min', '24')
-          if ($env:PLUME_ONLY) { $args2 += @('--only', $env:PLUME_ONLY) }
-          $p = Start-Process -FilePath $exe -ArgumentList $args2 -PassThru
+          $argv = @('--selftest', (Resolve-Path out).Path, '--parallel', '3', '--timeout-min', '24')
+          # Clés d'extensions (lettres, chiffres, tirets, virgules) : jamais autre chose dans la ligne de commande
+          if ($env:ONLY -match '^[a-z0-9,-]+$') { $argv += @('--only', $env:ONLY) }
+          $p = Start-Process -FilePath $exe -ArgumentList $argv -PassThru
           if (-not $p.WaitForExit(28 * 60 * 1000)) { Write-Warning "Banc de test arrêté (délai dépassé)"; $p.Kill($true) }
           Get-Process Plume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           if (Test-Path out/summary.md) { Get-Content out/summary.md -Encoding utf8 | Out-String | Write-Output; Get-Content out/summary.md -Encoding utf8 -Raw | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY }
@@ -159,16 +160,6 @@ jobs:
           if (Test-Path out/selftest.log) { Get-Content out/selftest.log -Encoding utf8 }
           # Rapport complet aussi dans le journal du job (lisible sans télécharger l'artefact)
           if (Test-Path out/report.json) { Write-Output "===== report.json ====="; Get-Content out/report.json -Encoding utf8 }
-
-      - name: Débogage f3 (temporaire)
-        if: always()
-        shell: pwsh
-        run: |
-          [IO.File]::WriteAllBytes("$PWD/dbg.py", [Convert]::FromBase64String('aW1wb3J0IHVybGxpYi5yZXF1ZXN0LCB6aXBmaWxlLCBpbywgcmUsIHN0cnVjdCwgc3lzCmRlZiBjcngoaWQpOgogICAgdT1mImh0dHBzOi8vY2xpZW50czIuZ29vZ2xlLmNvbS9zZXJ2aWNlL3VwZGF0ZTIvY3J4P3Jlc3BvbnNlPXJlZGlyZWN0JnByb2R2ZXJzaW9uPTE0MC4wLjAuMCZhY2NlcHRmb3JtYXQ9Y3J4MixjcngzJng9aWQlM0R7aWR9JTI2dWMiCiAgICBiPXVybGxpYi5yZXF1ZXN0LnVybG9wZW4odXJsbGliLnJlcXVlc3QuUmVxdWVzdCh1LGhlYWRlcnM9eydVc2VyLUFnZW50JzonTW96aWxsYS81LjAgQ2hyb21lLzE0MC4wLjAuMCd9KSkucmVhZCgpCiAgICBpZiBiWzo0XT09YidDcjI0JzoKICAgICAgICB2PXN0cnVjdC51bnBhY2soJzxJJyxiWzQ6OF0pWzBdCiAgICAgICAgaWYgdj09MzogYj1iWzEyK3N0cnVjdC51bnBhY2soJzxJJyxiWzg6MTJdKVswXTpdCiAgICAgICAgZWxzZTogYj1iWzE2K3N1bShzdHJ1Y3QudW5wYWNrKCc8SUknLGJbODoxNl0pKTpdCiAgICByZXR1cm4gemlwZmlsZS5aaXBGaWxlKGlvLkJ5dGVzSU8oYikpClo9e30KZGVmIHooaWQpOgogICAgaWYgaWQgbm90IGluIFo6IFpbaWRdPWNyeChpZCkKICAgIHJldHVybiBaW2lkXQpkZWYgc2hvdyhpZCxuYW1lLG1heGM9NjAwMCk6CiAgICB0cnk6IHQ9eihpZCkucmVhZChuYW1lKS5kZWNvZGUoJ3V0Zi04JywncmVwbGFjZScpCiAgICBleGNlcHQgS2V5RXJyb3I6IHByaW50KGYnIyMjIyMge25hbWV9IEFCU0VOVCcpOyByZXR1cm4KICAgIHByaW50KGYnIyMjIyMge25hbWV9ICh7bGVuKHQpfSknKTsgcHJpbnQodFs6bWF4Y10pCmRlZiBncmVwKGlkLHBhdCxjdHg9MzAwLGZpbGVzPU5vbmUsbWF4aGl0cz02KToKICAgIHI9cmUuY29tcGlsZShwYXQpCiAgICBmb3IgbiBpbiB6KGlkKS5uYW1lbGlzdCgpOgogICAgICAgIGlmIGZpbGVzIGFuZCBub3QgcmUuc2VhcmNoKGZpbGVzLG4pOiBjb250aW51ZQogICAgICAgIGlmIG5vdCBuLmVuZHN3aXRoKCgnLmpzJywnLmh0bWwnLCcubWpzJywnLmpzb24nKSk6IGNvbnRpbnVlCiAgICAgICAgdD16KGlkKS5yZWFkKG4pLmRlY29kZSgndXRmLTgnLCdyZXBsYWNlJyk7IGs9MAogICAgICAgIGZvciBtIGluIHIuZmluZGl0ZXIodCk6CiAgICAgICAgICAgIHByaW50KGYnIyMjIyB7bn0gQHttLnN0YXJ0KCl9OiAnICsgdFttYXgoMCxtLnN0YXJ0KCktY3R4KTptLmVuZCgpK2N0eF0ucmVwbGFjZSgnXG4nLCdcXG4nKSk7IGsrPTEKICAgICAgICAgICAgaWYgaz49bWF4aGl0czogYnJlYWsKZGVmIGF0KGlkLG5hbWUsbGluZSxjb2wsY3R4PTgwMCk6CiAgICB0PXooaWQpLnJlYWQobmFtZSkuZGVjb2RlKCd1dGYtOCcsJ3JlcGxhY2UnKS5zcGxpdCgnXG4nKQogICAgbD10W2xpbmUtMV07IHByaW50KGYnIyMjIyB7bmFtZX06e2xpbmV9Ontjb2x9OiAnK2xbbWF4KDAsY29sLWN0eCk6Y29sK2N0eF0pCkE9J2VmYWlkbmJtbm5uaWJwY2FqcGNnbGNsZWZpbmRta2FqJzsgUD0nYWdqbmpib2FuaWNqY3BlbmxqbWFhaWdvcGtnZG5paGknOyBEPSdlaW1hZHBiY2Jmbm1ia29wb29qZmVraG5raGRiaWVlaCcKZXhlYyhvcGVuKHN5cy5hcmd2WzFdKS5yZWFkKCkpCg=='))
-          [IO.File]::WriteAllBytes("$PWD/q.py", [Convert]::FromBase64String('Zm9yIHBhdCBpbiBbciciZ2V0Rmxvb2RnYXRlRmxhZyInLCByJyJwYWdlX3N3aXRjaGVkIicsIHInIndlYnBhZ2VfdG9fcGRmX2VsaWdpYmlsaXR5IicsIHInInBkZl92aWV3ZXJfcmVnaXN0cnlfY2hhbmdlZCInXToKICAgIHByaW50KCcjIyMjIyMjIyAnLHBhdCk7IGdyZXAoQSxwYXQsMjUwLG1heGhpdHM9MykKc2hvdyhBLCdtYW5pZmVzdC5qc29uJyw0MDApCmltcG9ydCBqc29uCm09anNvbi5sb2Fkcyh6KEEpLnJlYWQoJ21hbmlmZXN0Lmpzb24nKSkKcHJpbnQoJ3NpZGVfcGFuZWwnLG0uZ2V0KCdzaWRlX3BhbmVsJyksJ2JnJyxtLmdldCgnYmFja2dyb3VuZCcpKQo='))
-          $env:PYTHONIOENCODING = 'utf-8'
-          python dbg.py q.py
-          foreach ($k in 'acrobat','dark-reader','premid') { Get-ChildItem out/$k -Recurse -Filter ext-install.log | Select-Object -First 1 | ForEach-Object { Write-Output "===== $k DBG"; Get-Content $_.FullName -Encoding utf8 | Where-Object { $_ -match 'DBG-F3' } | Select-Object -First 80 } }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

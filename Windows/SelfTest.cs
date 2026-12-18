@@ -71,7 +71,11 @@ public static class SelfTest
             // puis la popup renvoie « stopRecording » et son écouteur refait r.close() sur le même AudioContext : rejet non
             // intercepté, dans Chrome aussi (close() d'un contexte déjà fermé → InvalidStateError).
             new() { Ctx = "popup", Pattern = @"InvalidStateError: Cannot close a closed AudioContext\.", Why = "double r.close() de Shazam (terminateAndCleanup puis stopRecording), identique dans Chrome" } } },
-        new() { Key = "acrobat", Name = "Adobe Acrobat", Source = "efaidnbmnnnibpcajpcglclefindmkaj", Pages = new[] { Example } },
+        new() { Key = "acrobat", Name = "Adobe Acrobat", Source = "efaidnbmnnnibpcajpcglclefindmkaj", Pages = new[] { Example }, Known = new KnownError[] {
+            // Le service worker envoie lui-même par runtime.sendMessage (promesse sans catch) des messages destinés à ses pages
+            // (getFloodgateFlag, page_switched, webpage_to_pdf_eligibility, pdf_viewer_registry_changed) alors qu'aucune n'est
+            // ouverte (ni popup, ni panneau latéral, ni document hors écran) : Chrome rejette de même (« Receiving end does not exist »).
+            new() { Ctx = "bg", Pattern = @"Could not establish connection\. Receiving end does not exist\.", Why = "messages du service worker d'Acrobat vers ses pages alors qu'aucune n'est ouverte, rejet identique dans Chrome" } } },
         new() { Key = "dark-reader", Name = "Dark Reader", Source = "eimadpbcbfnmbkopoojfekhnkhdbieeh", Pages = new[] { Example }, Checks = new[] { "dark-page" } },
         new() { Key = "bitwarden", Name = "Bitwarden", Source = "nngceckbapebfimnlniiiahkandclblb", Pages = new[] { Example } },
         new() { Key = "sponsorblock", Name = "SponsorBlock", Source = "mnjggcdmjocbbbhaepdhchncahnbgone", Pages = new[] { YouTubeWatch } },

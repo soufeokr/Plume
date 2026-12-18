@@ -633,6 +633,16 @@ public static class SelfTest
             rep["dom"] = dom.Value?.DeepClone();
             if (dom.Error != null) rep["domError"] = dom.Error;
             var png = await ScreenshotAsync(view);
+            // Page encore vide : certaines attendent une réponse lente (réseau, délai interne) avant de s'afficher. On la
+            // laisse jusqu'à 8 s de plus ; le délai est noté (renderedAfterSec) pour ne rien cacher.
+            for (int extra = 1; png != null && AnalyzeImage(png).Blank && extra <= 8; extra++)
+            {
+                await Task.Delay(1000);
+                var again = await ScreenshotAsync(view);
+                if (again == null) break;
+                png = again;
+                if (!AnalyzeImage(png).Blank) rep["renderedAfterSec"] = 3.5 + extra;
+            }
             string file = label + ".png";
             if (png != null)
             {

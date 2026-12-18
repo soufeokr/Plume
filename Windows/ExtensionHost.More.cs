@@ -207,6 +207,8 @@ public static partial class ExtensionHost
             versions[id] = ext.Version;
             SaveJsonObject(Path.Combine(DataDir, "_versions.json"), versions);
         }
+        // Rechargée par runtime.reload : Chrome annonce une mise à jour (même version)
+        if (Reloaded.Remove(id) && !first && !updated) { Fire(id, "runtime.onInstalled", new object[] { new { reason = "update", previousVersion = ext.Version } }, b); EnsureAlarmTimer(); return; }
         if (first) Fire(id, "runtime.onInstalled", new object[] { new { reason = "install" } }, b);
         else if (updated) Fire(id, "runtime.onInstalled", new object[] { new { reason = "update", previousVersion = previous } }, b);
         else if (migrated) { Fire(id, "runtime.onInstalled", new object[] { new { reason = "chrome_update", previousVersion = ext.Version } }, b); Fire(id, "runtime.onStartup", Array.Empty<object>(), b); }

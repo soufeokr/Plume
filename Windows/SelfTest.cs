@@ -70,7 +70,7 @@ public static class SelfTest
         new() { Key = "premid", Name = "PreMiD", Source = "agjnjboanicjcpenljmaaigopkgdnihi", Pages = new[] { "https://www.youtube.com/" } },
         new() { Key = "proton-pass", Name = "Proton Pass", Source = "ghmbeldphafepmbegfdlkpapadhbakde", Pages = new[] { "https://account.proton.me/", Example }, Checks = new[] { "pass-installed" } },
         new() { Key = "proton-vpn", Name = "Proton VPN", Source = "jplgfhpmjnbigmhklmmbgecoobifkmpa", Checks = new[] { "proxy" } },
-        new() { Key = "ublock-origin", Name = "uBlock Origin (Opera, complet MV2)", Source = "opera:ublock", Pages = new[] { Example }, Checks = new[] { "block-ads" } },
+        new() { Key = "ublock-origin", Name = "uBlock Origin (Opera, complet MV2)", Source = "opera:ublock", Pages = new[] { Example }, Checks = new[] { "block-ads", "ubo-ready" } },
         new() { Key = "ublock-lite", Name = "uBlock Origin Lite", Source = "ddkjiahejlhfcafbddmgiahcphecmpfh", Pages = new[] { Example }, Checks = new[] { "block-ads" } },
         new() { Key = "shazam", Name = "Shazam", Source = "mmioliijnhnoblpgimnlajmefafdfilb", Pages = new[] { YouTubeWatch }, Known = new KnownError[] {
             // popup.bundle.js : à la fin d'une écoute (silence, morceau trouvé ou non), terminateAndCleanup() fait r.close(),
@@ -135,6 +135,14 @@ public static class SelfTest
             for (var i = 0; i < 20 && !(g && t); i++) { g = await get('grauth'); t = await get('csrf-token'); if (!(g && t)) await new Promise(function (r) { setTimeout(r, 1000); }); }
             var info = await fetch('https://auth.grammarly.com/auth/v4/api/userinfo', { method: 'POST', credentials: 'include', headers: { 'x-csrf-token': t ? t.value : '' } }).then(function (r) { return r.status; }, function (e) { return 'échec ' + e; });
             return { ok: !!g && !!t && typeof info === 'number' && info < 500, msg: 'cookie grauth : ' + !!g + ', csrf-token : ' + !!t + ', userinfo (avec cookies) : ' + info };
+            """),
+        // uBlock Origin complet : moteur prêt à filtrer et listes chargées, dans l'arrière-plan (diagnostic de block-ads)
+        ["ubo-ready"] = new("bg", null, """
+            var u = self.µBlock;
+            if (!u) return { ok: false, msg: 'µBlock absent de l\'arrière-plan' };
+            for (var i = 0; i < 40 && !u.readyToFilter; i++) await new Promise(function (r) { setTimeout(r, 500); });
+            var sel = (u.selectedFilterLists || []).length, avail = Object.keys(u.availableFilterLists || {}).length;
+            return { ok: !!u.readyToFilter && sel > 0, msg: 'prêt : ' + !!u.readyToFilter + ', listes choisies ' + sel + '/' + avail + ', onglets suivis ' + (u.pageStores ? Array.from(u.pageStores.keys()).join('/') : '?') + ', requêtes ' + JSON.stringify(u.requestStats || null) + ', ' + JSON.stringify(u.supportStats || {}).slice(0, 300) };
             """),
         // Dark Reader : fond de la page sombre
         ["dark-page"] = new("main", Example, """
@@ -317,6 +325,22 @@ public static class SelfTest
         r["problems"] = problems;
         if (!finished || killed || startError != null) r["status"] = r["installed"]?.GetValue<bool>() == true ? "PLANTAGE/BLOCAGE" : "ÉCHEC";
         r.Remove("finished");
+        // Diagnostic (PLUME_SELFTEST_KEEPEXT) : les fichiers de l'extension installée sont gardés dans <sortie>/<clé>/ext
+        if (Environment.GetEnvironmentVariable("PLUME_SELFTEST_KEEPEXT") is { Length: > 0 })
+        {
+            try
+            {
+                var extRoot = Directory.EnumerateFiles(profile, "manifest.json", SearchOption.AllDirectories).Select(Path.GetDirectoryName).FirstOrDefault(d => d != null && Path.GetFileName(Path.GetDirectoryName(d)!) == "ext");
+                if (extRoot != null)
+                    foreach (var f in Directory.EnumerateFiles(extRoot, "*", SearchOption.AllDirectories))
+                    {
+                        var dest = Path.Combine(dir, "ext", Path.GetRelativePath(extRoot, f));
+                        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                        File.Copy(f, dest, true);
+                    }
+            }
+            catch { }
+        }
         // Le profil (cache du moteur : des centaines de Mo) n'est pas gardé dans l'artefact
         for (int i = 0; i < 5; i++)
         {
@@ -554,13 +578,32 @@ public static class SelfTest
             if (!exists) { bgReport["status"] = "ABSENT"; AddProblem("arrière-plan : page cachée non créée"); }
             else
             {
-                for (var t0 = Stopwatch.StartNew(); t0.ElapsedMilliseconds < 30_000;)
+                // L'arrière-plan peut être recréé pendant l'attente (runtime.reload : uBlock Origin redémarre une fois au premier
+                // lancement) : on sonde toujours la page d'arrière-plan actuelle, et on recommence si elle a changé
+                // API lue par la référence gardée par Plume (__plumeSelfTestApi) : Proton Pass masque volontairement chrome et
+                // browser dans son arrière-plan (Proxy qui rend undefined, comme dans Chrome) ; « masked » le signale
+                const string probeJs = "(function(){var a=window.__plumeSelfTestApi||window.chrome,g=window.chrome,rt=a&&a.runtime;" +
+                    "return {ready: document.readyState, url: location.href, chrome: typeof g, runtime: typeof rt, id: (rt && rt.id) || null, browserId: (window.browser && browser.runtime && browser.runtime.id) || null, manifest: !!(rt && rt.getManifest && rt.getManifest().name), " +
+                    "masked: !!(window.__plumeSelfTestApi && (!g || g !== window.__plumeSelfTestApi) && !(g && g.runtime)), browserType: typeof window.browser, nav: (performance.getEntriesByType('navigation')[0] || {}).type};})()";
+                (JsonNode? Value, string? Error) probe = (null, "page pas prête");
+                int recreated = 0;
+                for (int attempt = 0; attempt < 4; attempt++)
                 {
-                    if ((await EvalAsync(bg!, "document.readyState", 3000)).Value?.ToString() == "complete") break;
-                    await Task.Delay(500);
+                    bg = ExtensionHost.SelfTestBackground(ext.Id) ?? bg;
+                    var seen = bg;
+                    await WaitUntil(() => bg!.IsBrowserInitialized, 15_000);
+                    for (var t0 = Stopwatch.StartNew(); t0.ElapsedMilliseconds < 30_000;)
+                    {
+                        if ((await EvalAsync(bg!, "document.readyState", 3000)).Value?.ToString() == "complete") break;
+                        await Task.Delay(500);
+                    }
+                    await Task.Delay(4000); // initialisation de l'extension (stockage, règles…)
+                    if (ExtensionHost.SelfTestBackground(ext.Id) is { } now && now != seen) { recreated++; continue; }
+                    probe = await EvalAsync(bg!, probeJs, 8000);
+                    if (ExtensionHost.SelfTestBackground(ext.Id) is { } now2 && now2 != seen) { recreated++; continue; }
+                    break;
                 }
-                await Task.Delay(4000); // initialisation de l'extension (stockage, règles…)
-                var probe = await EvalAsync(bg!, "({ready: document.readyState, url: location.href, chrome: typeof window.chrome, runtime: typeof (window.chrome && chrome.runtime), id: (window.chrome && chrome.runtime && chrome.runtime.id) || null, browserId: (window.browser && browser.runtime && browser.runtime.id) || null, manifest: !!(window.chrome && chrome.runtime && chrome.runtime.getManifest && chrome.runtime.getManifest().name)})", 8000);
+                if (recreated > 0) bgReport["recreated"] = recreated;
                 bgReport["probe"] = probe.Value?.DeepClone();
                 if (probe.Error != null) bgReport["probeError"] = probe.Error;
                 bool ok = probe.Value is JsonObject po && po["ready"]?.ToString() == "complete" && po["id"]?.ToString() == ext.Id && po["manifest"]?.GetValue<bool>() == true;
@@ -585,7 +628,9 @@ public static class SelfTest
         Step("popup");
         Set("popup", ext.Popup == null ? new JsonObject { ["status"] = "aucune" } : await TestPageAsync(ext, ext.Popup, "popup", 400, 600));
         Step("options");
-        Set("options", ext.Options == null ? new JsonObject { ["status"] = "aucune" } : await TestPageAsync(ext, ext.Options, "options", 1000, 750));
+        // Plume ouvre toujours la page d'options dans un onglet (ExtensionHost.OpenOptions) : elle est testée là, avec son
+        // onglet (sender.tab), comme l'utilisateur la voit
+        Set("options", ext.Options == null ? new JsonObject { ["status"] = "aucune" } : await TestOptionsTabAsync(main, ext, ext.Options));
 
         // ── Pages de test : scripts de contenu, erreurs, vérifications « page » ──
         var checks = spec.Checks.Select(n => (Name: n, Check: Checks.GetValueOrDefault(n))).ToList();
@@ -611,6 +656,7 @@ public static class SelfTest
         foreach (var (name, check) in checks.Where(c => c.Check is { World: "bg" }).Select(c => (c.Name, c.Check!)))
         {
             Step("vérification " + name);
+            bg = ExtensionHost.SelfTestBackground(ext.Id) ?? bg; // recréé entre-temps (runtime.reload)
             if (bg == null) { checkResults.Add(new JsonObject { ["name"] = name, ["ok"] = false, ["msg"] = "pas d'arrière-plan" }); continue; }
             if (name == "proxy")
             {
@@ -670,7 +716,7 @@ public static class SelfTest
             var done = await Task.WhenAny(loaded.Task, Task.Delay(25_000));
             rep["loaded"] = done == loaded.Task && loaded.Task.Result == null;
             await Task.Delay(3500); // rendu des frameworks (React, Svelte…) et appels à l'arrière-plan
-            var dom = await EvalAsync(view, "({url: location.href, title: document.title, ready: document.readyState, text: ((document.body && document.body.innerText) || '').trim().length, elements: document.querySelectorAll('body *').length, chrome: typeof window.chrome})", 8000);
+            var dom = await EvalAsync(view, "({url: location.href, title: document.title, ready: document.readyState, text: ((document.body && document.body.innerText) || '').trim().length, elements: document.querySelectorAll('body *').length, chrome: typeof window.chrome, html: document.documentElement ? document.documentElement.outerHTML.slice(0, 600) : null})", 8000);
             rep["dom"] = dom.Value?.DeepClone();
             if (dom.Error != null) rep["domError"] = dom.Error;
             var png = await ScreenshotAsync(view);
@@ -701,6 +747,76 @@ public static class SelfTest
         bool ok = rep["loaded"]?.GetValue<bool>() == true && !isBlank && errors.Count == 0;
         rep["status"] = ok ? "OK" : isBlank ? "BLANCHE" : rep["loaded"]?.GetValue<bool>() != true ? "NON CHARGÉE" : "ERREURS";
         if (!ok) AddProblem($"{label} : {rep["status"]}" + (errors.Count > 0 ? " — " + Trunc(errors[0], 300) : ""));
+        AddErrorCount(errors.Count);
+        return rep;
+    }
+
+    /// <summary>Page d'options ouverte comme Plume l'ouvre (onglet) : chargement, erreurs de la page, capture, page blanche ?</summary>
+    static async Task<JsonObject> TestOptionsTabAsync(MainWindow main, ChromeExtension ext, string relative)
+    {
+        var rep = new JsonObject { ["page"] = relative, ["inTab"] = true };
+        var url = ExtensionHost.SelfTestPageUrl(ext, relative);
+        if (url == null) { rep["status"] = "INTROUVABLE"; AddProblem($"options : fichier {relative} introuvable"); return rep; }
+        var errors = new List<string>();
+        var warnings = new List<string>();
+        BrowserTab? tab = null;
+        try
+        {
+            tab = await main.ExtCreateTab("about:blank", true);
+            if (!await WaitUntil(() => tab.Browser is { IsBrowserInitialized: true }, 20_000)) { rep["status"] = "NON CHARGÉE"; AddProblem("options : onglet pas créé"); return rep; }
+            var consoleAll = new List<string>();
+            rep["console"] = null;
+            tab.Browser!.ConsoleMessage += (_, e) =>
+            {
+                lock (consoleAll) if (consoleAll.Count < 30) consoleAll.Add(Trunc($"{e.Level}: {e.Message} @ {e.Source}:{e.Line}", 300));
+                if (!(e.Source ?? "").StartsWith(url[..url.IndexOf("/ext/", StringComparison.Ordinal)], StringComparison.OrdinalIgnoreCase) && !(e.Message ?? "").StartsWith("PLX-STACK", StringComparison.Ordinal)) return;
+                var msg = $"{e.Message} @ {e.Source}:{e.Line}";
+                lock (errors)
+                {
+                    if (e.Level >= LogSeverity.Error || (e.Message ?? "").StartsWith("PLX-STACK", StringComparison.Ordinal)) { if (errors.Count < 40) errors.Add(Trunc(msg, 1500)); }
+                    else if (e.Level == LogSeverity.Warning && warnings.Count < 20) warnings.Add(Trunc(msg, 600));
+                }
+            };
+            var navs = new List<string>();
+            tab.Browser!.FrameLoadStart += (_, e) => { if (e.Frame.IsMain) lock (navs) if (navs.Count < 10) navs.Add(e.Url); };
+            tab.Navigate(url);
+            var hostRoot = url[..url.IndexOf('/', 8)];
+            bool started = await WaitUntil(() => (tab.Browser?.Address ?? "").StartsWith(hostRoot, StringComparison.OrdinalIgnoreCase), 12_000);
+            // Onglet neuf dont la première navigation s'est perdue (scripts de page enregistrés en retard) : on la redonne,
+            // comme l'utilisateur qui clique une seconde fois (Plume ouvre les options directement à leur adresse)
+            if (!started) { rep["navigationRetry"] = true; tab.Navigate(url); started = await WaitUntil(() => (tab.Browser?.Address ?? "").StartsWith(hostRoot, StringComparison.OrdinalIgnoreCase), 12_000); }
+            rep["loaded"] = started && await WaitUntil(() => !tab.IsLoading, 25_000, 300);
+            await Task.Delay(3500); // rendu des frameworks et appels à l'arrière-plan
+            // Page encore vide (initialisation qui attend l'arrière-plan) : jusqu'à 10 s de plus, comme un utilisateur patient
+            for (int i = 0; i < 20; i++)
+            {
+                var t = await EvalAsync(tab.Browser!, "((document.body && document.body.innerText) || '').trim().length", 3000);
+                if (t.Value is JsonValue v && v.TryGetValue<int>(out var n) && n > 0) break;
+                await Task.Delay(500);
+            }
+            var dom = await EvalAsync(tab.Browser!, "({url: location.href, title: document.title, ready: document.readyState, text: ((document.body && document.body.innerText) || '').trim().length, elements: document.querySelectorAll('body *').length, chrome: typeof window.chrome, runtime: typeof (window.chrome && chrome.runtime), html: document.documentElement ? document.documentElement.outerHTML.slice(0, 600) : null})", 8000);
+            rep["dom"] = dom.Value?.DeepClone();
+            if (dom.Error != null) rep["domError"] = dom.Error;
+            lock (navs) rep["navigations"] = ToArray(navs);
+            lock (consoleAll) rep["console"] = ToArray(consoleAll);
+            var png = await ScreenshotAsync(tab.Browser!);
+            if (png != null)
+            {
+                await File.WriteAllBytesAsync(Path.Combine(_dir, "options.png"), png);
+                var (blank, info) = AnalyzeImage(png);
+                rep["screenshot"] = "options.png";
+                rep["image"] = info;
+                rep["blank"] = blank;
+            }
+            else rep["screenshot"] = null;
+        }
+        catch (Exception ex) { lock (errors) errors.Add("exception du banc : " + ex.Message); }
+        finally { if (tab != null) { try { if (main.ExtTabs().Count() > 1) main.ExtClose(tab); } catch { } } }
+        lock (errors) { rep["errors"] = ToArray(errors); rep["warnings"] = ToArray(warnings); }
+        bool isBlank = rep["blank"]?.GetValue<bool>() ?? true;
+        bool ok = rep["loaded"]?.GetValue<bool>() == true && !isBlank && errors.Count == 0;
+        rep["status"] = ok ? "OK" : isBlank ? "BLANCHE" : rep["loaded"]?.GetValue<bool>() != true ? "NON CHARGÉE" : "ERREURS";
+        if (!ok) AddProblem($"options : {rep["status"]}" + (errors.Count > 0 ? " — " + Trunc(errors[0], 300) : ""));
         AddErrorCount(errors.Count);
         return rep;
     }
@@ -801,8 +917,19 @@ public static class SelfTest
             foreach (var (name, check) in checks)
             {
                 Step($"vérification {name} ({url})");
+                var since = WebRequest.SelfTestDecisionCount();
                 var res = await RunCheckAsync(tab.Browser!, name, check.Js, url);
                 if (name.StartsWith("block-ads", StringComparison.Ordinal)) { await Task.Delay(1000); res = BlockVerdict(res, netLog, name == "block-ads-easylist" ? AdHostsEasyList : AdHostsAll); }
+                // Bloqueur qui redirige les scripts de régie vers des ressources neutralisées (uBlock Origin) : la page ne voit
+                // qu'un script chargé. Les décisions réelles de webRequest (annulée / redirigée) pour chaque régie font foi.
+                if (name == "block-ads" && res["ok"]?.GetValue<bool>() != true && !(res["msg"]?.ToString() ?? "").StartsWith("contrôle réseau"))
+                {
+                    var dec = WebRequest.SelfTestDecisionsSince(since);
+                    var hosts = new[] { "pagead2.googlesyndication.com", "www.google-analytics.com", "securepubads.g.doubleclick.net" };
+                    var per = hosts.Select(h => (h, d: dec.Where(x => x.Host == h).Select(x => x.Action).Distinct().ToList())).ToList();
+                    res["msg"] = res["msg"] + " ; décisions webRequest : " + string.Join(", ", per.Select(p => p.h + " " + (p.d.Count > 0 ? string.Join("/", p.d) : "aucune")));
+                    if (per.All(p => p.d.Count > 0)) res["ok"] = true;
+                }
                 checkResults.Add(res);
             }
             await Task.Delay(500);
@@ -1191,6 +1318,7 @@ public static class SelfTest
             Result["extensionPageErrors"] = Entries(errors, 60);
             Result["extensionPageWarnings"] = Entries(warnings, 30);
             Result["unhandledOps"] = new JsonArray(unhandledOps.Select(o => (JsonNode?)JsonValue.Create(o)).ToArray());
+            Result["webRequest"] = WebRequest.SelfTestStats();
             Result["ops"] = new JsonObject(ops.OrderByDescending(kv => kv.Value).Take(80).Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)JsonValue.Create(kv.Value))));
             if (other.Count > 0) Result["logNotes"] = new JsonArray(other.Take(20).Select(o => (JsonNode?)JsonValue.Create(o)).ToArray());
             Result["note"] = "Erreurs des pages d'extension relevées dans ext-install.log (200 messages au plus par page) ; popup et options relevées directement.";

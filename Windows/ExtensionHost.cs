@@ -63,16 +63,23 @@ public static partial class ExtensionHost
         int q = rel.IndexOfAny(new[] { '?', '#' });
         if (q >= 0) rel = rel[..q];
         rel = Uri.UnescapeDataString(rel);
+        // Arrière-plan généré rechargé (location.reload, plantage) : il a pris l'adresse /_generated_background_page.html
+        // (voir ExtensionApi) ; on lui resert sa page, avec son API
+        if (fromRoot && owner.Ctx == "bg" && rel.Equals("_generated_background_page.html", StringComparison.OrdinalIgnoreCase) && owner.Ext.Background?.Page == null)
+        {
+            rel = "__plume_background.html";
+            fromRoot = false;
+        }
         bool isHtml = rel.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || rel.EndsWith(".htm", StringComparison.OrdinalIgnoreCase);
         // WebAssembly : toujours avec son vrai type (sinon WebAssembly.instantiateStreaming refuse le fichier)
         bool isWasm = rel.EndsWith(".wasm", StringComparison.OrdinalIgnoreCase);
-        if (rel.Length == 0 || (isHtml && fromRoot) || (!isHtml && !isWasm && !fromRoot)) return null;
+        if (rel.Length == 0 || (isHtml && fromRoot && !RootPath(owner.Ext)) || (!isHtml && !isWasm && !fromRoot)) return null;
         var full = Path.GetFullPath(Path.Combine(owner.Ext.Folder, rel));
         if (!full.StartsWith(Path.GetFullPath(owner.Ext.Folder), StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return null;
-        if (!isHtml) return ResourceHandler.FromByteArray(File.ReadAllBytes(full), MimeOf(full));
+        if (!isHtml) return FileResponse(full);
         var html = File.ReadAllText(full);
         var api = Regex.Replace(ApiScript(owner.Ext, owner.Ctx), "</(script)", "<\\/$1", RegexOptions.IgnoreCase);
-        var inject = "<meta charset=\"utf-8\"><script>" + api + "</script>";
+        var inject = "<meta charset=\"utf-8\">" + (owner.Ctx == "bg" ? "" : BaseTag(owner.Ext)) + "<script>" + api + "</script>";
         // Après le <!doctype> (sinon la page passerait en mode « quirks » et sa mise en page changerait)
         html = html.TrimStart('\uFEFF');
         var doctype = Regex.Match(html, @"^\s*<!doctype[^>]*>", RegexOptions.IgnoreCase);
@@ -83,6 +90,53 @@ public static partial class ExtensionHost
         // en https au lieu d'être bloquées. Jamais dans l'arrière-plan ni le document hors écran (ws://localhost de PreMiD…).
         if (owner.Ctx is not ("bg" or "offscreen")) handler.Headers["Content-Security-Policy"] = "upgrade-insecure-requests";
         return handler;
+    }
+
+    /// <summary>
+    /// Page HTML d'une extension ouverte dans un onglet (options, onboarding, tableau de bord) et ses cadres de la même
+    /// extension : servie avec son chrome.* en tête, comme PageHandler. Le script de page (Page.addScriptToEvaluateOnNewDocument)
+    /// arrive parfois trop tard (« scripts de page pas encore enregistrés ») et ne va jamais dans les cadres : la page
+    /// d'options restait sans chrome.runtime (Proton Pass, Privacy Badger, Vimium, Tampermonkey ; cadres du tableau de bord
+    /// de uBlock Origin). Si le script de page est quand même passé, il a la main (__plumeExtP) et celui-ci ne fait rien.
+    /// </summary>
+    public static IResourceHandler? TabPageHtml(IFrame? frame, IRequest request)
+    {
+        var url = request.Url ?? "";
+        var prefix = $"https://{BrowserTab.StartHost}/ext/";
+        if (!url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            // Page d'une extension « RootPath » rechargée ou ouverte à son adresse racine (Tampermonkey : ask.html?url=…)
+            if (request.ResourceType != ResourceType.MainFrame || !url.StartsWith($"https://{BrowserTab.StartHost}/", StringComparison.OrdinalIgnoreCase)) return null;
+            var owners = ChromeExtensions.Installed.Where(e => e.Enabled && RootPath(e) && FromRoot(e, url) != url).ToList();
+            var relRoot = url[$"https://{BrowserTab.StartHost}/".Length..].Split('?', '#')[0];
+            if (owners.Count != 1 || File.Exists(Path.Combine(StartPage.Folder, Uri.UnescapeDataString(relRoot)))) return null;
+            url = FromRoot(owners[0], url);
+        }
+        var ext = ChromeExtensions.Installed.FirstOrDefault(e => e.Enabled && url.StartsWith(BaseUrl(e), StringComparison.OrdinalIgnoreCase));
+        if (ext == null) return null;
+        if (request.ResourceType == ResourceType.SubFrame)
+        {
+            // Cadre : seulement dans une page de la même extension (sinon : web_accessible_resources, voir ExtensionWar)
+            string parent = "";
+            try { using var p = frame?.Parent; if (p is { IsValid: true }) parent = p.Url ?? ""; } catch { }
+            if (parent.Length == 0) parent = request.ReferrerUrl ?? "";
+            if (!parent.StartsWith(BaseUrl(ext), StringComparison.OrdinalIgnoreCase)) return null;
+        }
+        else if (request.ResourceType != ResourceType.MainFrame) return null;
+        var rel = url[BaseUrl(ext).Length..];
+        int q = rel.IndexOfAny(new[] { '?', '#' });
+        if (q >= 0) rel = rel[..q];
+        rel = Uri.UnescapeDataString(rel);
+        if (!rel.EndsWith(".html", StringComparison.OrdinalIgnoreCase) && !rel.EndsWith(".htm", StringComparison.OrdinalIgnoreCase)) return null;
+        var root = Path.GetFullPath(ext.Folder);
+        var full = Path.GetFullPath(Path.Combine(root, rel));
+        if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return null;
+        var html = File.ReadAllText(full).TrimStart('\uFEFF');
+        var api = Regex.Replace(ApiScript(ext, "page"), "</(script)", "<\\/$1", RegexOptions.IgnoreCase);
+        var inject = "<meta charset=\"utf-8\">" + BaseTag(ext) + "<script>if(!window.__plumeExtP){try{Object.defineProperty(window,'__plumeExtP',{value:1});}catch(e){}window.__plumeExt=1;" + api + "}" + RootPathJs(ext) + "</script>";
+        var doctype = Regex.Match(html, @"^\s*<!doctype[^>]*>", RegexOptions.IgnoreCase);
+        var page = doctype.Success ? html[..doctype.Length] + inject + html[doctype.Length..] : inject + html;
+        return ResourceHandler.FromByteArray(Encoding.UTF8.GetBytes(page), "text/html");
     }
 
     /// <summary>
@@ -100,6 +154,12 @@ public static partial class ExtensionHost
         try { if (frame is { IsValid: true }) from = frame.Url ?? ""; } catch { }
         if (!from.StartsWith(rootUrl + "ext/", StringComparison.OrdinalIgnoreCase)) from = request.ReferrerUrl ?? "";
         var owner = ChromeExtensions.Installed.FirstOrDefault(e => e.Enabled && from.StartsWith(BaseUrl(e), StringComparison.OrdinalIgnoreCase));
+        // Page d'une extension « RootPath » (adresse racine) : la seule de ces extensions qui a le fichier
+        if (owner == null && from.StartsWith(rootUrl, StringComparison.OrdinalIgnoreCase))
+        {
+            var cands = ChromeExtensions.Installed.Where(e => e.Enabled && RootPath(e) && FromRoot(e, from) != from && FromRoot(e, url) != url).ToList();
+            if (cands.Count == 1) owner = cands[0];
+        }
         if (owner == null) return null;
         var rel = escaped ?? url[rootUrl.Length..];
         int q = rel.IndexOfAny(new[] { '?', '#' });
@@ -108,7 +168,15 @@ public static partial class ExtensionHost
         if (rel.Length == 0 || rel.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || rel.EndsWith(".htm", StringComparison.OrdinalIgnoreCase)) return null;
         var full = Path.GetFullPath(Path.Combine(owner.Folder, rel));
         if (!full.StartsWith(Path.GetFullPath(owner.Folder), StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return null;
-        return ResourceHandler.FromByteArray(File.ReadAllBytes(full), MimeOf(full));
+        return FileResponse(full);
+    }
+
+    /// <summary>Fichier de l'extension. Un fichier vide est servi vide (FromByteArray refuse 0 octet : « Unable to load byte[]
+    /// with length 0 », et la requête finissait en erreur, ex. fichiers vides de uBlock Origin).</summary>
+    static IResourceHandler FileResponse(string full)
+    {
+        var data = File.ReadAllBytes(full);
+        return data.Length > 0 ? ResourceHandler.FromByteArray(data, MimeOf(full)) : ResourceHandler.FromStream(new MemoryStream(), MimeOf(full), true);
     }
 
     /// <summary>
@@ -272,6 +340,45 @@ public static partial class ExtensionHost
         }
     }
 
+    /// <summary>Extensions rechargées par runtime.reload : leur nouvel arrière-plan reçoit onInstalled « update », comme Chrome.</summary>
+    static readonly HashSet<string> Reloaded = new();
+
+    /// <summary>
+    /// chrome.runtime.reload, comme Chrome : l'arrière-plan est détruit puis recréé (écouteurs webRequest, ports, menus et
+    /// réglages de l'ancien effacés ; ses ports avec les scripts de contenu fermés, qui le voient par onDisconnect), la
+    /// popup et le document hors écran sont fermés, les pages de l'extension ouvertes en onglet sont rechargées.
+    /// Fait après la réponse, hors de l'appel de la page qui le demande (elle-même détruite).
+    /// </summary>
+    static void ReloadExtension(ChromeExtension ext)
+    {
+        var id = ext.Id;
+        var app = System.Windows.Application.Current;
+        if (app == null) return;
+        app.Dispatcher.BeginInvoke(() =>
+        {
+            ChromeExtensions.Log($"[{id}] runtime.reload : arrière-plan recréé");
+            if (Backgrounds.Remove(id, out var old))
+            {
+                WebRequest.Drop(old);
+                ExtensionNet.BackgroundReset(id);
+                StopCapturesOf(old);
+                BrowserGone(old);
+                ExtensionFrames.Unregister(id);
+                ExtensionMenus.Forget(id);
+                _layer?.Children.Remove(old);
+                try { old.Dispose(); } catch { }
+            }
+            CloseOffscreen(id);
+            if (_popup?.Child is Border { Child: ChromiumWebBrowser pv } && PageOwners.TryGetValue(pv, out var owner) && owner == id) _popup.IsOpen = false;
+            Reloaded.Add(id);
+            RestartBackgrounds();
+            // Après le nouvel arrière-plan : les pages rechargées lui parlent tout de suite
+            var baseUrl = BaseUrl(ext);
+            foreach (var t in _main?.ExtTabs() ?? Enumerable.Empty<BrowserTab>())
+                if (t.Browser != null && (t.Url ?? "").StartsWith(baseUrl, StringComparison.OrdinalIgnoreCase)) { try { t.Browser.Reload(); } catch { } }
+        });
+    }
+
     /// <summary>Évènement envoyé aux pages ouvertes d'une extension (arrière-plan, popup, hors écran) ; false si aucune (fil de l'interface).</summary>
     public static bool Emit(string extId, string name, object[] args, bool backgroundOnly = false)
     {
@@ -302,13 +409,54 @@ public static partial class ExtensionHost
     public static string ApiScript(ChromeExtension ext, string ctx)
     {
         var opt = ctx == "bg" && ext.Background?.ServiceWorker is { } sw ? "{sw:" + J(sw.TrimStart('/')) + "}" : "null";
-        return "(function(){if(location.href.indexOf(" + J(BaseUrl(ext)) + ")!==0)return;" + ExtensionApi.For() +
+        var guard = ctx == "bg" ? "location.href.indexOf(" + J($"https://{BrowserTab.StartHost}/_generated_background_page.html") + ")!==0&&"
+                  : RootPath(ext) ? "location.origin!==" + J($"https://{BrowserTab.StartHost}") + "&&" : "";
+        // Page d'une extension « RootPath » : elle prend son adresse à la racine (voir RootPath)
+        var rootPath = ctx != "bg" ? RootPathJs(ext) : "";
+        return "(function(){if(" + guard + "location.href.indexOf(" + J(BaseUrl(ext)) + ")!==0)return;" + ExtensionApi.For() +
                "var c=__plx.api(" + J(ext.Id) + "," + J(ctx) + "," + J(BaseUrl(ext)) + "," + JsonSerializer.Serialize(ext.Messages) + "," + ext.ManifestJson + "," + opt + ");" +
-               "try{Object.defineProperty(window,'chrome',{value:c,configurable:true,writable:true});}catch(e){window.chrome=c;}window.browser=c;" +
+               "try{Object.defineProperty(window,'chrome',{value:c,configurable:true,writable:true});}catch(e){window.chrome=c;}window.browser=c;" + rootPath +
+               // Banc de test : l'API installée par Plume reste lisible même si l'extension masque ensuite ses globales
+               // (Proton Pass remplace chrome et browser par un Proxy muet, comme dans Chrome)
+               (App.SelfTestMode ? "try{Object.defineProperty(window,'__plumeSelfTestApi',{value:c});}catch(e){}" : "") +
                // Pile d'appels des erreurs dans le journal de Plume (ext-install.log)
                "var w=console.warn.bind(console);addEventListener('error',function(e){try{w('PLX-STACK '+((e.error&&e.error.stack)||e.message));}catch(_){}});" +
                "addEventListener('unhandledrejection',function(e){try{w('PLX-STACK '+((e.reason&&e.reason.stack)||e.reason));}catch(_){}});})();";
     }
+
+    /// <summary>
+    /// Extensions qui reconnaissent leurs pages à location.pathname (« /action.html », « /options.html »), comme à la racine
+    /// de chrome-extension://id/ : Tampermonkey n'affichait rien (son code teste pathname.indexOf("/action") === 0). Leurs pages
+    /// prennent l'adresse https://plume.local/&lt;page&gt; (history.replaceState, avec un &lt;base&gt; vers le dossier de l'extension) ;
+    /// cette adresse est ramenée à celle de l'extension pour les droits et sender.url (voir FromRoot).
+    /// </summary>
+    static readonly HashSet<string> RootPathIds = new() { "dhdgffkkebhmkfjojejmpbldmpobfkfo", "gcalenpjmijncebpfijmoaglllgpjagf" };
+    internal static bool RootPath(ChromeExtension ext) => RootPathIds.Contains(ext.Id) || ext.Name.StartsWith("Tampermonkey", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Adresse racine d'une page d'extension « RootPath » (https://plume.local/options.html) → adresse réelle de l'extension.</summary>
+    static string FromRoot(ChromeExtension ext, string url)
+    {
+        var root = $"https://{BrowserTab.StartHost}/";
+        if (!RootPath(ext) || !url.StartsWith(root, StringComparison.OrdinalIgnoreCase) || url[root.Length..].StartsWith("ext/", StringComparison.OrdinalIgnoreCase)) return url;
+        var rel = url[root.Length..];
+        int q = rel.IndexOfAny(new[] { '?', '#' });
+        var path = Uri.UnescapeDataString(q >= 0 ? rel[..q] : rel);
+        return path.Length > 0 && File.Exists(Path.Combine(ext.Folder, path)) ? BaseUrl(ext) + rel : url;
+    }
+
+    /// <summary>
+    /// sender.url d'une page d'extension « RootPath », comme Chrome : chrome-extension://id/page.html, sans origin. Tampermonkey
+    /// ne reconnaît ses propres pages (popup, options) qu'à ce préfixe codé en dur et refuse sinon loadTree & co.
+    /// </summary>
+    static string ChromeUrl(ChromeExtension ext, string url) =>
+        url.StartsWith(BaseUrl(ext), StringComparison.OrdinalIgnoreCase) ? "chrome-extension://" + ext.Id + "/" + url[BaseUrl(ext).Length..] : url;
+
+    /// <summary>Script qui met une page d'extension « RootPath » à son adresse racine (rien pour les autres).</summary>
+    static string RootPathJs(ChromeExtension ext) => RootPath(ext)
+        ? "try{var B=" + J(BaseUrl(ext)) + ";if(location.href.indexOf(B)===0)history.replaceState(history.state,'','/'+location.href.slice(B.length));}catch(e){}" : "";
+
+    /// <summary>En-tête injecté dans le HTML d'une page d'extension : &lt;base&gt; pour les extensions « RootPath ».</summary>
+    static string BaseTag(ChromeExtension ext) => RootPath(ext) ? $"<base href=\"{System.Net.WebUtility.HtmlEncode(BaseUrl(ext))}\">" : "";
 
     /// <summary>Adresse d'une page de l'extension (popup, options…), ou null si le fichier n'existe pas.</summary>
     static string? PageUrl(ChromeExtension ext, string relative)
@@ -328,14 +476,18 @@ public static partial class ExtensionHost
         if (bg.Page != null) return PageUrl(ext, bg.Page);
         // Service worker MV3 ou scripts MV2 : une page qui les charge (l'API est injectée avant par le moteur)
         var sb = new StringBuilder("<!doctype html><html><head><meta charset=\"utf-8\">");
-        // La page prend l'adresse /_generated_background_page.html (voir ExtensionApi) : les adresses relatives restent celles de l'extension.
-        // Service worker : elles partent de l'adresse du script, comme dans le vrai service worker (Dark Reader lit
-        // « ../config/dark-sites.config » depuis background/index.js ; depuis la racine, ce serait un 404).
+        // La page prend l'adresse /_generated_background_page.html (voir ExtensionApi). Service worker : les adresses
+        // relatives partent de l'adresse du script, comme dans le vrai service worker (Dark Reader lit « ../config/… »).
+        // Service worker seul, comme Chrome : les manifestes communs à Chrome et Firefox déclarent aussi « scripts »
+        // (le même fichier) ; rechargé en script classique, un module échouait (Privacy Badger, Vimium).
+        // « type: module » vaut aussi pour « scripts » (Firefox).
         var swPath = bg.ServiceWorker?.TrimStart('/');
-        var baseHref = swPath != null ? BaseUrl(ext) + string.Join('/', swPath.Split('/').Select(Uri.EscapeDataString)) : BaseUrl(ext);
+        string Abs(string rel) => BaseUrl(ext) + string.Join('/', rel.TrimStart('/').Split('/').Select(Uri.EscapeDataString));
+        var baseHref = swPath != null ? Abs(swPath) : BaseUrl(ext);
         sb.Append($"<base href=\"{System.Net.WebUtility.HtmlEncode(baseHref)}\">");
-        if (swPath != null) sb.Append($"<script{(bg.Module ? " type=\"module\"" : "")} src=\"{System.Net.WebUtility.HtmlEncode(baseHref)}\"></script>");
-        foreach (var sc in bg.Scripts) sb.Append($"<script src=\"{System.Net.WebUtility.HtmlEncode(BaseUrl(ext) + sc.TrimStart('/'))}\"></script>");
+        var type = bg.Module ? " type=\"module\"" : "";
+        if (swPath != null) sb.Append($"<script{type} src=\"{System.Net.WebUtility.HtmlEncode(baseHref)}\"></script>");
+        else foreach (var sc in bg.Scripts) sb.Append($"<script{type} src=\"{System.Net.WebUtility.HtmlEncode(Abs(sc))}\"></script>");
         sb.Append("</head><body></body></html>");
         File.WriteAllText(Path.Combine(ext.Folder, "__plume_background.html"), sb.ToString());
         return BaseUrl(ext) + "__plume_background.html";
@@ -525,10 +677,10 @@ public static partial class ExtensionHost
 
     static void ReceiveExternal(ChromiumWebBrowser source, IFrame? frame, string text, BrowserTab tab)
     {
-        string frameUrl = "";
-        try { if (frame is { IsValid: true }) frameUrl = frame.Url ?? ""; } catch { }
+        var (frameUrl, isMainFrame) = FrameUrlOf(source, frame);
         Engine.OnUi(() =>
         {
+            if (frameUrl.Length == 0 && isMainFrame) frameUrl = MainUrlOf(tab);
             try
             {
                 using var doc = JsonDocument.Parse(text);
@@ -709,14 +861,54 @@ public static partial class ExtensionHost
         // Réponse de webRequest bloquant : appliquée tout de suite, sans attendre le fil de l'interface (la requête attend)
         if (WebRequest.TryReply(source, text)) return;
         // Adresse réelle du cadre qui parle, lue tout de suite (le cadre peut disparaître) : elle décide des droits
-        string frameUrl = "";
-        bool isMain = true;
-        try { if (frame is { IsValid: true }) { frameUrl = frame.Url ?? ""; isMain = frame.IsMain; } } catch { }
+        var (frameUrl, isMain) = FrameUrlOf(source, frame);
         Engine.OnUi(() =>
         {
+            // Cadre principal d'un onglet sans adresse lisible : celle de l'onglet
+            if (frameUrl.Length == 0 && isMain && tab != null) frameUrl = MainUrlOf(tab);
             try { Handle(source, frame, text, tab, ownerExt, frameUrl, isMain); }
             catch { }
         });
+    }
+
+    /// <summary>
+    /// Adresse réelle du cadre qui parle, lue tout de suite (le cadre peut disparaître) : elle décide des droits.
+    /// Le cadre remis avec un message n'a parfois pas d'adresse (vide) : on la relit chez le navigateur par son identifiant,
+    /// puis, pour le cadre principal, c'est celle de la page. Sans cela, une page autorisée (externally_connectable) était
+    /// refusée « depuis  » (Proton → Pass) et une page d'extension en onglet n'était pas reconnue.
+    /// </summary>
+    static (string Url, bool IsMain) FrameUrlOf(ChromiumWebBrowser source, IFrame? frame)
+    {
+        string url = "";
+        bool isMain = true;
+        string diag = frame == null ? "cadre absent" : "";
+        try
+        {
+            if (frame is { IsValid: true })
+            {
+                url = frame.Url ?? "";
+                isMain = frame.IsMain;
+                if (url.Length == 0)
+                {
+                    diag = "adresse vide (principal=" + isMain + ")";
+                    var b = source.GetBrowser();
+                    using (var same = b?.GetFrameByIdentifier(frame.Identifier)) if (same is { IsValid: true }) url = same.Url ?? "";
+                    if (url.Length == 0 && isMain && b?.MainFrame is { IsValid: true } mf) url = mf.Url ?? "";
+                }
+            }
+            else if (frame != null) diag = "cadre invalide";
+            if (frame == null && source.GetBrowser()?.MainFrame is { IsValid: true } mf0) url = mf0.Url ?? "";
+        }
+        catch (Exception ex) { diag += " exception " + ex.GetType().Name; }
+        if (url.Length == 0 && TraceOn) ChromeExtensions.Log("message d'une page sans adresse de cadre : " + diag);
+        return (url, isMain);
+    }
+
+    /// <summary>Adresse du document principal d'un onglet (fil de l'interface).</summary>
+    static string MainUrlOf(BrowserTab tab)
+    {
+        try { if (tab.Browser?.GetBrowser()?.MainFrame is { IsValid: true } mf && !string.IsNullOrEmpty(mf.Url)) return mf.Url; } catch { }
+        try { return tab.Browser?.Address ?? tab.Url ?? ""; } catch { return ""; }
     }
 
     /// <summary>Ce qu'un script de page a le droit de demander (comme dans Chrome).</summary>
@@ -735,6 +927,7 @@ public static partial class ExtensionHost
         var ctx = m.GetProperty("ctx").GetString() ?? "content";
         var ext = ChromeExtensions.Installed.FirstOrDefault(e => e.Id == extId);
         if (ext == null) return;
+        frameUrl = FromRoot(ext, frameUrl);
         // Une page d'extension ne parle qu'au nom de son extension
         if (ownerExt != null && ownerExt != extId) return;
         // Qui parle ? Jamais d'après le message lui-même, toujours d'après la page qui l'envoie.
@@ -1015,7 +1208,7 @@ public static partial class ExtensionHost
             case "sidePanel.open": Ok(null); if (_main?.ExtToolbarButton is { } panelAnchor) OpenAction(ext, panelAnchor, panel: true); break;
 
             case "runtime.options": Ok(null); OpenOptions(ext); break;
-            case "runtime.reload": Ok(null); if (Backgrounds.Remove(extId, out var old)) { ExtensionFrames.Unregister(extId); _layer?.Children.Remove(old); try { old.Dispose(); } catch { } RestartBackgrounds(); } break;
+            case "runtime.reload": Ok(null); ReloadExtension(ext); break;
             case "notify": Ok(null); _main?.ShowToast(ext.Name + " — " + (Arg(0).GetString() ?? "") + (Arg(1).GetString() is { Length: > 0 } msg ? " : " + msg : ""), 5000); break;
             case "downloads.download":
             {
@@ -1140,11 +1333,14 @@ public static partial class ExtensionHost
         if (from.Tab == null)
         {
             var url = from.Url is { Length: > 0 } u ? u : BaseUrl(ext);
-            return new { id = ext.Id, url, origin = $"https://{BrowserTab.StartHost}" };
+            if (RootPath(ext)) return new { id = ext.Id, url = ChromeUrl(ext, url) };
+            return new { id = ext.Id, url, origin = BaseUrl(ext).TrimEnd('/') };
         }
         var (frameId, furl) = FrameOf(from);
         var doc = from.Context != 0 && from.Tab.ContextFrame(from.Context) is { } cf ? cf.DocumentId
                 : frameId == 0 ? from.Tab.MainDocumentId : from.Tab.DocumentIdOf(frameId);
+        if (RootPath(ext) && furl.StartsWith(BaseUrl(ext), StringComparison.OrdinalIgnoreCase))
+            return new { id = ext.Id, tab = TabInfo(from.Tab), frameId, documentId = doc, documentLifecycle = "active", url = ChromeUrl(ext, furl) };
         return new { id = ext.Id, tab = TabInfo(from.Tab), frameId, documentId = doc, documentLifecycle = "active", url = furl, origin = Origin(furl) };
     }
 
@@ -1192,7 +1388,15 @@ public static partial class ExtensionHost
         return (0, tab.Url);
     }
 
-    static string Origin(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.GetLeftPart(UriPartial.Authority) : "";
+    static string Origin(string url)
+    {
+        // Page d'une extension : son origine est, comme dans Chrome (chrome-extension://id), runtime.getURL('') sans la barre
+        // finale. uBlock Origin n'accepte que les ports dont sender.origin vaut cela (popup, tableau de bord privilégiés).
+        var m = ExtPageOrigin.Match(url);
+        if (m.Success) return m.Value;
+        return Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.GetLeftPart(UriPartial.Authority) : "";
+    }
+    static readonly Regex ExtPageOrigin = new("^https://" + Regex.Escape(BrowserTab.StartHost) + "/ext/[^/?#]+(?=[/?#]|$)", RegexOptions.IgnoreCase);
 
     static void SendRuntimeMessage(Endpoint me, ChromeExtension ext, long cb, JsonElement msg, string? toExt = null, bool userScript = false)
     {

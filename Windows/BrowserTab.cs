@@ -655,11 +655,11 @@ public partial class BrowserTab
                 client.Runtime.ExecutionContextsCleared += (_, _) => Engine.OnUi(() => ExtensionHost.ContextsCleared(this));
                 // Cadres et contextes (webNavigation, sender.frameId, scripting par cadre)
                 ExtensionHost.AttachDevTools(this, client);
-                tasks.Add(Ignore(client.ExecuteDevToolsMethodAsync("Runtime.enable")));
+                tasks.Add(Ignore(Engine.DevToolsCall(client, "Runtime.enable", null)));
             }
             foreach (var (binding, world) in IsolatedBindings?.Invoke() ?? new())
                 if (_isoBindings.Add(binding))
-                    tasks.Add(Ignore(client.ExecuteDevToolsMethodAsync("Runtime.addBinding",
+                    tasks.Add(Ignore(Engine.DevToolsCall(client, "Runtime.addBinding",
                         new Dictionary<string, object> { ["name"] = binding, ["executionContextName"] = world })));
             foreach (var (world, source) in IsolatedScripts?.Invoke() ?? new())
                 tasks.Add(Engine.AddDocumentScriptAsync(client, source, world));
@@ -982,7 +982,7 @@ public partial class BrowserTab
         {
             var client = DevTools();
             if (client == null) return null;
-            var r = await client.ExecuteDevToolsMethodAsync(method, parameters);
+            var r = await Engine.DevToolsCall(client, method, parameters);
             return r.Success ? System.Text.Json.JsonDocument.Parse(r.ResponseAsJsonString) : null;
         }
         catch { return null; }

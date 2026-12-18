@@ -758,7 +758,7 @@ public static partial class SelfTest
             // Erreurs connues de l'extension (prouvées identiques dans Chrome, voir DefaultList) : écartées ici aussi
             var spec = DefaultList().FirstOrDefault(x => x.Sources.Length == 0 && string.Equals(x.Source, src, StringComparison.OrdinalIgnoreCase));
             var known = spec == null ? new List<(string Ctx, Regex Re)>() :
-                spec.Known.Select(k => (k.Ctx, new Regex(k.Pattern))).Concat(spec.KnownErrors.Select(k => ("", new Regex(Regex.Escape(k))))).ToList();
+                spec.Known.Select(k => (Ctx: k.Ctx, Re: new Regex(k.Pattern))).Concat(spec.KnownErrors.Select(k => (Ctx: "", Re: new Regex(Regex.Escape(k))))).ToList();
             var log = AnalyzeLog(lines, id, out var problems, out var count, (ctx, msg) => known.Any(k => (k.Ctx == "" || k.Ctx == ctx) && k.Re.IsMatch(msg)));
             if (count == 0 && problems.Count == 0 && (log["ops"] as JsonObject)?.Count == 0) continue;
             log["name"] = name;

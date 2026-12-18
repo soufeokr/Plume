@@ -182,9 +182,9 @@ public static class Engine
             {
                 using var client = anyPage.GetDevToolsClient();
                 if (kinds.HasFlag(BrowsingData.Cache))
-                    await client.ExecuteDevToolsMethodAsync("Network.clearBrowserCache");
+                    await Engine.DevToolsCall(client, "Network.clearBrowserCache", null);
                 if (kinds.HasFlag(BrowsingData.Cookies) && since == null)
-                    await client.ExecuteDevToolsMethodAsync("Network.clearBrowserCookies");
+                    await Engine.DevToolsCall(client, "Network.clearBrowserCookies", null);
             }
             if (kinds.HasFlag(BrowsingData.History)) HistoryStore.Clear(since);
             if (kinds.HasFlag(BrowsingData.SiteData) && since == null)
@@ -217,6 +217,20 @@ public static class Engine
         return count;
     }
 
+    static readonly object DevToolsGate = new();
+
+    /// <summary>
+    /// Appel DevTools, envoyé dans l'ordre. CefSharp prend le numéro du message au moteur (compteur par navigateur) sur le fil
+    /// appelant, puis l'envoie sur le fil du moteur : deux appels partis de fils différents en même temps (scripts de page
+    /// réenregistrés après l'installation d'une extension) arrivaient dans le désordre, le moteur renumérotait le second
+    /// (« Generated MessageId … doesn't match ») et la réponse se perdait : script ajouté sans identifiant, donc jamais retiré
+    /// (scripts de contenu en double ensuite). Les appels sont émis un par un ; leurs réponses restent attendues en parallèle.
+    /// </summary>
+    public static Task<CefSharp.DevTools.DevToolsMethodResponse> DevToolsCall(CefSharp.DevTools.DevToolsClient client, string method, IDictionary<string, object>? parameters)
+    {
+        lock (DevToolsGate) return client.ExecuteDevToolsMethodAsync(method, parameters);
+    }
+
     /// <summary>
     /// Active le domaine Page de la session DevTools. Sans lui, Chromium garde les scripts de
     /// Page.addScriptToEvaluateOnNewDocument mais ne les lance jamais (ni dans la page, ni dans les mondes isolés).
@@ -226,7 +240,7 @@ public static class Engine
     {
         try
         {
-            var r = await client.ExecuteDevToolsMethodAsync("Page.enable");
+            var r = await Engine.DevToolsCall(client, "Page.enable", null);
             if (!r.Success) ChromeExtensions.Log("Page.enable refusé : " + r.ResponseAsJsonString);
         }
         catch (Exception ex) { ChromeExtensions.Log("Page.enable en échec : " + ex.Message); }
@@ -239,7 +253,7 @@ public static class Engine
         {
             var p = new Dictionary<string, object> { ["source"] = source };
             if (worldName != null) p["worldName"] = worldName;
-            var r = await client.ExecuteDevToolsMethodAsync("Page.addScriptToEvaluateOnNewDocument", p);
+            var r = await Engine.DevToolsCall(client, "Page.addScriptToEvaluateOnNewDocument", p);
             if (!r.Success) { ChromeExtensions.Log($"Script de page refusé ({source.Length} car.) : {r.ResponseAsJsonString}"); return null; }
             using var doc = System.Text.Json.JsonDocument.Parse(r.ResponseAsJsonString);
             return doc.RootElement.TryGetProperty("identifier", out var id) ? id.GetString() : null;
@@ -251,7 +265,7 @@ public static class Engine
     {
         try
         {
-            await client.ExecuteDevToolsMethodAsync("Page.removeScriptToEvaluateOnNewDocument",
+            await Engine.DevToolsCall(client, "Page.removeScriptToEvaluateOnNewDocument",
                 new Dictionary<string, object> { ["identifier"] = identifier });
         }
         catch { }

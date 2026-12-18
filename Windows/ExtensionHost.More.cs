@@ -1215,7 +1215,7 @@ public static partial class ExtensionHost
         {
             if (!b.IsBrowserInitialized) return;
             using var client = b.GetDevToolsClient();
-            await client.ExecuteDevToolsMethodAsync("Runtime.evaluate", new Dictionary<string, object> { ["expression"] = "0", ["userGesture"] = true });
+            await Engine.DevToolsCall(client, "Runtime.evaluate", new Dictionary<string, object> { ["expression"] = "0", ["userGesture"] = true });
         }
         catch { }
     }

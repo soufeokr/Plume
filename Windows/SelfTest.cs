@@ -918,9 +918,9 @@ public static partial class SelfTest
                     }
                     catch { }
                 };
-                var en = client.ExecuteDevToolsMethodAsync("Runtime.enable");
+                var en = Engine.DevToolsCall(client, "Runtime.enable", null);
                 await Task.WhenAny(en, Task.Delay(5000));
-                var nen = client.ExecuteDevToolsMethodAsync("Network.enable");
+                var nen = Engine.DevToolsCall(client, "Network.enable", null);
                 await Task.WhenAny(nen, Task.Delay(5000));
             }
             catch (Exception ex) { rep["devtoolsError"] = ex.Message; }
@@ -1233,7 +1233,7 @@ public static partial class SelfTest
         {
             if (!b.IsBrowserInitialized) return (null, "page pas prête");
             var client = b.GetDevToolsClient();
-            var task = client.ExecuteDevToolsMethodAsync("Runtime.evaluate", new Dictionary<string, object>
+            var task = Engine.DevToolsCall(client, "Runtime.evaluate", new Dictionary<string, object>
             {
                 ["expression"] = expression, ["awaitPromise"] = true, ["returnByValue"] = true,
             });
@@ -1255,7 +1255,7 @@ public static partial class SelfTest
         {
             if (!b.IsBrowserInitialized) return null;
             var client = b.GetDevToolsClient();
-            var task = client.ExecuteDevToolsMethodAsync("Page.captureScreenshot", new Dictionary<string, object> { ["format"] = "png" });
+            var task = Engine.DevToolsCall(client, "Page.captureScreenshot", new Dictionary<string, object> { ["format"] = "png" });
             if (await Task.WhenAny(task, Task.Delay(15_000)) != task) return null;
             try { client.Dispose(); } catch { }
             if (!task.Result.Success) return null;

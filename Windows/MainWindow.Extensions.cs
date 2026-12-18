@@ -52,13 +52,18 @@ public partial class MainWindow
         icon.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "TextMain");
         _extButton = new Button { Content = icon, ToolTip = "Extensions" };
         _extButton.SetResourceReference(StyleProperty, "ToolButton");
-        _extButton.Click += (_, _) => ShowExtensionsMenu();
+        _extButton.Click += (_, _) => ShowExtensionsPanel();
         // Juste avant la capture d'écran, comme le bouton Extensions d'Opera GX
         var snap = tools.Children.OfType<Button>().FirstOrDefault(b => b.Content is System.Windows.Shapes.Path p && p.Data == TryFindResource("G_Snap"));
         tools.Children.Insert(snap != null ? tools.Children.IndexOf(snap) : 0, _extButton);
         void Show() => _extButton.Visibility = ChromeExtensions.Installed.Any(e => e.Enabled) ? Visibility.Visible : Visibility.Collapsed;
-        ChromeExtensions.Changed += () => Dispatcher.BeginInvoke(new Action(Show));
+        ChromeExtensions.Changed += () => Dispatcher.BeginInvoke(new Action(() => { Show(); RefreshPinnedExtensions(); }));
+        // Badges (uBO les change à chaque requête bloquée) : regroupés, au plus ~3 fois par seconde
+        var pinTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        pinTimer.Tick += (_, _) => { pinTimer.Stop(); RefreshPinnedExtensions(); };
+        ExtensionHost.ActionChanged += () => Dispatcher.BeginInvoke(new Action(() => { if (!pinTimer.IsEnabled) pinTimer.Start(); }));
         Show();
+        RefreshPinnedExtensions();
     }
 
     void ShowExtensionsMenu()

@@ -136,6 +136,8 @@ public class Settings
     public string WebRtcPolicy { get; set; } = "";
     /// <summary>Extensions Chrome installées mais coupées (identifiants).</summary>
     public List<string> DisabledExtensions { get; set; } = new();
+    /// <summary>Extensions épinglées dans la barre d'outils (fenêtre Extensions, épingle).</summary>
+    public List<string> PinnedExtensions { get; set; } = new();
     /// <summary>Extensions déjà lancées une fois (runtime.onInstalled « install » seulement la première fois).</summary>
     public List<string> ExtensionsStarted { get; set; } = new();
     /// <summary>Tab Traces : les derniers onglets consultés sont marqués d'un point.</summary>

@@ -183,6 +183,15 @@ public static class WebRequest
     static long _seq;
     /// <summary>Compteurs (banc de test) : requêtes envoyées aux écouteurs, en attente d'une décision, réponses, annulations, délais dépassés.</summary>
     static long _statSent, _statBlocking, _statReplies, _statCancels, _statRedirects, _statTimeouts;
+    static readonly ConcurrentQueue<(long N, string Host, string Action)> _decisions = new();
+    static long _decisionSeq;
+    internal static long SelfTestDecisionCount() => Interlocked.Read(ref _decisionSeq);
+    internal static List<(string Host, string Action)> SelfTestDecisionsSince(long n) => _decisions.Where(d => d.N > n).Select(d => (d.Host, d.Action)).ToList();
+    static void NoteDecision(IRequest r, string action)
+    {
+        if (!App.SelfTestMode) return;
+        try { var host = new Uri(r.Url).Host; _decisions.Enqueue((Interlocked.Increment(ref _decisionSeq), host, action)); while (_decisions.Count > 2000) _decisions.TryDequeue(out _); } catch { }
+    }
     internal static string SelfTestStats() =>
         $"envoyées {Interlocked.Read(ref _statSent)}, bloquantes {Interlocked.Read(ref _statBlocking)}, réponses {Interlocked.Read(ref _statReplies)}, " +
         $"annulées {Interlocked.Read(ref _statCancels)}, redirigées {Interlocked.Read(ref _statRedirects)}, sans réponse à temps {Interlocked.Read(ref _statTimeouts)}, écouteurs {Volatile.Read(ref _all).Length}";
@@ -301,8 +310,8 @@ public static class WebRequest
         Waiting.TryRemove(p.Id, out _);
         lock (p)
         {
-            if (p.Cancel) Interlocked.Increment(ref _statCancels);
-            else if (!string.IsNullOrEmpty(p.Redirect)) Interlocked.Increment(ref _statRedirects);
+            if (p.Cancel) { Interlocked.Increment(ref _statCancels); NoteDecision(p.Request, "annulée"); }
+            else if (!string.IsNullOrEmpty(p.Redirect)) { Interlocked.Increment(ref _statRedirects); NoteDecision(p.Request, "redirigée"); }
             else if (p.Waiting.Count > 0) Interlocked.Increment(ref _statTimeouts);
         }
         try { p.Timer?.Dispose(); } catch { }

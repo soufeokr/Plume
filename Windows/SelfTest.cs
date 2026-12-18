@@ -96,7 +96,7 @@ public static class SelfTest
             var neut = function (u) { return fetch(u, { mode: 'cors', cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) { return t.length < 3000 ? 'neutralisé (' + t.length + ' o)' : 'chargé'; }, function () { return 'chargé'; }); };
             var f = function (u) { return fetch(u, { mode: 'no-cors', cache: 'no-store' }).then(function () { return neut(u); }, function () { return 'bloqué'; }); };
             var s = function (u) { return new Promise(function (r) { var el = document.createElement('script'); el.src = u; el.onload = function () { r('chargé'); }; el.onerror = function () { r('bloqué'); }; document.head.appendChild(el); setTimeout(function () { r('délai'); }, 8000); }); };
-            var ctl = await f('https://www.wikipedia.org/static/favicon/wikipedia.ico?' + Date.now());
+            var ctl = await fetch('https://www.wikipedia.org/static/favicon/wikipedia.ico?' + Date.now(), { mode: 'no-cors', cache: 'no-store' }).then(function () { return 'chargé'; }, function () { return 'bloqué'; });
             var urls = ['https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js', 'https://www.google-analytics.com/analytics.js', 'https://securepubads.g.doubleclick.net/tag/js/gpt.js'];
             var out = [], all = true;
             for (var i = 0; i < urls.length; i++) {
@@ -692,6 +692,13 @@ public static class SelfTest
             bool started = await WaitUntil(() => (tab.Browser?.Address ?? "").StartsWith(url[..url.IndexOf('/', 8)], StringComparison.OrdinalIgnoreCase) || tab.IsLoading, 15_000);
             rep["loaded"] = started && await WaitUntil(() => !tab.IsLoading, 25_000, 300);
             await Task.Delay(3500); // rendu des frameworks et appels à l'arrière-plan
+            // Page encore vide (initialisation qui attend l'arrière-plan) : jusqu'à 10 s de plus, comme un utilisateur patient
+            for (int i = 0; i < 20; i++)
+            {
+                var t = await EvalAsync(tab.Browser!, "((document.body && document.body.innerText) || '').trim().length", 3000);
+                if (t.Value is JsonValue v && v.TryGetValue<int>(out var n) && n > 0) break;
+                await Task.Delay(500);
+            }
             var dom = await EvalAsync(tab.Browser!, "({url: location.href, title: document.title, ready: document.readyState, text: ((document.body && document.body.innerText) || '').trim().length, elements: document.querySelectorAll('body *').length, chrome: typeof window.chrome, runtime: typeof (window.chrome && chrome.runtime), html: document.documentElement ? document.documentElement.outerHTML.slice(0, 600) : null})", 8000);
             rep["dom"] = dom.Value?.DeepClone();
             if (dom.Error != null) rep["domError"] = dom.Error;
@@ -809,7 +816,19 @@ public static class SelfTest
             foreach (var (name, check) in checks)
             {
                 Step($"vérification {name} ({url})");
-                checkResults.Add(await RunCheckAsync(tab.Browser!, name, check.Js, url));
+                var since = WebRequest.SelfTestDecisionCount();
+                var res = await RunCheckAsync(tab.Browser!, name, check.Js, url);
+                // Bloqueur qui redirige les scripts de régie vers des ressources neutralisées (uBlock Origin) : la page ne voit
+                // qu'un script chargé. Les décisions réelles de webRequest (annulée / redirigée) pour chaque régie font foi.
+                if (name == "block-ads" && res["ok"]?.GetValue<bool>() != true && !(res["msg"]?.ToString() ?? "").StartsWith("contrôle réseau"))
+                {
+                    var dec = WebRequest.SelfTestDecisionsSince(since);
+                    var hosts = new[] { "pagead2.googlesyndication.com", "www.google-analytics.com", "securepubads.g.doubleclick.net" };
+                    var per = hosts.Select(h => (h, d: dec.Where(x => x.Host == h).Select(x => x.Action).Distinct().ToList())).ToList();
+                    res["msg"] = res["msg"] + " ; décisions webRequest : " + string.Join(", ", per.Select(p => p.h + " " + (p.d.Count > 0 ? string.Join("/", p.d) : "aucune")));
+                    if (per.All(p => p.d.Count > 0)) res["ok"] = true;
+                }
+                checkResults.Add(res);
             }
             await Task.Delay(500);
         }

@@ -90,7 +90,11 @@ public static class SelfTest
             """),
         // Bloqueurs : requêtes vers des régies connues depuis la page (fetch et balise script), avec un contrôle réseau
         ["block-ads"] = new("main", Example, """
-            var f = function (u) { return fetch(u, { mode: 'no-cors', cache: 'no-store' }).then(function () { return 'chargé'; }, function () { return 'bloqué'; }); };
+            // Chargé, mais peut-être remplacé par une ressource neutralisée (uBlock Origin redirige les scripts de régie vers des
+            // versions vides, comme dans Chrome) : relu en CORS (les ressources neutralisées sont servies avec CORS ouvert) ;
+            // quelques centaines d'octets au lieu des dizaines de Ko du vrai script = neutralisé
+            var neut = function (u) { return fetch(u, { mode: 'cors', cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) { return t.length < 3000 ? 'neutralisé (' + t.length + ' o)' : 'chargé'; }, function () { return 'chargé'; }); };
+            var f = function (u) { return fetch(u, { mode: 'no-cors', cache: 'no-store' }).then(function () { return neut(u); }, function () { return 'bloqué'; }); };
             var s = function (u) { return new Promise(function (r) { var el = document.createElement('script'); el.src = u; el.onload = function () { r('chargé'); }; el.onerror = function () { r('bloqué'); }; document.head.appendChild(el); setTimeout(function () { r('délai'); }, 8000); }); };
             var ctl = await f('https://www.wikipedia.org/static/favicon/wikipedia.ico?' + Date.now());
             var urls = ['https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js', 'https://www.google-analytics.com/analytics.js', 'https://securepubads.g.doubleclick.net/tag/js/gpt.js'];
@@ -98,7 +102,7 @@ public static class SelfTest
             for (var i = 0; i < urls.length; i++) {
               var a = await f(urls[i] + '?t=' + Date.now()), b = await s(urls[i] + '?s=' + Date.now());
               out.push(new URL(urls[i]).host + ' : fetch ' + a + ', script ' + b);
-              if (a !== 'bloqué') all = false;
+              if (a !== 'bloqué' && a.indexOf('neutralisé') !== 0) all = false;
             }
             if (ctl !== 'chargé') return { ok: false, msg: 'contrôle réseau en échec (' + ctl + ') : test non concluant. ' + out.join(' ; ') };
             return { ok: all, msg: out.join(' ; ') };
@@ -682,6 +686,8 @@ public static class SelfTest
                     else if (e.Level == LogSeverity.Warning && warnings.Count < 20) warnings.Add(Trunc(msg, 600));
                 }
             };
+            var navs = new List<string>();
+            tab.Browser!.FrameLoadStart += (_, e) => { if (e.Frame.IsMain) lock (navs) if (navs.Count < 10) navs.Add(e.Url); };
             tab.Navigate(url);
             bool started = await WaitUntil(() => (tab.Browser?.Address ?? "").StartsWith(url[..url.IndexOf('/', 8)], StringComparison.OrdinalIgnoreCase) || tab.IsLoading, 15_000);
             rep["loaded"] = started && await WaitUntil(() => !tab.IsLoading, 25_000, 300);
@@ -689,6 +695,7 @@ public static class SelfTest
             var dom = await EvalAsync(tab.Browser!, "({url: location.href, title: document.title, ready: document.readyState, text: ((document.body && document.body.innerText) || '').trim().length, elements: document.querySelectorAll('body *').length, chrome: typeof window.chrome, runtime: typeof (window.chrome && chrome.runtime), html: document.documentElement ? document.documentElement.outerHTML.slice(0, 600) : null})", 8000);
             rep["dom"] = dom.Value?.DeepClone();
             if (dom.Error != null) rep["domError"] = dom.Error;
+            lock (navs) rep["navigations"] = ToArray(navs);
             var png = await ScreenshotAsync(tab.Browser!);
             if (png != null)
             {

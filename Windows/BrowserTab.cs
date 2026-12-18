@@ -472,9 +472,10 @@ public partial class BrowserTab
     async Task WakeAsync(bool frozen)
     {
         if (Browser?.IsBrowserInitialized != true) return;
-        // Toujours rendre la page active (au cas où elle aurait été gelée), même si Plume ne l'a pas notée gelée
-        try { await DevToolsAsync("Page.setWebLifecycleState", new() { ["state"] = "active" }); } catch { }
+        // D'abord réafficher : un appel DevTools sans réponse ne doit jamais laisser la page figée au retour sur l'onglet
         Repaint();
+        // Puis rendre la page active (au cas où elle aurait été gelée), sans l'attendre
+        _ = DevToolsAsync("Page.setWebLifecycleState", new() { ["state"] = "active" }).ContinueWith(_ => { }, TaskScheduler.Default);
         await Task.Delay(120);
         if (_active) Repaint();
     }
@@ -698,7 +699,11 @@ public partial class BrowserTab
     {
         if (Browser != null) return;
         var bg = Theme.Parse(ThemeManager.Current.BgDeep);
-        var b = new ChromiumWebBrowser
+        // Page vide au départ : le moteur crée tout de suite le processus de rendu. Sans lui, les scripts de Plume
+        // (Page.addScriptToEvaluateOnNewDocument, mondes isolés…) restaient en attente jusqu'à la première vraie navigation,
+        // donc arrivaient APRÈS elle : la première page d'un onglet (ex. account.proton.me ouvert par Proton Pass) n'avait
+        // ni le pont des extensions ni leurs scripts (« scripts de page pas encore enregistrés après 5 s »).
+        var b = new ChromiumWebBrowser("about:blank")
         {
             BrowserSettings = new BrowserSettings
             {
@@ -734,6 +739,8 @@ public partial class BrowserTab
 
         b.AddressChanged += (_, e) =>
         {
+            // Page vide de démarrage (voir plus haut) : jamais affichée comme adresse de l'onglet
+            if (!_prepared && e.NewValue as string == "about:blank") return;
             _address = e.NewValue as string ?? _address;
             _pageHost = TryHost(_address);
             UpdateIcon();
@@ -770,6 +777,7 @@ public partial class BrowserTab
             {
                 _ = ApplyCosmeticAsync(b);
                 _ = ExtensionHost.ProbeExternalAsync(b, loadedUrl);
+                _ = ExtensionHost.EnsureExternalAsync(b, loadedUrl);
                 ApplyDefaultZoom();
                 PageReady?.Invoke(this);
             });
@@ -823,7 +831,7 @@ public partial class BrowserTab
             // La première page attend que le moteur ait enregistré les scripts : sinon elle part sans eux (pont
             // externally_connectable, scripts MAIN, scripts de contenu). Au plus 5 s si le moteur ne répond pas.
             var all = Task.WhenAll(pending);
-            try { if (await Task.WhenAny(all, Task.Delay(5000)) != all) ChromeExtensions.Log($"Onglet {ExtId} : scripts de page pas encore enregistrés après 5 s, la page part quand même"); } catch { }
+            try { if (await Task.WhenAny(all, Task.Delay(5000)) != all) ChromeExtensions.Log($"Onglet {ExtId} : scripts de page pas encore enregistrés après 5 s ({pending.Count(t => !t.IsCompleted)}/{pending.Count} en attente), la page part quand même"); } catch { }
             if (youTube is { IsCompletedSuccessfully: true }) _youTubeScriptId = youTube.Result;
         }
         if (Browser != b) return;

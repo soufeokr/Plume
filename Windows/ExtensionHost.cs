@@ -661,6 +661,41 @@ public static partial class ExtensionHost
     // ───────── Sites autorisés à parler à une extension (externally_connectable) ─────────
 
     /// <summary>Diagnostic (trace active) : état du pont externally_connectable sur une page autorisée.</summary>
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ChromiumWebBrowser, HashSet<string>> _externalReloads = new();
+
+    /// <summary>
+    /// Site autorisé à parler à une extension (account.proton.me…) chargé SANS le pont externally_connectable (scripts de
+    /// page arrivés trop tard) : la page a déjà décidé que l'extension est absente (Proton le décide au chargement de son
+    /// module), un ajout tardif ne suffit pas. On recharge la page une fois (les scripts sont enregistrés entre-temps) ;
+    /// sinon on installe le pont à la main en dernier recours.
+    /// </summary>
+    public static async Task EnsureExternalAsync(ChromiumWebBrowser b, string url)
+    {
+        try
+        {
+            if (!url.StartsWith("https://", StringComparison.Ordinal) && !url.StartsWith("http://", StringComparison.Ordinal)) return;
+            var parts = ChromeExtensions.FallbackScripts(url, true).Where(x => x.Guard == "__plumeExtX").ToList();
+            if (parts.Count == 0) return;
+            var r = await b.EvaluateScriptAsync("!!window.__plumeExtX", timeout: TimeSpan.FromSeconds(5));
+            if (!r.Success || r.Result is true) return;
+            var key = url.Split('#')[0];
+            var done = _externalReloads.GetOrCreateValue(b);
+            bool first;
+            lock (done) first = done.Add(key);
+            if (first)
+            {
+                ChromeExtensions.Log($"externe : pont absent sur {url.Split('?')[0]} → page rechargée");
+                b.Reload();
+            }
+            else
+            {
+                ChromeExtensions.Log($"externe : pont encore absent sur {url.Split('?')[0]} après rechargement → installé à la main");
+                foreach (var (_, code) in parts) b.ExecuteScriptAsync(code);
+            }
+        }
+        catch (Exception ex) { ChromeExtensions.Log("externe (contrôle) : " + ex.Message); }
+    }
+
     public static async Task ProbeExternalAsync(ChromiumWebBrowser b, string url)
     {
         try

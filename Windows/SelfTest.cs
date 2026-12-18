@@ -1394,8 +1394,9 @@ public static partial class SelfTest
     /// Ce que le journal dit d'une extension : erreurs et avertissements de ses pages (arrière-plan, hors écran), opérations,
     /// opérations non gérées, processus de page arrêtés (plantage du moteur, l'arrière-plan repart), appels externes.
     /// </summary>
-    static JsonObject AnalyzeLog(List<string> lines, string id, out List<string> problems, out int errorCount)
+    static JsonObject AnalyzeLog(List<string> lines, string id, out List<string> problems, out int errorCount, Func<string, string, bool>? isKnown = null)
     {
+        int knownCount = 0;
         var idRe = Regex.Escape(id);
         var console = new Regex(@"^\S+ \[" + idRe + @" (?<ctx>\w+)\] (?<lvl>\w+): (?<msg>.*)$", RegexOptions.Singleline);
         var loadFail = new Regex(@"^\S+ \[" + idRe + @" (?<ctx>\w+)\] (?<msg>chargement raté .*)$", RegexOptions.Singleline);
@@ -1428,6 +1429,7 @@ public static partial class SelfTest
                 if (ctx == "popup") continue; // popup et options : relevées directement (TestPageAsync)
                 var msg = Trunc(m.Groups["msg"].Value, 1500);
                 var lvl = m.Groups["lvl"].Value;
+                if ((lvl is "Error" or "Fatal" || msg.StartsWith("PLX-STACK", StringComparison.Ordinal)) && isKnown?.Invoke(ctx, msg) == true) { knownCount++; continue; }
                 if (lvl is "Error" or "Fatal" || msg.StartsWith("PLX-STACK", StringComparison.Ordinal)) Add(errors, ctx, msg);
                 else if (lvl == "Warning") Add(warnings, ctx, msg);
                 continue;
@@ -1447,6 +1449,7 @@ public static partial class SelfTest
             ["ops"] = new JsonObject(ops.OrderByDescending(kv => kv.Value).Take(80).Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)JsonValue.Create(kv.Value)))),
         };
         if (other.Count > 0) o["logNotes"] = new JsonArray(other.Take(20).Select(x => (JsonNode?)JsonValue.Create(x)).ToArray());
+        if (knownCount > 0) o["knownErrors"] = knownCount;
         if (pageCrashes.Count > 0) o["pageCrashes"] = new JsonObject(pageCrashes.Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)JsonValue.Create(kv.Value))));
         if (external.Count > 0) o["external"] = new JsonArray(external.Select(x => (JsonNode?)JsonValue.Create(x)).ToArray());
         problems = new List<string>();

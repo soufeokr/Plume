@@ -697,7 +697,8 @@ public static partial class SelfTest
             {
                 var bg = ExtensionHost.SelfTestBackground(e.Id);
                 if (bg is not { IsBrowserInitialized: true }) { last[e.Id] = "page cachée pas encore créée"; continue; }
-                var probe = await EvalAsync(bg, "({ready: document.readyState, id: (window.chrome && chrome.runtime && chrome.runtime.id) || null})", 3000);
+                // API lue par la référence gardée par Plume en mode banc : Proton Pass masque volontairement chrome dans son arrière-plan
+                var probe = await EvalAsync(bg, "(function(){var a=window.__plumeSelfTestApi||window.chrome;return {ready: document.readyState, id: (a && a.runtime && a.runtime.id) || null};})()", 3000);
                 last[e.Id] = probe.Error ?? probe.Value?.ToJsonString() ?? "?";
                 if (probe.Value is JsonObject po && po["ready"]?.ToString() == "complete" && po["id"]?.ToString() == e.Id)
                 {
@@ -739,7 +740,7 @@ public static partial class SelfTest
         o["tabs"] = list;
         // Les pages de la session doivent être là (restaurées après le redémarrage)
         // (adresse de la page ou d'une visionneuse qui l'affiche, comme celle d'Acrobat pour le PDF ; consentement de YouTube…)
-        var urls = tabs.Select(t => { try { return Uri.UnescapeDataString(t.RawUrl); } catch { return t.RawUrl; } }).ToList();
+        var urls = tabs.SelectMany(t => new[] { t.RawUrl, t.Browser?.Address ?? "", t.Title }).Select(u => { try { return Uri.UnescapeDataString(u); } catch { return u; } }).ToList();
         var lost = _spec.Pages.Where(p => { var h = new Uri(p).Host; h = h.StartsWith("www.") ? h[4..] : h; return !urls.Any(u => u.Contains(h, StringComparison.OrdinalIgnoreCase)); }).ToList();
         if (lost.Count > 0) { o["missing"] = new JsonArray(lost.Select(x => (JsonNode?)JsonValue.Create(x)).ToArray()); AddProblem("onglets de la session absents : " + string.Join(", ", lost)); }
         return o;
@@ -754,7 +755,11 @@ public static partial class SelfTest
         foreach (var (src, id) in CombinedIds().Concat(_phase == 3 ? new[] { (AbpSource, AbpLegacyId) } : Array.Empty<(string, string)>()))
         {
             var name = ChromeExtensions.Installed.FirstOrDefault(e => e.Id == id)?.Name ?? src;
-            var log = AnalyzeLog(lines, id, out var problems, out var count);
+            // Erreurs connues de l'extension (prouvées identiques dans Chrome, voir DefaultList) : écartées ici aussi
+            var spec = DefaultList().FirstOrDefault(x => x.Sources.Length == 0 && string.Equals(x.Source, src, StringComparison.OrdinalIgnoreCase));
+            var known = spec == null ? new List<(string Ctx, Regex Re)>() :
+                spec.Known.Select(k => (k.Ctx, new Regex(k.Pattern))).Concat(spec.KnownErrors.Select(k => ("", new Regex(Regex.Escape(k))))).ToList();
+            var log = AnalyzeLog(lines, id, out var problems, out var count, (ctx, msg) => known.Any(k => (k.Ctx == "" || k.Ctx == ctx) && k.Re.IsMatch(msg)));
             if (count == 0 && problems.Count == 0 && (log["ops"] as JsonObject)?.Count == 0) continue;
             log["name"] = name;
             log["errorCount"] = count;

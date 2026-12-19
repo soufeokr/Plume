@@ -137,13 +137,17 @@ public class GxEngine
                 // Limite matérielle : autant d'onglets que nécessaire, y compris ceux qui jouent du son ou épinglés.
                 bool hard = App.Settings.RamHardLimit;
                 var victims = _tabs()
-                    .Where(t => !t.IsActive && t.IsReady && !t.IsPrivate && (hard || (!t.IsPlayingAudio && !t.IsPinned)))
+                    .Where(t => !t.IsActive && t.IsReady && !t.IsPrivate && (hard || (!t.IsPlayingAudio && !t.IsPinned))
+                        // Jamais un onglet quitté il y a peu : sinon, avec les extensions (leurs pages d'arrière-plan comptent
+                        // dans la mémoire du moteur), chaque onglet caché était déchargé en 2 s et rechargeait à chaque retour
+                        && DateTime.UtcNow - t.LastActive > TimeSpan.FromMinutes(hard ? 3 : 10))
                     .OrderBy(t => t.IsPlayingAudio).ThenBy(t => t.LastActive)
                     .ToList();
                 long excess = total - limit;
                 foreach (var victim in victims)
                 {
                     long freed = usages.FirstOrDefault(u => u.Tab == victim)?.Memory ?? 0;
+                    ChromeExtensions.Log($"Limiteur de RAM : onglet caché déchargé ({total / 1048576} Mo utilisés > {limit / 1048576} Mo)");
                     _free(victim);
                     excess -= freed;
                     // Un onglet par mesure : la mémoire des pages n'est qu'estimée, la suivante dira s'il en faut un autre

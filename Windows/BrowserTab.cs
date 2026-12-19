@@ -434,7 +434,9 @@ public partial class BrowserTab
         try
         {
             var host = Browser.GetBrowserHost();
-            if (host != null) host.WindowlessFrameRate = !_active && App.Settings.LowMemoryBackgroundTabs ? 1 : 60;
+            // Toujours 60 i/s : un onglet caché ne dessine déjà plus rien (WasHidden), et passer à 1 i/s puis revenir à 60
+            // laissait le moteur hors écran bloqué à 1 image/s au retour sur l'onglet (page « figée »).
+            if (host != null && host.WindowlessFrameRate != 60) host.WindowlessFrameRate = 60;
         }
         catch { }
     }
@@ -487,6 +489,7 @@ public partial class BrowserTab
             var host = Browser?.GetBrowserHost();
             if (host == null) return;
             host.WasHidden(false);
+            host.WasResized();
             host.Invalidate(PaintElementType.View);
         }
         catch { }

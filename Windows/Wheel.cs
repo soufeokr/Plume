@@ -35,19 +35,21 @@ static class Wheel
     static extern bool GetSystemParameter(uint action, uint param, out uint value, uint ini);
 
     static ChromiumWebBrowser? _page;
+    static bool _zoom;
     static double _restX, _restY;
 
     /// <summary>
     /// Le moteur hors écran arrondit chaque mouvement au pixel inférieur : sur un pavé tactile (2,5 px à la fois), un cinquième du
     /// geste se perdait. Le reste est gardé pour le mouvement suivant. Renvoie ce qu'il faut envoyer au moteur (0 = rien encore).
+    /// Avec Ctrl, le moteur compte des crans de 120 px (et non de 100) : sans correction, un cran de zoom sur six se perdait.
     /// </summary>
-    static int Whole(int delta, uint lines, ref double rest)
+    static int Whole(int delta, uint lines, bool zoom, ref double rest)
     {
         // Cran entier, ou « un écran à la fois » (le moteur s'en charge)
-        if (lines == 0 || lines > 1000 || (delta % 120 == 0 && rest == 0)) return delta;
+        if (lines == 0 || lines > 1000 || (!zoom && delta % 120 == 0 && rest == 0)) return delta;
         float Pixels(int d) => (float)d / 120 * (lines * (100f / 3f)); // même calcul que le moteur (GetUiWheelEventOffset)
         if (Math.Sign(rest) != Math.Sign(delta)) rest = 0;
-        rest += delta / 120.0 * lines * 100 / 3;
+        rest += zoom ? delta : delta / 120.0 * lines * 100 / 3;
         int send = (int)(rest / (lines / 3.6) + Math.Sign(delta) * 1e-3);
         int px = (int)Pixels(send);
         if (px == 0) return 0;
@@ -58,9 +60,10 @@ static class Wheel
 
     static void Send(ChromiumWebBrowser b, Point at, int delta, bool horizontal, CefEventFlags modifiers)
     {
-        if (_page != b) { _page = b; _restX = _restY = 0; }
+        bool zoom = modifiers.HasFlag(CefEventFlags.ControlDown);
+        if (_page != b || _zoom != zoom) { _page = b; _zoom = zoom; _restX = _restY = 0; }
         GetSystemParameter(horizontal ? 0x006Cu : 0x0068u, 0, out var lines, 0); // SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES
-        int d = Whole(delta, lines, ref (horizontal ? ref _restX : ref _restY));
+        int d = Whole(delta, lines, zoom, ref (horizontal ? ref _restX : ref _restY));
         if (d == 0) return;
         b.GetBrowserHost()?.SendMouseWheelEvent((int)at.X, (int)at.Y, horizontal ? d : 0, horizontal ? 0 : d, modifiers);
     }

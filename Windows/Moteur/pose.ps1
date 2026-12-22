@@ -33,8 +33,15 @@ foreach ($root in 'Release', 'Resources') {
     if (Test-Path (Join-Path $Out $rel)) { Copy-Item $f.FullName (Join-Path $Out $rel) -Force; $done += $rel }
   }
 }
-foreach ($f in 'libcef.dll', 'chrome_elf.dll', 'libEGL.dll', 'libGLESv2.dll', 'icudtl.dat', 'v8_context_snapshot.bin', 'resources.pak', 'chrome_100_percent.pak', 'locales\fr.pak') {
-  if ($done -notcontains $f) { throw "Moteur incomplet : $f n'a pas été remplacé" }
+# Chaque fichier du moteur officiel (paquet NuGet) doit avoir été remplacé
+$packages = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $env:USERPROFILE '.nuget\packages' }
+$native = Get-ChildItem (Join-Path $packages "chromiumembeddedframework.runtime*\$($m.version)") -Recurse -Filter libcef.dll | Where-Object { $_.FullName -match 'x64' } | Select-Object -First 1
+if (-not $native) { throw 'Paquet du moteur officiel introuvable' }
+$base = $native.Directory.FullName
+foreach ($f in Get-ChildItem $base -Recurse -File) {
+  $rel = $f.FullName.Substring($base.Length + 1)
+  if ((Test-Path (Join-Path $Out $rel)) -and $done -notcontains $rel) { throw "Moteur incomplet : $rel n'a pas été remplacé" }
 }
+if ($done -notcontains 'libcef.dll' -or $done -notcontains 'locales\fr.pak') { throw 'Moteur incomplet' }
 Write-Output "Moteur avec codecs posé : $ours, $($done.Count) fichiers"
 Remove-Item $tmp -Recurse -Force

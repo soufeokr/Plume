@@ -3,7 +3,8 @@
 #
 # Chromium demande une vingtaine d'heures sur les machines de GitHub, et un job n'en a que six : chaque job compile 5 h,
 # emballe tout l'arbre dans un artefact, et le suivant reprend où il s'est arrêté. Un job raté se relance seul
-# (« Re-run failed jobs ») : l'arbre du précédent reste 7 jours.
+# (« Re-run failed jobs ») : l'arbre du précédent reste 7 jours. Si c'est un script qui est en faute, le corriger puis lancer
+# à la main avec « reprendre » et « part » : la compilation repart de cet arbre.
 #
 # Le résultat est l'artefact « moteur-codecs » (gardé 90 jours) : paquet « minimal » de CEF, SHA-256 et options.
 # Pour que Plume l'utilise : onglet Actions → « Moteur » → Run workflow, avec le numéro de cette exécution dans « publier ».
@@ -21,6 +22,14 @@ on:
     inputs:
       publier:
         description: "Numéro d'une exécution terminée à publier (vide = compiler)"
+        required: false
+        default: ""
+      reprendre:
+        description: "Numéro d'une exécution ratée à reprendre avec les scripts actuels (vide = repartir des sources)"
+        required: false
+        default: ""
+      part:
+        description: "Son dernier arbre envoyé : le numéro de l'artefact cef-etat-…"
         required: false
         default: ""
 
@@ -100,7 +109,19 @@ jobs:
         name: Machine
         run: Windows/Moteur/moteur.sh prepare
       - name: Sources
+        if: ${{ !inputs.reprendre }}
         run: Windows/Moteur/moteur.sh sources
+      - name: Arbre d'une exécution ratée
+        if: ${{ inputs.reprendre }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cef-etat-${{ inputs.part }}
+          path: ${{ runner.temp }}/cef-etat
+          run-id: ${{ inputs.reprendre }}
+          github-token: ${{ github.token }}
+      - name: Reprise
+        if: ${{ inputs.reprendre }}
+        run: Windows/Moteur/moteur.sh reprise
       - &compile
         name: Compilation
         id: compile

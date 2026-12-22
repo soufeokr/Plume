@@ -150,7 +150,7 @@ public static partial class SelfTest
     }
 
     /// <summary>Les gestes, dans l'ordre. <paramref name="origin"/> : coin haut gauche de la page à l'écran, en pixels.</summary>
-    static async Task<JsonObject> Gestures(string key, Func<Point> origin, Paints? paints)
+    static async Task<JsonObject> Gestures(string key, Func<Point> origin, Paints? paints, Action? middle = null)
     {
         var o = new JsonObject();
         var geo = (JsonArray)Report(key)!["g"]!;
@@ -196,6 +196,11 @@ public static partial class SelfTest
         await Task.Delay(300);
         await Do("ctrl", 4, async () => { Key(0x11, true); await Task.Delay(40); Notch(-120); await Task.Delay(120); Key(0x11, false); });
         await Do("ctrlRetour", 4, async () => { Key(0x11, true); await Task.Delay(40); Notch(120); await Task.Delay(120); Key(0x11, false); });
+        // Six crans rapides : 100 % → 90, 80, 75, 67, 50, 33 %, puis retour
+        async Task Six(int delta) { Key(0x11, true); await Task.Delay(40); for (int i = 0; i < 6; i++) { Notch(delta); await Task.Delay(70); } await Task.Delay(60); Key(0x11, false); }
+        await Do("ctrlSix", 4, () => Six(-120), 1200);
+        middle?.Invoke();
+        await Do("ctrlSixRetour", 4, () => Six(120), 1200);
         o["page"] = geo.DeepClone();
         return o;
     }
@@ -228,10 +233,12 @@ public static partial class SelfTest
         await Task.Delay(1200);
         var paints = new Paints(tab.Browser!);
         JsonObject plume;
-        try { plume = await Gestures("p-defilement", () => tab.Browser!.PointToScreen(new Point(0, 0)), paints); }
+        double zoomed = 0;
+        try { plume = await Gestures("p-defilement", () => tab.Browser!.PointToScreen(new Point(0, 0)), paints, () => zoomed = tab.ZoomFactor); }
         finally { main.Topmost = false; }
         plume["premierPlan"] = GetForegroundWindow() == hwnd;
         plume["zoom"] = tab.ZoomFactor;
+        plume["zoomApresSixCrans"] = Math.Round(zoomed, 2);
         // Même geste à 120 images/s (écran rapide) : le banc n'a ni écran rapide ni carte graphique, simple mesure
         plume["frequence"] = Wheel.FrameRate;
         tab.Browser!.GetBrowserHost().WindowlessFrameRate = 120;
@@ -252,14 +259,19 @@ public static partial class SelfTest
         Expect("cran", 100); Expect("cranHaut", -100); Expect("cinqCrans", 500); Expect("paveTactile", 100);
         Expect("maj", 100); Expect("horizontale", 100); Expect("zoneInterne", 100);
         Expect("ctrl", -0.1, 0.02); Expect("ctrlRetour", 0.1, 0.02);
+        Expect("ctrlSix", -0.67, 0.02); Expect("ctrlSixRetour", 0.67, 0.02);
+        if (Math.Abs(zoomed - 0.33) > 0.02 || Math.Abs(tab.ZoomFactor - 1) > 0.01) AddProblem($"Ctrl + molette : Plume croit la page à {zoomed:0.00} puis {tab.ZoomFactor:0.00}");
         if (Px("barre") < 1000) AddProblem($"défilement : la barre tirée de 100 px n'a déplacé la page que de {Px("barre")} px");
         if (Px("cran", "positions") < 7 || Px("cran", "ms") is < 110 or > 300) AddProblem($"défilement : cran pas animé comme Chrome ({plume["cran"]})");
         await FullscreenTestAsync(main, tab);
         // Hébergeurs vidéo courants, en cadre sur un autre site : la liste de Plume ne doit pas les bloquer
+        await AdBlocker.EnsureLoadedAsync();
         var blocked = new[] { "video.sibnet.ru", "vidmoly.net", "sendvid.com", "vk.com", "ok.ru", "www.dailymotion.com", "player.vimeo.com", "www.youtube.com" }
             .Where(h => AdBlocker.ShouldBlock($"https://{h}/embed/1", h, "example.com", CoreWebView2WebResourceContext.Document)
                 || AdBlocker.ShouldBlock($"https://{h}/v/master.m3u8", h, h, CoreWebView2WebResourceContext.XmlHttpRequest)
                 || AdBlocker.ShouldBlock($"https://{h}/v/1.mp4", h, h, CoreWebView2WebResourceContext.Media)).ToList();
+        // Contrôle : la liste est bien chargée
+        if (!AdBlocker.ShouldBlock("https://securepubads.g.doubleclick.net/tag/js/gpt.js", "securepubads.g.doubleclick.net", "example.com", CoreWebView2WebResourceContext.Script)) AddProblem("bloqueur : régie connue pas bloquée, contrôle des lecteurs sans valeur");
         Set("lecteursBloques", string.Join(", ", blocked));
         if (blocked.Count > 0) AddProblem("lecteurs vidéo bloqués par la liste de Plume : " + string.Join(", ", blocked));
         if (!tab.ZoomTouched) AddProblem("Ctrl + molette : le zoom du moteur n'est pas repris par Plume");

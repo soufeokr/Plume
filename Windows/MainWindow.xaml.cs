@@ -433,10 +433,15 @@ public partial class MainWindow : Window
         UpdateToolbar();
     }
 
+    int _wheelZoom;
+
     /// <summary>Ctrl + molette : le moteur a zoomé tout seul (sauf si la page garde le geste pour elle) ; Plume reprend sa valeur.</summary>
     async Task SyncWheelZoomAsync(BrowserTab tab)
     {
-        await Task.Delay(150);
+        // Seulement après le dernier cran : une valeur lue entre deux crans ramènerait la page en arrière
+        int turn = ++_wheelZoom;
+        await Task.Delay(200);
+        if (turn != _wheelZoom) return;
         if (await tab.ReadZoomAsync() && tab == _active) UpdateToolbar();
     }
 

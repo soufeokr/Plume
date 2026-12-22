@@ -63,6 +63,7 @@ public static partial class SelfTest
     {
         try
         {
+            if (ServePage(c)) return;
             var path = c.Request.Url!.AbsolutePath;
             string type = "text/html; charset=utf-8", body;
             const string text = "<h1 id=t>Titre</h1><p id=p>Texte de la page</p>";

@@ -216,7 +216,7 @@ public class GxEngine
     static void Locate(ChromiumWebBrowser b, double processTime, Dictionary<int, double> before)
     {
         if (processTime <= 0) return;
-        const double slack = 0.04; // pas de l'horloge de Windows (15,6 ms), arrondis
+        const double slack = 0.002; // même compteur de Windows des deux côtés (GetProcessTimes) : arrondis seulement
         var now = new HashSet<int>();
         foreach (var (pid, start) in before)
         {

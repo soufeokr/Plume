@@ -33,6 +33,10 @@ public partial class MainWindow
             tip = tab.IsPrivate ? "Onglet privé" : "Rechercher ou saisir une adresse";
             if (tab.IsPrivate) color = "Accent";
         }
+        else if (tab.IsLoadFailed)
+        {
+            glyph = ""; tip = "Cette page n'a pas pu s'ouvrir"; color = "Warning";
+        }
         else if (tab.IsSecure)
         {
             glyph = ""; tip = "Connexion sécurisée";
@@ -70,6 +74,11 @@ public partial class MainWindow
         {
             glyph = ""; color = "Accent"; title = "Page de Plume";
             text = "Cette page est intégrée à Plume : rien n'est envoyé sur Internet.";
+        }
+        else if (tab.IsLoadFailed)
+        {
+            glyph = ""; color = "Warning"; title = "Page pas ouverte";
+            text = "Le site n'a pas répondu ou n'existe pas.";
         }
         else if (tab.IsSecure)
         {

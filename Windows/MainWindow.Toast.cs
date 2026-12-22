@@ -28,6 +28,7 @@ public partial class MainWindow
         var card = new Border { Child = row, Padding = new Thickness(16, 11, 18, 11), CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1) };
         card.SetResourceReference(Border.BackgroundProperty, "BgPanel");
         card.SetResourceReference(Border.BorderBrushProperty, "Accent");
+        Ui.PopupFont(card);
 
         var popup = new Popup
         {

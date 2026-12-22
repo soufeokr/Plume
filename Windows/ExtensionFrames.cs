@@ -67,7 +67,7 @@ public static class ExtensionFrames
                 if (fid < 0) return;
                 Fire("onCommitted", new
                 {
-                    tabId = t, frameId = fid, parentFrameId = FrameIds.ParentOf(t, e.Frame), url = e.Url ?? "", processId = -1, timeStamp = Now(),
+                    tabId = t, frameId = fid, parentFrameId = FrameIds.ParentOf(t, e.Frame), url = ExtensionWar.ToPage(e.Url ?? ""), processId = -1, timeStamp = Now(),
                     transitionType = Transition(e.TransitionType, fid == 0), transitionQualifiers = Qualifiers(e.TransitionType),
                     frameType = fid == 0 ? "outermost_frame" : "sub_frame", documentLifecycle = "active",
                 }, true);
@@ -80,7 +80,7 @@ public static class ExtensionFrames
             {
                 int t = tab.ExtId, fid = FrameIds.Of(t, e.Frame);
                 if (fid < 0) return;
-                var d = new { tabId = t, frameId = fid, parentFrameId = FrameIds.ParentOf(t, e.Frame), url = e.Url ?? "", processId = -1, timeStamp = Now(),
+                var d = new { tabId = t, frameId = fid, parentFrameId = FrameIds.ParentOf(t, e.Frame), url = ExtensionWar.ToPage(e.Url ?? ""), processId = -1, timeStamp = Now(),
                               frameType = fid == 0 ? "outermost_frame" : "sub_frame", documentLifecycle = "active" };
                 // Le moteur ne signale pas DOMContentLoaded : il part juste avant onCompleted
                 Fire("onDOMContentLoaded", d, false);
@@ -94,7 +94,7 @@ public static class ExtensionFrames
             {
                 int t = tab.ExtId, fid = FrameIds.Of(t, e.Frame);
                 if (fid < 0) return;
-                Fire("onErrorOccurred", new { tabId = t, frameId = fid, parentFrameId = FrameIds.ParentOf(t, e.Frame), url = e.FailedUrl ?? "", processId = -1, timeStamp = Now(),
+                Fire("onErrorOccurred", new { tabId = t, frameId = fid, parentFrameId = FrameIds.ParentOf(t, e.Frame), url = ExtensionWar.ToPage(e.FailedUrl ?? ""), processId = -1, timeStamp = Now(),
                                                error = "net::ERR_" + Regex.Replace(e.ErrorCode.ToString(), "(?<=[a-z0-9])([A-Z])", "_$1").ToUpperInvariant() }, false);
             }
             catch { }
@@ -109,7 +109,7 @@ public static class ExtensionFrames
         {
             int fid = FrameIds.Of(tabId, frame);
             if (fid < 0) return;
-            Fire("onBeforeNavigate", new { tabId, frameId = fid, parentFrameId = FrameIds.ParentOf(tabId, frame), url = request.Url ?? "", processId = -1, timeStamp = Now(),
+            Fire("onBeforeNavigate", new { tabId, frameId = fid, parentFrameId = FrameIds.ParentOf(tabId, frame), url = ExtensionWar.ToPage(request.Url ?? ""), processId = -1, timeStamp = Now(),
                                            frameType = fid == 0 ? "outermost_frame" : "sub_frame", documentLifecycle = "active" }, true);
         }
         catch { }
@@ -161,7 +161,7 @@ public static class ExtensionFrames
                 if (!all && documentId != null && doc != documentId) continue;
                 list.Add(new
                 {
-                    frameId = id, parentFrameId = parent, url = f.Url ?? "", errorOccurred = false, processId = -1,
+                    frameId = id, parentFrameId = parent, url = ExtensionWar.ToPage(f.Url ?? ""), errorOccurred = false, processId = -1,
                     documentId = doc, parentDocumentId = parent < 0 ? null : parent == 0 ? tab.MainDocumentId : tab.DocumentIdOf(parent),
                     frameType = id == 0 ? "outermost_frame" : "sub_frame", documentLifecycle = "active",
                 });
@@ -532,12 +532,72 @@ public static class ExtensionMenus
 /// </summary>
 public static class ExtensionWar
 {
+    /// <summary>
+    /// Adresse des fichiers d'extension dans les pages des sites : plume-ext://&lt;dossier&gt;/…, comme chrome-extension://&lt;id&gt;/…
+    /// Ce schéma n'est pas soumis à la CSP des sites (déclaré ainsi au moteur, ici et dans Lanceur/Plume.cpp), comme celui de
+    /// Chrome : sous https://plume.local/ext/, l'icône et la liste de Proton Pass étaient refusées par GitHub, Wikipédia…
+    /// Seuls les fichiers web_accessible_resources y sont servis aux sites. Partout ailleurs (pages de l'extension, droits,
+    /// sender.url), l'adresse reste https://plume.local/ext/… : voir ToPage.
+    /// </summary>
+    public const string Scheme = "plume-ext";
+    const string Prefix = Scheme + "://";
+    static readonly ConcurrentDictionary<string, byte> Opened = new();
+
+    /// <summary>runtime.getURL('') d'un script de contenu.</summary>
+    public static string SiteUrl(ChromeExtension ext)
+    {
+        var folder = Path.GetFileName(ext.Folder);
+        return Regex.IsMatch(folder, "^[A-Za-z0-9][A-Za-z0-9-]*$") ? Prefix + folder.ToLowerInvariant() + "/" : ChromeExtensions.BaseUrl(ext);
+    }
+
+    public static bool IsSite(string? url) => url != null && url.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>plume-ext://&lt;dossier&gt;/x → https://plume.local/ext/&lt;dossier&gt;/x ; toute autre adresse est rendue telle quelle.</summary>
+    public static string ToPage(string url)
+    {
+        if (!IsSite(url)) return url;
+        var rest = url[Prefix.Length..];
+        int slash = rest.IndexOf('/');
+        var folder = slash < 0 ? rest : rest[..slash];
+        var ext = ChromeExtensions.Installed.ToList().FirstOrDefault(e => Path.GetFileName(e.Folder).Equals(folder, StringComparison.OrdinalIgnoreCase));
+        return ext == null ? url : ChromeExtensions.BaseUrl(ext) + (slash < 0 ? "" : rest[(slash + 1)..]);
+    }
+
+    /// <summary>
+    /// Réponse à une adresse plume-ext://. À un site : les fichiers web_accessible_resources seulement. À une page de
+    /// l'extension servie par ce schéma (initiator, donné par le moteur) : tous ses fichiers, comme Chrome.
+    /// </summary>
+    public static IResourceHandler Serve(IRequest request, string? initiator)
+    {
+        var url = request.Url ?? "";
+        ResourceHandler? answer = null;
+        if (Locate(url) is { } hit)
+        {
+            bool own = initiator != null && (initiator.TrimEnd('/') + "/").Equals(SiteUrl(hit.Ext), StringComparison.OrdinalIgnoreCase);
+            var root = Path.GetFullPath(hit.Ext.Folder) + Path.DirectorySeparatorChar;
+            var full = Path.GetFullPath(Path.Combine(root, hit.Rel));
+            if ((own || IsWebAccessible(url, out _)) && full.StartsWith(root, StringComparison.OrdinalIgnoreCase) && File.Exists(full))
+            {
+                answer = FrameHandler(request) ?? ExtensionHost.FileResponse(full);
+                // Cadre d'une extension qui a accès à tous les sites : ses appels ne sont pas arrêtés par CORS, comme sous plume.local
+                if (request.ResourceType == ResourceType.SubFrame && ExtensionPermissions.Of(hit.Ext).Allows("https://example.com/", ExtensionNet.GrantedOf(hit.Ext.Id)) && Opened.TryAdd(hit.Ext.Id, 0))
+                    foreach (var scheme in new[] { "https", "http" }) Cef.AddCrossOriginWhitelistEntry(SiteUrl(hit.Ext).TrimEnd('/'), scheme, "", true);
+            }
+            else if (ExtensionHost.TraceOn) ChromeExtensions.Log($"[{hit.Ext.Id}] {hit.Rel} refusé à {initiator} (hors de web_accessible_resources)");
+        }
+        answer ??= new ResourceHandler("text/plain", new MemoryStream(), true) { StatusCode = 404, StatusText = "Not Found" };
+        // Lisible par fetch et import() depuis un site, même s'il exige CORP (Chrome fait de même)
+        answer.Headers["Access-Control-Allow-Origin"] = "*";
+        answer.Headers["Cross-Origin-Resource-Policy"] = "cross-origin";
+        return answer;
+    }
+
     static readonly ConcurrentDictionary<string, (string Manifest, Regex? Re)> Cache = new();
 
     /// <summary>Extension et chemin relatif d'une adresse https://plume.local/ext/&lt;dossier&gt;/…, ou null.</summary>
     static (ChromeExtension Ext, string Rel)? Locate(string url)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || !u.Host.Equals(BrowserTab.StartHost, StringComparison.OrdinalIgnoreCase) ||
+        if (!Uri.TryCreate(ToPage(url), UriKind.Absolute, out var u) || !u.Host.Equals(BrowserTab.StartHost, StringComparison.OrdinalIgnoreCase) ||
             !u.AbsolutePath.StartsWith("/ext/", StringComparison.Ordinal)) return null;
         var rest = u.AbsolutePath["/ext/".Length..];
         int slash = rest.IndexOf('/');
@@ -587,7 +647,7 @@ public static class ExtensionWar
     /// <summary>
     /// Page HTML web_accessible_resources ouverte dans une iframe d'un onglet : servie avec le chrome.* de l'extension en tête.
     /// </summary>
-    public static IResourceHandler? FrameHandler(IRequest request)
+    public static ResourceHandler? FrameHandler(IRequest request)
     {
         if (request.ResourceType != ResourceType.SubFrame) return null;
         var url = request.Url ?? "";
@@ -597,10 +657,10 @@ public static class ExtensionWar
         var full = Path.GetFullPath(Path.Combine(root, hit.Rel));
         if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return null;
         var html = File.ReadAllText(full).TrimStart('\uFEFF');
-        var api = Regex.Replace(ExtensionHost.ApiScript(ext, "page"), "</(script)", "<\\/$1", RegexOptions.IgnoreCase);
+        var api = Regex.Replace(ExtensionHost.ApiScript(ext, "page", IsSite(url) ? SiteUrl(ext) : null), "</(script)", "<\\/$1", RegexOptions.IgnoreCase);
         var inject = "<meta charset=\"utf-8\"><script>" + api + "</script>";
         var doctype = Regex.Match(html, @"^\s*<!doctype[^>]*>", RegexOptions.IgnoreCase);
         var page = doctype.Success ? html[..doctype.Length] + inject + html[doctype.Length..] : inject + html;
-        return ResourceHandler.FromByteArray(System.Text.Encoding.UTF8.GetBytes(page), "text/html");
+        return ResourceHandler.FromStream(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(page)), "text/html", true);
     }
 }

@@ -73,7 +73,10 @@ public static partial class SelfTest
         new() { Key = "showdown-fr", Name = "Pokémon Showdown FR", Source = "jfnmkihlclfepcjmfeobaijabammoegd", Pages = new[] { "https://play.pokemonshowdown.com/" } },
         new() { Key = "premid", Name = "PreMiD", Source = "agjnjboanicjcpenljmaaigopkgdnihi", Pages = new[] { "https://www.youtube.com/" }, Known = new KnownError[] {
             // Rapport d'erreurs de PreMiD vers ses développeurs : Sentry s'arrête si l'adresse n'est pas chrome-extension://. Rien d'autre n'en dépend.
-            new() { Ctx = "popup", Pattern = @"\[Sentry\] You cannot use Sentry\.init\(\) in a browser extension", Why = "envoi des rapports d'erreur de PreMiD à ses développeurs, coupé ; sans effet pour l'utilisateur" } } },
+            new() { Ctx = "popup", Pattern = @"\[Sentry\] You cannot use Sentry\.init\(\) in a browser extension", Why = "envoi des rapports d'erreur de PreMiD à ses développeurs, coupé ; sans effet pour l'utilisateur" },
+            // Premier lancement : sa page d'accueil enregistre la langue, et watchLanguageChanges() appelle i18next.changeLanguage()
+            // dans l'arrière-plan avant son init() (this.store encore indéfini). Lu dans son code, pas essayé dans Chrome.
+            new() { Ctx = "bg", Pattern = @"reading 'hasLanguageSomeTranslations'", Why = "PreMiD change de langue avant d'avoir préparé ses traductions, au premier lancement seulement" } } },
         new() { Key = "proton-pass", Name = "Proton Pass", Source = "ghmbeldphafepmbegfdlkpapadhbakde", Pages = new[] { "https://account.proton.me/", Example }, Checks = new[] { "pass-installed" }, Known = new KnownError[] {
             // settings.js : sans compte connecté, la page n'affiche qu'un symbole d'attente au centre (« authorized ? réglages : icône »)
             new() { Ctx = "options", Pattern = "^page vide$", Why = "réglages de Proton Pass : seulement un symbole d'attente tant qu'aucun compte n'est connecté, identique dans Chrome" } } },
@@ -673,6 +676,12 @@ public static partial class SelfTest
             catch { }
         }
         Set("popup", ext.Popup == null ? new JsonObject { ["status"] = "aucune" } : await TestPageAsync(ext, ext.Popup, "popup", 400, 600));
+        // La vraie fenêtre, ouverte par le bouton, et le panneau du puzzle
+        var windowChecks = new List<JsonObject>();
+        { Step("fenêtre d'action"); windowChecks.Add(await PopupWindowTestAsync(main, ext, "fenetre-" + spec.Key)); }
+        Step("panneau des extensions");
+        windowChecks.Add(await PanelTestAsync(main));
+        Set("captures", Shots.DeepClone());
         if (under != null) { try { if (main.ExtTabs().Count() > 1) main.ExtClose(under); } catch { } }
         Step("options");
         // Plume ouvre toujours la page d'options dans un onglet (ExtensionHost.OpenOptions) : elle est testée là, avec son
@@ -685,6 +694,16 @@ public static partial class SelfTest
         foreach (var c in checks) if (c.Check is { World: "main", Url: { } u } && !pages.Contains(u)) pages.Add(u);
         if (pages.Count == 0 && ext.Scripts.Count > 0) pages.Add(CandidatePages.FirstOrDefault(u => ExpectsIsolated(ext, u)) ?? Example);
         var checkResults = new JsonArray();
+        foreach (var c in windowChecks) checkResults.Add(c);
+        if (spec.Key == "premid") { Step("connexion à Discord"); checkResults.Add(await PremidLoginTestAsync(main, ext)); }
+        if (spec.Key == "proton-pass")
+        {
+            Step("remplissage automatique");
+            checkResults.Add(await PassFillTestAsync(main, ext, "https://the-internet.herokuapp.com/login", "#username", "#password")); // sans CSP
+            checkResults.Add(await PassFillTestAsync(main, ext, "https://en.wikipedia.org/w/index.php?title=Special:UserLogin", "#wpName1", "#wpPassword1"));
+            checkResults.Add(await PassFillTestAsync(main, ext, "https://github.com/login", "#login_field", "#password")); // CSP stricte
+            Set("captures", Shots.DeepClone());
+        }
         foreach (var c in checks.Where(c => c.Check == null)) { checkResults.Add(new JsonObject { ["name"] = c.Name, ["ok"] = false, ["msg"] = "vérification inconnue" }); }
         var pageReports = new JsonArray();
         int pageIndex = 0;

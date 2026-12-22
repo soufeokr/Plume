@@ -114,7 +114,8 @@ public partial class MainWindow
 
     void OnPageReadyHistory(BrowserTab tab)
     {
-        if (!tab.IsPrivate && !tab.IsInternalPage) HistoryStore.Add(tab.RawUrl, "");
+        // Page d'erreur : pas dans l'historique, comme Chrome (son adresse peut contenir un code de connexion)
+        if (!tab.IsPrivate && !tab.IsInternalPage && !tab.IsLoadFailed) HistoryStore.Add(tab.RawUrl, "");
     }
 
     UIElement HistoryView() => new HistoryPanel(

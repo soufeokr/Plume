@@ -193,6 +193,9 @@ public partial class BrowserTab
             {
                 // Onglet privé : aucune extension, même par ce rattrapage
                 if (_private || frame == null || !frame.IsValid) return;
+                // Le cadre reçu est détruit au retour de cette méthode (voir PlumeBrowser) : le même, gardable
+                frame = browser.GetFrameByIdentifier(frame.Identifier);
+                if (frame == null || !frame.IsValid) return;
                 var scripts = ChromeExtensions.FallbackScripts(frame.Url ?? "", frame.IsMain);
                 if (scripts.Count == 0) return;
                 var key = frame.Identifier;

@@ -18,6 +18,7 @@
 #include "include/cef_app.h"
 #include "include/cef_parser.h"
 #include "include/cef_render_process_handler.h"
+#include "include/cef_scheme.h"
 #include "include/cef_v8.h"
 
 namespace {
@@ -154,6 +155,12 @@ class EngineApp : public CefApp, public CefRenderProcessHandler {
  public:
   explicit EngineApp(bool renderer) : renderer_(renderer) {}
   CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override { return renderer_ ? this : nullptr; }
+
+  // Fichiers d'extension dans les pages des sites : mêmes options que dans Engine.cs (voir ExtensionWar), dans chaque processus
+  void OnRegisterCustomSchemes(CefRawPtr<CefSchemeRegistrar> registrar) override {
+    registrar->AddCustomScheme("plume-ext", CEF_SCHEME_OPTION_STANDARD | CEF_SCHEME_OPTION_SECURE | CEF_SCHEME_OPTION_CORS_ENABLED |
+                                                CEF_SCHEME_OPTION_CSP_BYPASSING | CEF_SCHEME_OPTION_FETCH_ENABLED);
+  }
 
   void OnBrowserCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDictionaryValue> extra) override {
     auto& binding = bindings_[browser->GetIdentifier()];  // sans réglages : ceux par défaut, comme CefSharp

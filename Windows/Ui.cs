@@ -32,6 +32,16 @@ public static class Ui
         return button;
     }
 
+    /// <summary>
+    /// Police du texte d'une fenêtre surgissante : elle prend sinon celle du bouton qui l'ouvre, souvent la police d'icônes
+    /// (chaque lettre devient un carré vide).
+    /// </summary>
+    public static void PopupFont(Border card)
+    {
+        card.SetResourceReference(System.Windows.Documents.TextElement.FontFamilyProperty, "UiFont");
+        System.Windows.Documents.TextElement.SetFontSize(card, 13);
+    }
+
     public static TextBlock Text(string text, double size = 12.5, string brush = "TextMain", bool head = false,
                                  FontWeight? weight = null)
     {

@@ -99,7 +99,7 @@ public sealed class GxPlayerPanel : DockPanel
     {
         var text = new TextBlock
         {
-            Text = service.Letter, Foreground = Brushes.White, FontWeight = FontWeights.Bold, FontSize = size * 0.5,
+            Text = service.Letter, Foreground = Brushes.White, FontFamily = new FontFamily("Segoe UI"), FontWeight = FontWeights.Bold, FontSize = size * 0.5,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
         };
         var badge = new Border

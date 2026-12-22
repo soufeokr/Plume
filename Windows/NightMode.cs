@@ -46,7 +46,7 @@ public static class NightMode
 
     const string Wrapper = """
 (function(){try{
-if(location.host===__HOST__||location.protocol==='chrome:'||location.protocol==='devtools:'||globalThis.__plumeNightSet)return;
+if(location.host===__HOST__||location.protocol==='plume-ext:'||location.protocol==='chrome:'||location.protocol==='devtools:'||globalThis.__plumeNightSet)return;
 if(document.contentType&&!/html/.test(document.contentType))return;
 var post=globalThis[__BINDING__],waiting={},seq=0,realFetch=window.fetch.bind(window),create=document.createElement.bind(document);
 // Site à politique stricte (CSP) : les styles ajoutés portent le nonce de la page

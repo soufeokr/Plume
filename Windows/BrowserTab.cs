@@ -100,6 +100,9 @@ public partial class BrowserTab
     /// <summary>Adresse réelle de la page (y compris les pages internes de Plume).</summary>
     public string RawUrl => _internalUrl ?? PendingUrl ?? _address ?? "";
     string? _address;
+    /// <summary>Adresse qui n'a pas pu s'ouvrir (page d'erreur du moteur affichée), ou null.</summary>
+    string? _failed;
+    public bool IsLoadFailed => _failed != null;
 
     /// <summary>Adresse affichée : vide pour les pages internes (nouvel onglet), l'adresse demandée pour l'avertissement HTTPS.</summary>
     public string Url
@@ -129,7 +132,7 @@ public partial class BrowserTab
         IsInternalUrl(url) && new Uri(url!).AbsolutePath == "/https-warning.html";
 
     /// <summary>Connexion chiffrée vers le site affiché.</summary>
-    public bool IsSecure => RawUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && !IsInternalPage;
+    public bool IsSecure => _failed == null && RawUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && !IsInternalPage;
 
     /// <summary>Déclenché quand le titre, l'adresse, l'icône, le chargement ou le compteur change.</summary>
     public event Action<BrowserTab>? Changed;
@@ -814,7 +817,7 @@ public partial class BrowserTab
         // (Page.addScriptToEvaluateOnNewDocument, mondes isolés…) restaient en attente jusqu'à la première vraie navigation,
         // donc arrivaient APRÈS elle : la première page d'un onglet (ex. account.proton.me ouvert par Proton Pass) n'avait
         // ni le pont des extensions ni leurs scripts (« scripts de page pas encore enregistrés après 5 s »).
-        var b = new ChromiumWebBrowser("about:blank")
+        var b = new PlumeBrowser("about:blank")
         {
             BrowserSettings = new BrowserSettings
             {
@@ -852,10 +855,7 @@ public partial class BrowserTab
         {
             // Page vide de démarrage (voir plus haut) : jamais affichée comme adresse de l'onglet
             if (!_prepared && e.NewValue as string == "about:blank") return;
-            _address = e.NewValue as string ?? _address;
-            _pageHost = TryHost(_address);
-            UpdateIcon();
-            Changed?.Invoke(this);
+            SetAddress(e.NewValue as string ?? _address);
         };
         b.TitleChanged += (_, e) =>
         {
@@ -866,11 +866,21 @@ public partial class BrowserTab
             Changed?.Invoke(this);
         };
         // Pont des extensions (scripts de page → arrière-plan, stockage, messages)
-        b.JavascriptMessageReceived += (_, e) => ExtensionHost.Receive(b, e.Frame, e.Message, this);
+        b.Message += (frame, text) => ExtensionHost.Receive(b, frame, text, this);
         // Filet de sécurité : scripts du monde de la page relancés si un document leur a échappé (voir BrowserTab.Frames.cs)
         b.RenderProcessMessageHandler = new PageScriptsHandler(IsPrivate);
         // Nouvelle page dans le cadre principal : les ports de l'ancienne (site autorisé, page d'extension) se ferment
-        b.FrameLoadStart += (_, e) => { if (e.Frame.IsMain) Engine.OnUi(() => ExtensionHost.PageNavigated(this)); };
+        b.FrameLoadStart += (_, e) =>
+        {
+            if (!e.Frame.IsMain) return;
+            var started = e.Url;
+            Engine.OnUi(() =>
+            {
+                // Après une page d'erreur : l'adresse du moteur n'a peut-être pas changé (AddressChanged se tait alors)
+                if (_failed != null) { _failed = null; if (!string.IsNullOrEmpty(started)) SetAddress(started); }
+                ExtensionHost.PageNavigated(this);
+            });
+        };
         b.LoadingStateChanged += (_, e) => Engine.OnUi(() =>
         {
             bool loading = e.IsLoading;
@@ -903,7 +913,15 @@ public partial class BrowserTab
             // Le site ne répond pas en HTTPS : on prévient au lieu de passer en HTTP sans rien dire
             var from = _upgradedFrom;
             if (from != null && _upgradedTo != null && TryHost(e.FailedUrl) == TryHost(_upgradedTo))
+            {
                 Engine.OnUi(() => ShowHttpsWarning(from));
+                return;
+            }
+            // Page d'erreur : le moteur ne donne pas la nouvelle adresse (AddressChanged), l'onglet gardait la précédente.
+            // Chrome montre celle qui a échoué, et tabs.onUpdated aussi : PreMiD y lit le code de Discord
+            // (https://login.premid.app/?code=…, un site qui n'existe pas).
+            var failed = e.FailedUrl;
+            if (!string.IsNullOrEmpty(failed)) Engine.OnUi(() => { if (Browser != b) return; _failed = failed; SetAddress(failed); });
         };
         b.IsBrowserInitializedChanged += async (_, _) =>
         {
@@ -914,6 +932,14 @@ public partial class BrowserTab
         _prepared = false;
         Browser = b;
         WebView.Children.Add(b);
+    }
+
+    void SetAddress(string? address)
+    {
+        _address = address;
+        _pageHost = TryHost(address);
+        UpdateIcon();
+        Changed?.Invoke(this);
     }
 
     // Les scripts de Plume sont enregistrés auprès du moteur : la première adresse peut partir (voir PrepareAsync)
@@ -1008,7 +1034,7 @@ public partial class BrowserTab
             // Jamais avant que les scripts de page soient enregistrés : PrepareAsync chargera l'adresse lui-même
             if (!b.IsBrowserInitialized || (!_prepared && i < 11)) continue;
             var address = b.Address;
-            if (!string.IsNullOrEmpty(address) && address != "about:blank") return;
+            if (_failed != null || (!string.IsNullOrEmpty(address) && address != "about:blank")) return;
             if (i < 2) continue; // laisse d'abord le chargement normal se faire
             _startUrl = null;
             _pendingUrl = null;
@@ -1050,6 +1076,13 @@ public partial class BrowserTab
         bool fromPlume = _plumeNavigating;
         if (!isRedirect) _plumeNavigating = false;
         if (!Uri.TryCreate(target, UriKind.Absolute, out var uri)) return false;
+
+        // Page d'une extension ouverte par un script de contenu (window.open(getURL(…))) : à son adresse habituelle
+        if (ExtensionWar.IsSite(target))
+        {
+            if (ExtensionWar.IsWebAccessible(target, out _)) { var page = ExtensionWar.ToPage(target); Engine.OnUi(() => Navigate(page)); }
+            return true;
+        }
 
         if (IsInternalUrl(target))
         {
@@ -1341,6 +1374,7 @@ public partial class BrowserTab
 
     public void Navigate(string url)
     {
+        url = ExtensionWar.ToPage(url);
         LeaveInternal();
         // Moteur pas encore prêt, ou scripts de page pas encore enregistrés : l'adresse attend (chargée dès que la page est prête)
         if (Browser == null || !Browser.IsBrowserInitialized || !_prepared)

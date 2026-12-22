@@ -31,11 +31,18 @@ public static partial class ExtensionHost
         view.IsHitTestVisible = false;
         view.LifeSpanHandler = new PlumeLifeSpanHandler { Popup = (target, background, gesture) => Engine.OnUi(() => _ = _main?.GxOpenUrlTab(target)) };
         var id = ext.Id;
-        view.JavascriptMessageReceived += (_, e) => Receive(view, e.Frame, e.Message, null, id);
+        view.Message += (frame, text) => Receive(view, frame, text, null, id);
         PageOwners[view] = id;
         _layer.Children.Add(view);
         return view;
     }
+
+    /// <summary>Banc de test : la fenêtre d'action reste ouverte, et les tailles demandées par son contenu sont notées.</summary>
+    internal static bool SelfTestKeepPopup;
+    internal static readonly List<string> SelfTestSizes = new();
+    internal static (ChromiumWebBrowser View, System.Windows.Controls.Border Card)? SelfTestPopup =>
+        _popup is { IsOpen: true, Child: System.Windows.Controls.Border { Child: ChromiumWebBrowser v } c } ? (v, c) : null;
+    internal static void SelfTestClosePopup() { if (_popup != null) _popup.IsOpen = false; }
 
     internal static void SelfTestClosePage(ChromiumWebBrowser view)
     {

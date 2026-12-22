@@ -77,6 +77,7 @@ public partial class MainWindow
         var frame = new Border { Padding = new Thickness(10), BorderThickness = new Thickness(1), Child = _cyclerRow };
         frame.SetResourceReference(Border.BackgroundProperty, "BgPanel");
         frame.SetResourceReference(Border.BorderBrushProperty, "Accent");
+        Ui.PopupFont(frame);
         _cycler = new Popup
         {
             Child = frame, PlacementTarget = WebHost, Placement = PlacementMode.Center, AllowsTransparency = true,

@@ -589,11 +589,6 @@ var __plx = (function(){
     trackConn('WebSocket'); trackConn('EventSource');
    } catch (e) {}
   }
-  // Popup : sa taille suit son contenu, comme dans Chrome
-  if (CTX === 'popup') {
-   var send = function () { var d = document.documentElement, b = document.body; if (!b) return; call(ID, CTX, 'popup.size', [Math.max(d.scrollWidth, b.scrollWidth), Math.max(d.scrollHeight, b.scrollHeight)]); };
-   addEventListener('load', function () { send(); try { new ResizeObserver(send).observe(document.body); } catch (e) {} });
-  }
   // API propre à Opera : opr.sidebarAction, opr.addons
   try { if (!window.opr || !window.opr.sidebarAction) window.opr = { sidebarAction: api.sidebarAction, addons: api.management }; } catch (e) {}
   // Script de contenu dans son monde isolé : il se présente, pour recevoir messages et évènements

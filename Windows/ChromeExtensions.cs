@@ -520,7 +520,7 @@ public static class ChromeExtensions
                 var sb = new StringBuilder();
                 var guardName = "__plumeM_" + Regex.Replace(ext.Id, "[^A-Za-z0-9_]", "_");
                 var guard = Json(guardName);
-                sb.Append("(function(){if(location.host===").Append(Json(BrowserTab.StartHost)).Append("||window[").Append(guard).Append("])return;");
+                sb.Append("(function(){if(location.protocol===").Append(Json(ExtensionWar.Scheme + ":")).Append("||location.host===").Append(Json(BrowserTab.StartHost)).Append("||window[").Append(guard).Append("])return;");
                 sb.Append("try{Object.defineProperty(window,").Append(guard).Append(",{value:1});}catch(e){}window.__plumeExt=1;var top=window===window.top,href=location.href;");
                 sb.Append(Runtime);
                 AppendExtension(sb, ext, mainWorld: true);
@@ -544,9 +544,9 @@ public static class ChromeExtensions
     /// <summary>Installe l'API chrome.* de l'extension dans son monde isolé (une seule fois par monde).</summary>
     public static string IsolatedBootstrap(ChromeExtension ext) => IsolatedTrustedTypes +
         "var __plxIsoPost=globalThis[" + Json(BindingName(ext)) + "];if(!globalThis.__plxC&&typeof __plxIsoPost==='function'){" + ExtensionApi.For() +
-        "globalThis.__plxC=__plx.api(" + Json(ext.Id) + ",'content'," + Json(BaseUrl(ext)) + "," + JsonSerializer.Serialize(ext.Messages) + "," + ext.ManifestJson + ");" +
+        "globalThis.__plxC=__plx.api(" + Json(ext.Id) + ",'content'," + Json(ExtensionWar.SiteUrl(ext)) + "," + JsonSerializer.Serialize(ext.Messages) + "," + ext.ManifestJson + ");" +
         // Scripts utilisateur (chrome.userScripts) : leurs messages arrivent à runtime.onUserScriptMessage / onUserScriptConnect
-        "globalThis.__plxU=__plx.api(" + Json(ext.Id) + ",'userscript'," + Json(BaseUrl(ext)) + "," + JsonSerializer.Serialize(ext.Messages) + "," + ext.ManifestJson + ");" +
+        "globalThis.__plxU=__plx.api(" + Json(ext.Id) + ",'userscript'," + Json(ExtensionWar.SiteUrl(ext)) + "," + JsonSerializer.Serialize(ext.Messages) + "," + ext.ManifestJson + ");" +
         "try{Object.defineProperty(globalThis,'chrome',{value:globalThis.__plxC,configurable:true,writable:true});}catch(e){globalThis.chrome=globalThis.__plxC;}globalThis.browser=globalThis.__plxC;}";
 
     /// <summary>
@@ -584,7 +584,7 @@ public static class ChromeExtensions
             {
                 var sb = new StringBuilder();
                 sb.Append("(function(){if(globalThis.__plumeIsoRan)return;globalThis.__plumeIsoRan=1;var top=window===window.top,href=location.href;");
-                sb.Append("if(location.host===").Append(Json(BrowserTab.StartHost)).Append(")return;");
+                sb.Append("if(location.protocol===").Append(Json(ExtensionWar.Scheme + ":")).Append("||location.host===").Append(Json(BrowserTab.StartHost)).Append(")return;");
                 sb.Append(Runtime);
                 sb.Append(IsolatedBootstrap(ext));
                 AppendExtension(sb, ext, mainWorld: false);
@@ -763,7 +763,7 @@ function __plumeRun(at,f){if(at==='document_start')return __plumeRoot(f);if(at==
     /// <summary>Code d'une extension exécuté dans une page (scripting.executeScript avec files) : avec son chrome.*.</summary>
     public static string WrapForPage(ChromeExtension ext, string code)
     {
-        var baseUrl = $"https://{BrowserTab.StartHost}/ext/{Uri.EscapeDataString(Path.GetFileName(ext.Folder))}/";
+        var baseUrl = ExtensionWar.SiteUrl(ext);
         return "(function(){" + ExtensionApi.For() +
                "var c=__plx.api(" + Json(ext.Id) + ",'content'," + Json(baseUrl) + "," + JsonSerializer.Serialize(ext.Messages) + "," + ext.ManifestJson + ");" +
                "return (function(chrome,browser){\n" + code + "\n}).call(window,c,c);})()";

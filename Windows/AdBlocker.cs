@@ -39,17 +39,68 @@ public static class AdBlocker
     /// <summary>Nombre de filtres actifs.</summary>
     public static int Count => _set.Count;
 
+    // ───────── uBlock Origin s'en charge ─────────
+
+    static volatile string[] _external = Array.Empty<string>();
+    static volatile bool _released;
+    static int _reloading;
+    static long _lastNeed = Environment.TickCount64;
+    static Timer? _releaseTimer;
+
+    /// <summary>
+    /// uBlock Origin est actif et filtre déjà les onglets : le bloqueur de Plume se met en retrait. Chaque requête était
+    /// examinée deux fois, avec deux jeux de listes en mémoire. Il reste là pour ce qu'uBlock Origin ne voit pas : onglets
+    /// privés, panneaux (musique, messageries), et les premières secondes avant qu'uBlock Origin ne soit prêt.
+    /// </summary>
+    public static bool Delegated
+    {
+        get { foreach (var id in _external) if (WebRequest.Blocks(id)) return true; return false; }
+    }
+
+    static void FindExternal() =>
+        _external = ChromeExtensions.Installed.Where(e => e.Enabled && e.Name.StartsWith("uBlock Origin", StringComparison.OrdinalIgnoreCase) && !e.Name.Contains("Lite", StringComparison.OrdinalIgnoreCase))
+            .Select(e => e.Id).ToArray();
+
+    /// <summary>Terminé quand les filtres sont en mémoire (rechargés s'ils avaient été libérés).</summary>
+    public static async Task EnsureLoadedAsync()
+    {
+        await Ready;
+        Needed();
+        for (int i = 0; i < 60 && _released; i++) await Task.Delay(50);
+    }
+
+    /// <summary>Le jeu de filtres est utile maintenant : rechargé s'il avait été libéré.</summary>
+    static FilterSet Needed()
+    {
+        Interlocked.Exchange(ref _lastNeed, Environment.TickCount64);
+        if (_released && Interlocked.Exchange(ref _reloading, 1) == 0)
+            _ = Task.Run(() => { try { Rebuild(); _released = false; } catch { } finally { Interlocked.Exchange(ref _reloading, 0); } });
+        return _set;
+    }
+
+    /// <summary>Filtres inutilisés depuis 3 minutes parce qu'uBlock Origin fait le travail : leur mémoire est rendue.</summary>
+    static void ReleaseIfUseless()
+    {
+        if (_released || _reloading == 1 || !Delegated || Environment.TickCount64 - Interlocked.Read(ref _lastNeed) < 180_000) return;
+        _released = true;
+        _set = new FilterSet();
+        GC.Collect(2, GCCollectionMode.Optimized, false);
+    }
+
     /// <summary>Terminé quand les listes enregistrées sont chargées (au démarrage).</summary>
     public static Task Ready => _ready.Task;
 
     public static void Init()
     {
+        FindExternal();
+        ChromeExtensions.Changed += FindExternal;
         // Ancienne liste (format hosts seul), remplacée par les listes de filtres
         try { File.Delete(Path.Combine(Settings.Folder, "blocklist.txt")); } catch { }
         _ = Task.Run(() =>
         {
             try { Rebuild(); }
             finally { _ready.TrySetResult(); }
+            _releaseTimer = new Timer(_ => { try { ReleaseIfUseless(); } catch { } }, null, 60_000, 60_000);
             _ = UpdateIfNeededAsync();
         });
     }
@@ -108,7 +159,7 @@ public static class AdBlocker
             }
             catch { /* hors ligne : on garde ce qu'on a */ }
         }
-        if (changed) Rebuild();
+        if (changed && !_released) Rebuild();
     }
 
     // ───────── Questions posées par les onglets ─────────
@@ -118,14 +169,14 @@ public static class AdBlocker
     {
         var type = TypeOf(context, host, pageHost);
         if (type == RType.Document) return false; // jamais la page demandée elle-même
-        return _set.ShouldBlock(url.ToLowerInvariant(), host.ToLowerInvariant(), pageHost?.ToLowerInvariant(), type);
+        return Needed().ShouldBlock(url.ToLowerInvariant(), host.ToLowerInvariant(), pageHost?.ToLowerInvariant(), type);
     }
 
     /// <summary>Fenêtre surgissante vers une régie publicitaire (pop-up, pop-under).</summary>
     public static bool ShouldBlockPopup(string url, string? pageHost)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || (u.Scheme != "http" && u.Scheme != "https")) return false;
-        return _set.ShouldBlock(url.ToLowerInvariant(), u.Host.ToLowerInvariant(), pageHost?.ToLowerInvariant(), RType.Popup);
+        return Needed().ShouldBlock(url.ToLowerInvariant(), u.Host.ToLowerInvariant(), pageHost?.ToLowerInvariant(), RType.Popup);
     }
 
     /// <summary>Domaine (ou sous-domaine) d'une régie ou d'un pisteur.</summary>
@@ -133,7 +184,7 @@ public static class AdBlocker
 
     /// <summary>Règles CSS qui masquent les emplacements de pub de la page.</summary>
     public static string CosmeticCss(string pageHost, IEnumerable<string> classes, IEnumerable<string> ids) =>
-        _set.CosmeticCss(pageHost.ToLowerInvariant(), classes, ids);
+        Needed().CosmeticCss(pageHost.ToLowerInvariant(), classes, ids);
 
     static RType TypeOf(CoreWebView2WebResourceContext c, string host, string? pageHost) => c switch
     {

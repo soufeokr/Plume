@@ -15,6 +15,23 @@ namespace Plume;
 /// </summary>
 public static class GxShell
 {
+    /// <summary>
+    /// Pages Paramètres et Extensions : menu à gauche, réglages centrés. Dans une fenêtre étroite, les marges puis la colonne
+    /// rétrécissent, au lieu de sortir de la fenêtre à droite.
+    /// </summary>
+    public static void FitColumns(double width, FrameworkElement nav, FrameworkElement column, double bottom)
+    {
+        const double full = 790, gap = 40, edge = 24;
+        double navWidth = width < 900 ? 220 : 300;
+        double left = Math.Clamp(width - (navWidth + gap + full + edge), edge, 108);
+        double start = Math.Max((width - full) / 2, left + navWidth + gap);
+        nav.Width = navWidth;
+        nav.Margin = new Thickness(left, 0, 0, 16);
+        column.HorizontalAlignment = HorizontalAlignment.Left;
+        column.Width = Math.Clamp(width - start - edge, 320, full);
+        column.Margin = new Thickness(start, 0, 0, bottom);
+    }
+
     // Couleurs relevées sur une capture d'Opera GX (thème sombre)
     public static readonly Color PageBg = Color.FromRgb(0x13, 0x16, 0x15);
     /// <summary>Le centre des pages d'Opera GX est plus sombre que les bords.</summary>

@@ -46,6 +46,8 @@ public static class WebRequest
 
     /// <summary>Une extension écoute le réseau : sinon aucun coût pour les requêtes.</summary>
     public static bool Active => Volatile.Read(ref _all).Length > 0;
+    /// <summary>L'extension filtre les requêtes en ce moment (écouteur bloquant inscrit).</summary>
+    public static bool Blocks(string extId) { foreach (var l in Volatile.Read(ref _all)) if (l.Blocking && l.Ext == extId && !l.Owner.IsDisposed) return true; return false; }
 
     // ───────── Inscription des écouteurs (fil de l'interface, depuis ExtensionHost) ─────────
 
@@ -758,6 +760,19 @@ public sealed class ExtensionPermissions
     public HashSet<string> Apis { get; } = new(StringComparer.Ordinal);
     /// <summary>Adresses autorisées (null : toutes).</summary>
     public Regex? Hosts { get; private set; }
+    /// <summary>MV3 sans aucun hôte déclaré : aucun accès particulier aux sites.</summary>
+    public bool NoHosts { get; private set; }
+    /// <summary>Adresses demandées d'office, sans les permissions optionnelles (null : toutes).</summary>
+    public Regex? RequiredHosts { get; private set; }
+    /// <summary>L'extension a cette permission : déclarée d'office, ou optionnelle et accordée depuis.</summary>
+    public bool Allows(string url, IEnumerable<string> granted)
+    {
+        if (!NoHosts && (RequiredHosts == null || RequiredHosts.IsMatch(url))) return true;
+        var extra = granted.Where(g => g == "<all_urls>" || g.Contains("://", StringComparison.Ordinal)).ToList();
+        if (extra.Count == 0) return false;
+        var re = WebRequest.PatternsRegex(extra.Select(g => g == "<all_urls>" ? g : Regex.Replace(g, "^([^:/]+://[^/]*)(/.*)?$", "$1/*")).ToList());
+        return re == null || re.IsMatch(url);
+    }
     public bool Has(string api) => Apis.Contains(api);
 
     static readonly ConcurrentDictionary<string, (string Manifest, ExtensionPermissions Perms)> Cache = new();
@@ -767,22 +782,27 @@ public sealed class ExtensionPermissions
         if (Cache.TryGetValue(ext.Id, out var c) && ReferenceEquals(c.Manifest, ext.ManifestJson)) return c.Perms;
         var p = new ExtensionPermissions();
         var hosts = new List<string>();
+        var required = new List<string>();
+        bool mv3 = false;
         try
         {
             using var doc = JsonDocument.Parse(ext.ManifestJson);
+            mv3 = doc.RootElement.TryGetProperty("manifest_version", out var mv) && mv.TryGetInt32(out var mvn) && mvn >= 3;
             foreach (var key in new[] { "permissions", "host_permissions", "optional_permissions", "optional_host_permissions" })
                 if (doc.RootElement.TryGetProperty(key, out var arr) && arr.ValueKind == JsonValueKind.Array)
                     foreach (var x in arr.EnumerateArray())
                         if (x.ValueKind == JsonValueKind.String && x.GetString() is { } s)
                         {
                             // Permission d'hôte : seuls le schéma et l'hôte comptent, pas le chemin (« https://*/ » couvre tout https)
-                            if (s == "<all_urls>") hosts.Add(s);
-                            else if (s.Contains("://", StringComparison.Ordinal)) hosts.Add(Regex.Replace(s, "^([^:/]+://[^/]*)(/.*)?$", "$1/*"));
+                            string? host = s == "<all_urls>" ? s : s.Contains("://", StringComparison.Ordinal) ? Regex.Replace(s, "^([^:/]+://[^/]*)(/.*)?$", "$1/*") : null;
+                            if (host != null) { hosts.Add(host); if (!key.StartsWith("optional", StringComparison.Ordinal)) required.Add(host); }
                             else p.Apis.Add(s);
                         }
         }
         catch { }
         // Pas d'hôte déclaré : on ne restreint pas (les extensions MV2 anciennes déclarent souvent leurs hôtes ailleurs)
+        p.NoHosts = required.Count == 0 && (mv3 || hosts.Count > 0);
+        p.RequiredHosts = required.Count == 0 ? null : WebRequest.PatternsRegex(required);
         p.Hosts = hosts.Count == 0 ? null : WebRequest.PatternsRegex(hosts);
         Cache[ext.Id] = (ext.ManifestJson, p);
         return p;

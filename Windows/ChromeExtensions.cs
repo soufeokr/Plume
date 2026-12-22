@@ -102,16 +102,30 @@ public static class ChromeExtensions
     };
 
     static readonly HashSet<string> Installing = new();
+    static readonly System.Collections.Concurrent.ConcurrentQueue<string> LogQueue = new();
     static readonly object LogLock = new();
+    static int _logScheduled;
     static bool _logChecked;
 
-    /// <summary>Journal des installations (Plume\ext-install.log) : écrit ligne par ligne, lisible même après un plantage.</summary>
+    /// <summary>
+    /// Journal des installations (Plume\ext-install.log). L'écriture se fait hors du fil appelant, par lots : ouvrir le
+    /// fichier à chaque ligne prenait 1 à 2 ms sur le fil de l'interface, des centaines de fois par changement de page.
+    /// </summary>
     public static void Log(string line)
+    {
+        LogQueue.Enqueue($"{DateTime.Now:HH:mm:ss.fff} {line}{Environment.NewLine}");
+        if (Interlocked.Exchange(ref _logScheduled, 1) == 1) return;
+        _ = Task.Delay(200).ContinueWith(_ => { Interlocked.Exchange(ref _logScheduled, 0); FlushLog(); }, TaskScheduler.Default);
+    }
+
+    /// <summary>Écrit tout de suite les lignes en attente (plantage, fermeture).</summary>
+    public static void FlushLog()
     {
         try
         {
             lock (LogLock)
             {
+                if (LogQueue.IsEmpty) return;
                 var file = Path.Combine(Settings.Folder, "ext-install.log");
                 // Anciennes versions : la trace pouvait contenir des mots de passe saisis → journaux effacés une fois
                 if (!_logChecked)
@@ -123,7 +137,9 @@ public static class ChromeExtensions
                 // Trop gros : on garde l'ancien sous « .old » (le début de session reste lisible)
                 // (banc de test : tout est gardé, la trace de plusieurs extensions dépasse vite 2 Mo)
                 if (File.Exists(file) && new FileInfo(file).Length > (App.SelfTestMode ? 96 : 2) * 1024 * 1024) File.Move(file, file + ".old", true);
-                File.AppendAllText(file, $"{DateTime.Now:HH:mm:ss.fff} {line}{Environment.NewLine}");
+                var text = new StringBuilder();
+                while (LogQueue.TryDequeue(out var l)) text.Append(l);
+                File.AppendAllText(file, text.ToString());
             }
         }
         catch { }

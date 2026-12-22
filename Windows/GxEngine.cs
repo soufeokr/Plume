@@ -66,7 +66,7 @@ public class GxEngine
     public void Reconfigure()
     {
         if (!PanelVisible && !AnyLimiter && !_cpuCapActive) { _timer.Stop(); return; }
-        _timer.Interval = TimeSpan.FromSeconds(PanelVisible ? 2 : App.Settings.RamLimiter && App.Settings.RamHardLimit ? 2 : 5);
+        _timer.Interval = TimeSpan.FromSeconds(PanelVisible ? 2 : App.Settings.RamLimiter && App.Settings.RamHardLimit ? 5 : 10);
         if (!_timer.IsEnabled) { _timer.Start(); _ = TickAsync(); }
     }
 
@@ -83,6 +83,9 @@ public class GxEngine
             double cpuSeconds = 0;
             string name;
             using (var self = Process.GetCurrentProcess()) name = self.ProcessName;
+            // Lister les processus de Windows prend plusieurs millisecondes : jamais sur le fil de l'interface
+            await Task.Run(() =>
+            {
             foreach (var p in Process.GetProcessesByName(name))
             {
                 using (p)
@@ -101,6 +104,7 @@ public class GxEngine
                     catch { /* le processus vient de se terminer */ }
                 }
             }
+            });
             pids.Remove(Environment.ProcessId); // le plafond du processeur ne vise que les processus du moteur
 
             double now = _clock.Elapsed.TotalSeconds;
@@ -111,7 +115,7 @@ public class GxEngine
             foreach (var gone in _lastCpu.Keys.Where(k => !pids.Contains(k) && k != Environment.ProcessId).ToList()) _lastCpu.Remove(gone);
 
             // Réseau : trafic de la machine (pas seulement de Plume)
-            var (rx, tx) = NetworkTotals();
+            var (rx, tx) = PanelVisible ? NetworkTotals() : (0, 0);
             double down = _lastRx > 0 ? Math.Max(0, (rx - _lastRx) / elapsed) : 0;
             double up = _lastTx > 0 ? Math.Max(0, (tx - _lastTx) / elapsed) : 0;
             _lastRx = rx; _lastTx = tx;
@@ -119,8 +123,11 @@ public class GxEngine
             // Mémoire par onglet (deux onglets du même site peuvent partager un processus)
             // Mémoire et processeur de chaque page (mesurés par le moteur lui-même)
             var usages = new List<TabUsage>();
+            // Interroger chaque page réveille son processus : seulement si le panneau est ouvert ou si la limite est dépassée
+            bool detail = PanelVisible || (App.Settings.RamLimiter && memByPid.Values.Sum() > App.Settings.RamLimitMb * 1024L * 1024L);
             foreach (var tab in _tabs().ToList())
             {
+                if (!detail) break;
                 if (!tab.IsReady) continue;
                 try
                 {
@@ -228,6 +235,20 @@ public class GxEngine
             return dash > 0 && int.TryParse(id[..dash], System.Globalization.NumberStyles.HexNumber, null, out var n) ? n : 0;
         }
         catch { return 0; }
+    }
+
+    /// <summary>Banc de test : arrête brutalement le processus d'une page, comme un plantage.</summary>
+    internal static bool SelfTestKill(ChromiumWebBrowser b)
+    {
+        int wanted = RendererOf(b);
+        if (wanted == 0) return false;
+        var gx = new GxEngine(() => Array.Empty<BrowserTab>(), _ => { });
+        string name;
+        using (var self = Process.GetCurrentProcess()) name = self.ProcessName;
+        foreach (var p in Process.GetProcessesByName(name))
+            using (p)
+                try { if (p.Id != Environment.ProcessId && gx.Kind(p) is var k && k.Parent == Environment.ProcessId && k.Renderer == wanted) { p.Kill(); return true; } } catch { }
+        return false;
     }
 
     /// <summary>Banc de test : la mesure par catégorie.</summary>

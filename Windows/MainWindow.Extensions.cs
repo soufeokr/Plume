@@ -15,15 +15,21 @@ public partial class MainWindow
     readonly Grid _extLayer = new() { Width = 4, Height = 4, Opacity = 0, IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
 
     internal UIElement? ExtToolbarButton => _extButton;
-    internal IEnumerable<BrowserTab> ExtTabs() => _tabs.ToList();
-    internal BrowserTab? ExtActiveTab() => _active;
-    internal BrowserTab? ExtFindTab(int id) => _tabs.FirstOrDefault(t => t.ExtId == id);
+    // Onglets privés : jamais montrés aux extensions, comme Chrome sans l'autorisation « navigation privée »
+    internal IEnumerable<BrowserTab> ExtTabs() => _tabs.Where(t => !t.IsPrivate).ToList();
+    internal BrowserTab? ExtActiveTab() => _active is { IsPrivate: false } ? _active : null;
+    internal BrowserTab? ExtFindTab(int id) => _tabs.FirstOrDefault(t => t.ExtId == id && !t.IsPrivate);
     internal int ExtIndex(BrowserTab t) => _tabs.IndexOf(t);
     internal void ExtSelect(BrowserTab t) => Select(t);
     internal void ExtClose(BrowserTab t) => CloseTab(t);
     internal Task<BrowserTab> ExtCreateTab(string? url, bool active) => NewTab(url ?? SpeedDialUrl(), activate: active);
     internal void ExtMoveTab(BrowserTab t, int index) => MoveTab(t, Math.Clamp(index, 0, Math.Max(0, _tabs.Count - 1)));
     internal DownloadManager ExtDownloads => _downloads;
+    /// <summary>Banc de test : commandes de la fenêtre.</summary>
+    internal SettingsWindow? SelfTestSettings => _settingsWindow;
+    internal void SelfTestOpenSettings() => OpenSettings();
+    internal void SelfTestExtensionsPanel(bool show) { if (show) ShowExtensionsPanel(); else if (_extPanel != null) _extPanel.IsOpen = false; }
+    internal Task<BrowserTab> SelfTestNewTab(string url, bool isPrivate) => NewTab(url, isPrivate: isPrivate);
 
     /// <summary>Appelé une fois la fenêtre prête : pages d'arrière-plan des extensions et bouton de la barre.</summary>
     void InitExtensions()

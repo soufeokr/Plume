@@ -38,7 +38,7 @@ public partial class BrowserTab
         {
             if (pass > 0) await Task.Delay(pass == 1 ? 2000 : 6000);
             if (navigation != _navigation || Browser != page) return;
-            if (!App.Settings.AdBlock) return;
+            if (!App.Settings.AdBlock || (!IsPrivate && AdBlocker.Delegated)) return;
 
             var source = RawUrl;
             var host = TryHost(source);

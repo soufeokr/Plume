@@ -75,10 +75,13 @@ public sealed class ExtensionsPage : Border
         Grid.SetRow(navCard, 1);
         grid.Children.Add(navCard);
 
-        SizeChanged += (_, _) => _column.Margin = new Thickness(Math.Max((ActualWidth - 790) / 2, 108 + 300 + 40), 0, 0, 40);
+        SizeChanged += (_, _) => GxShell.FitColumns(ActualWidth, navCard, _column, 40);
         Child = root;
-        GxMods.Changed += () => Dispatcher.BeginInvoke(new Action(Build));
-        ChromeExtensions.Changed += () => Dispatcher.BeginInvoke(new Action(Build));
+        // Abonnée seulement tant qu'elle est ouverte : chaque page Extensions fermée restait en mémoire et se reconstruisait encore
+        Action rebuild = () => Dispatcher.BeginInvoke(new Action(Build));
+        bool hooked = false;
+        Loaded += (_, _) => { if (hooked) return; hooked = true; GxMods.Changed += rebuild; ChromeExtensions.Changed += rebuild; };
+        Unloaded += (_, _) => { if (!hooked) return; hooked = false; GxMods.Changed -= rebuild; ChromeExtensions.Changed -= rebuild; };
         // Glisser un fichier .crx / .zip (ou un dossier d'extension) sur la page l'installe
         AllowDrop = true;
         Drop += (_, e) =>
@@ -174,7 +177,7 @@ public sealed class ExtensionsPage : Border
         yield return new Card("I_Lock", "HTTPS automatique", "Ouvre les sites en HTTPS quand c'est possible, et prévient quand ça ne l'est pas.",
             () => s.HttpsOnly, on => { s.HttpsOnly = on; Save(); });
         yield return new Card("I_Moon", "Mode sombre des sites", "Demande aux sites leur thème sombre.",
-            () => s.DarkSites, on => { s.DarkSites = on; Save(); _main.ApplyAllProfiles(); _main.UpdateDarkButton(); });
+            () => s.DarkSites, on => { s.DarkSites = on; Save(); _main.ApplyAllProfiles(); _main.UpdateDarkButton(); _main.ApplyNightMode(); });
         yield return new Card("I_External", "Video Popout", "Bouton « Détacher la vidéo » sur les vidéos (nouvelles pages).",
             () => s.VideoPopout, on => { s.VideoPopout = on; Save(); });
         foreach (var mod in GxMods.Installed)

@@ -71,8 +71,12 @@ public static partial class SelfTest
     static List<Spec> DefaultList() => new()
     {
         new() { Key = "showdown-fr", Name = "Pokémon Showdown FR", Source = "jfnmkihlclfepcjmfeobaijabammoegd", Pages = new[] { "https://play.pokemonshowdown.com/" } },
-        new() { Key = "premid", Name = "PreMiD", Source = "agjnjboanicjcpenljmaaigopkgdnihi", Pages = new[] { "https://www.youtube.com/" } },
-        new() { Key = "proton-pass", Name = "Proton Pass", Source = "ghmbeldphafepmbegfdlkpapadhbakde", Pages = new[] { "https://account.proton.me/", Example }, Checks = new[] { "pass-installed" } },
+        new() { Key = "premid", Name = "PreMiD", Source = "agjnjboanicjcpenljmaaigopkgdnihi", Pages = new[] { "https://www.youtube.com/" }, Known = new KnownError[] {
+            // Rapport d'erreurs de PreMiD vers ses développeurs : Sentry s'arrête si l'adresse n'est pas chrome-extension://. Rien d'autre n'en dépend.
+            new() { Ctx = "popup", Pattern = @"\[Sentry\] You cannot use Sentry\.init\(\) in a browser extension", Why = "envoi des rapports d'erreur de PreMiD à ses développeurs, coupé ; sans effet pour l'utilisateur" } } },
+        new() { Key = "proton-pass", Name = "Proton Pass", Source = "ghmbeldphafepmbegfdlkpapadhbakde", Pages = new[] { "https://account.proton.me/", Example }, Checks = new[] { "pass-installed" }, Known = new KnownError[] {
+            // settings.js : sans compte connecté, la page n'affiche qu'un symbole d'attente au centre (« authorized ? réglages : icône »)
+            new() { Ctx = "options", Pattern = "^page vide$", Why = "réglages de Proton Pass : seulement un symbole d'attente tant qu'aucun compte n'est connecté, identique dans Chrome" } } },
         new() { Key = "proton-vpn", Name = "Proton VPN", Source = "jplgfhpmjnbigmhklmmbgecoobifkmpa", Checks = new[] { "proxy" } },
         new() { Key = "ublock-origin", Name = "uBlock Origin (Opera, complet MV2)", Source = "opera:ublock", Pages = new[] { Example }, Checks = new[] { "block-ads", "ubo-ready" } },
         new() { Key = "ublock-lite", Name = "uBlock Origin Lite", Source = "ddkjiahejlhfcafbddmgiahcphecmpfh", Pages = new[] { Example }, Checks = new[] { "block-ads" } },
@@ -106,6 +110,7 @@ public static partial class SelfTest
         new() { Key = "grammarly", Name = "Grammarly", Source = "kbfnbcaeplbcioakkpcpgfkobkghlhen", Pages = new[] { Example }, Checks = new[] { "grammarly-session" },
                 KnownErrors = new[] { "failed to read a CSRFToken cookie", "Failed to get Iterable client access token 401", "SideEffect getting Iterable client access token failed: bgFirstStart 401", "Manage storage timeout to get" } },
         new() { Key = "adblock-plus-opera", Name = "Adblock Plus (Opera)", Source = "opera:adblock-plus", Pages = new[] { Example }, Checks = new[] { "block-ads-easylist" }, Last = true, TimeoutSec = 300 },
+        new() { Key = BrowserKey, Name = "Le navigateur lui-même", Source = "", TimeoutSec = 420, Last = true },
         // Les 9 extensions de l'utilisateur ensemble, Plume fermé puis relancé avec ses données (SelfTest.Combined.cs)
         CombinedSpec(),
     };
@@ -468,6 +473,7 @@ public static partial class SelfTest
         s.HardwareAcceleration = false;
         s.ForceDarkAllSites = false;
         s.DarkSites = false;
+        if (_spec.Key == BrowserKey) BrowserSettings(s); // le navigateur lui-même (SelfTest.Browser.cs)
         if (_spec.Sources.Length > 0) CombinedSettings(s); // réglages proches de ceux de l'utilisateur (SelfTest.Combined.cs)
         s.Save();
         Step("démarrage");
@@ -507,6 +513,7 @@ public static partial class SelfTest
     static void Finish(string? forcedStatus, bool exit = true)
     {
         if (Interlocked.Exchange(ref _finished, 1) == 1) return;
+        ChromeExtensions.FlushLog();
         try { CollectLog(); } catch (Exception ex) { AddProblem("lecture du journal impossible : " + ex.Message); }
         lock (ResultLock)
         {
@@ -515,6 +522,7 @@ public static partial class SelfTest
             Result["finished"] = forcedStatus != "BLOCAGE";
         }
         Save();
+        ChromeExtensions.FlushLog();
         if (exit) Environment.Exit(0);
     }
 
@@ -523,7 +531,7 @@ public static partial class SelfTest
         Application.Current.Dispatcher.BeginInvoke(new Action(async () =>
         {
             if (_spec.Sources.Length > 0) { await RunCombinedChildAsync(); return; } // ferme Plume lui-même (SelfTest.Combined.cs)
-            try { await RunChildAsync(); }
+            try { if (_spec.Key == BrowserKey) await RunBrowserAsync(); else await RunChildAsync(); }
             catch (Exception ex) { AddProblem("erreur du banc : " + ex); }
             Finish(null);
         }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
@@ -706,6 +714,27 @@ public static partial class SelfTest
             }
             checkResults.Add(await RunCheckAsync(bg, name, check.Js, null));
         }
+        // Onglet privé : le site ne doit voir aucune extension, même par le rattrapage des scripts
+        if (ext.ExternalMatches.Length > 0 && pages.FirstOrDefault(u => ext.ExternalMatches.Select(ChromeExtensions.PatternRegex).Any(r => r != null && Regex.IsMatch(u, r))) is { } known)
+        {
+            Step("onglet privé");
+            var priv = await main.SelfTestNewTab(known, true);
+            await WaitUntil(() => priv.Browser is { IsBrowserInitialized: true } && !priv.IsLoading && priv.RawUrl.StartsWith("http"), 20_000);
+            await Task.Delay(2500);
+            var seen = (await EvalAsync(priv.Browser!, "String(typeof window.__plumeExtX)+'/'+(window.chrome&&chrome.runtime?typeof chrome.runtime.sendMessage:'aucun')", 5000)).Value?.ToString();
+            checkResults.Add(new JsonObject { ["name"] = "onglet-prive", ["ok"] = seen == "undefined/aucun", ["msg"] = "pont/chrome.runtime vus par le site : " + seen });
+            main.ExtClose(priv);
+        }
+        // Site hors des permissions de l'extension : la redirection est suivie (étape par étape), la réponse arrive
+        const string redirecting = "https://github.com/soufeokr/Plume/releases/latest";
+        if (ExtensionHost.SelfTestBackground(ext.Id) is { } asker && !ExtensionPermissions.Of(ext).Allows(redirecting, ExtensionNet.GrantedOf(ext.Id)))
+        {
+            Step("redirection");
+            await EvalAsync(asker, "self.__redir='en cours';fetch('" + redirecting + "').then(function(r){return r.text().then(function(t){self.__redir=r.status+'/'+(t.length>5000)})},function(e){self.__redir='erreur '+e});1", 5000);
+            await Task.Delay(6000);
+            var got = (await EvalAsync(asker, "String(self.__redir)", 5000)).Value?.ToString();
+            checkResults.Add(new JsonObject { ["name"] = "redirection", ["ok"] = got == "200/true", ["msg"] = "réponse après redirection : " + got });
+        }
         if (ext.Background != null)
         {
             Step("veille");
@@ -856,7 +885,7 @@ public static partial class SelfTest
         catch (Exception ex) { lock (errors) errors.Add("exception du banc : " + ex.Message); }
         finally { if (tab != null) { try { if (main.ExtTabs().Count() > 1) main.ExtClose(tab); } catch { } } }
         lock (errors) { rep["errors"] = ToArray(errors); rep["warnings"] = ToArray(warnings); }
-        bool isBlank = rep["blank"]?.GetValue<bool>() ?? true;
+        bool isBlank = (rep["blank"]?.GetValue<bool>() ?? true) && !(Known("options", "page vide") && errors.Count == 0);
         bool ok = rep["loaded"]?.GetValue<bool>() == true && !isBlank && errors.Count == 0;
         rep["status"] = ok ? "OK" : isBlank ? "BLANCHE" : rep["loaded"]?.GetValue<bool>() != true ? "NON CHARGÉE" : "ERREURS";
         if (!ok) AddProblem($"options : {rep["status"]}" + (errors.Count > 0 ? " — " + Trunc(errors[0], 300) : ""));

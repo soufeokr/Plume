@@ -272,6 +272,9 @@ public static partial class ExtensionHost
             var o = LoadJsonObject(file);
             if (o[extId]?.GetValue<string>() is { Length: > 0 } url) { o.Remove(extId); SaveJsonObject(file, o); Engine.OnUi(() => _ = _main?.ExtCreateTab(url, true)); }
             lock (AlarmLock) { Alarms.Remove(extId); SaveAlarms(extId); }
+            Storage.Forget(extId);
+            // Comme Chrome : les données de l'extension (session Proton comprise) partent avec elle
+            foreach (var f in Directory.EnumerateFiles(DataDir, extId + ".*")) { try { File.Delete(f); } catch { } }
             ExtensionMenus.Forget(extId);
         }
         catch { }

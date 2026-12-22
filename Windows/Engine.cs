@@ -397,6 +397,7 @@ public sealed class PlumeRequestHandler : RequestHandler
     {
         if (ShouldBlock != null) return ShouldBlock(url, context, pageUrl);
         if (!App.Settings.AdBlock || !Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
+        if (!Private && DnrTabId != null && AdBlocker.Delegated) return false; // uBlock Origin voit déjà les requêtes de cet onglet
         var pageHost = Uri.TryCreate(pageUrl, UriKind.Absolute, out var page) ? page.Host : null;
         if (AdBlocker.IsWhitelisted(pageHost)) return false;
         return AdBlocker.ShouldBlock(url, uri.Host, pageHost, context);
@@ -413,7 +414,7 @@ public sealed class PlumeResourceHandler : ResourceRequestHandler
     {
         // Ressource redirigée par une extension (webRequest) vers data: ou vers un de ses fichiers : servie ici
         try { if (_owner.DnrTabId != null && WebRequest.Substitute(request) is { } sub) return sub; } catch { }
-        try { if (ExtensionCors.Applies(browser, request)) return new ExtensionCors.Handler(); } catch { }
+        try { if (ExtensionCors.Applies(browser, request)) return new ExtensionCors.Handler(ExtensionHost.OwnerOf(browser)); } catch { }
         return null;
     }
 

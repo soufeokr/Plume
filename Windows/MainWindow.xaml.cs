@@ -209,7 +209,7 @@ public partial class MainWindow : Window
     async Task LoadTab(BrowserTab tab)
     {
         // Listes de filtres prêtes avant la première page (attente courte au démarrage seulement)
-        await Task.WhenAny(AdBlocker.Ready, Task.Delay(3000));
+        if (tab.IsPrivate || !AdBlocker.Delegated) await Task.WhenAny(tab.IsPrivate ? AdBlocker.EnsureLoadedAsync() : AdBlocker.Ready, Task.Delay(tab.IsPrivate ? 3000 : 1500));
         if (!_tabs.Contains(tab)) return; // fermé pendant l'attente
         if (tab.IsInternalView) return;   // page de Plume (Paramètres, Extensions) : pas de moteur
         tab.CreateBrowser();
@@ -222,7 +222,9 @@ public partial class MainWindow : Window
         _active = tab;
         NoteTabSeen(tab);
         ExtensionHost.TabActivated(tab);
-        foreach (var t in _tabs) t.SetActive(t == tab);
+        // Seulement l'onglet quitté et l'onglet choisi : remettre à zéro les minuteurs de tous les autres à chaque changement
+        // les empêchait d'être un jour déchargés, et relançait leur nettoyage de mémoire
+        foreach (var t in _tabs) if (t == tab || t.IsActive) t.SetActive(t == tab);
         AfterSelect(tab);
         UpdateToolbar();
         tab.Header.BringIntoView();
@@ -285,7 +287,10 @@ public partial class MainWindow : Window
     {
         var tab = _active;
         if (tab == null || _panic) return;
-        if (!AddressBar.IsKeyboardFocused) AddressBar.Text = tab.Url;
+        // Toujours la vraie adresse de l'onglet affiché ; seule exception : une saisie en cours dans ce même onglet. (Avant, le
+        // curseur dans la barre suffisait à la figer : elle pouvait montrer l'adresse d'une autre page.)
+        if (AddressBar.Text != tab.Url && (!AddressBar.IsKeyboardFocused || AddressBar.Text == _addressShown || _addressTab != tab)) AddressBar.Text = tab.Url;
+        if (AddressBar.Text == tab.Url) { _addressShown = tab.Url; _addressTab = tab; }
         UpdateStoreButton(tab.Url);
         BackButton.IsEnabled = tab.CanGoBack;
         ForwardButton.IsEnabled = tab.CanGoForward;
@@ -347,6 +352,10 @@ public partial class MainWindow : Window
 
     void AddressBar_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) =>
         AddressFrame.SetResourceReference(Border.BorderBrushProperty, "BgPanel");
+
+    /// <summary>Dernière adresse écrite par Plume dans la barre, et son onglet : un autre texte est une saisie de l'utilisateur.</summary>
+    string _addressShown = "";
+    BrowserTab? _addressTab;
 
     void AddressBar_TextChanged(object sender, TextChangedEventArgs e) =>
         AddressHint.Visibility = AddressBar.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -509,7 +518,7 @@ public partial class MainWindow : Window
         menu.Items.Add(new Separator());
         menu.Items.Add(new MenuItem
         {
-            Header = $"{AdBlocker.Count:N0} filtres actifs", IsEnabled = false,
+            Header = AdBlocker.Delegated && _active?.IsPrivate != true ? "uBlock Origin bloque les pubs (réglages : son icône)" : $"{AdBlocker.Count:N0} filtres actifs", IsEnabled = false,
         });
 
         menu.PlacementTarget = ShieldButton;
@@ -536,6 +545,8 @@ public partial class MainWindow : Window
         App.Settings.DarkSites = !App.Settings.DarkSites;
         App.Settings.Save();
         ApplyAllProfiles();
+        // Le bouton commande aussi l'assombrissement forcé : avant, « désactivé » laissait les pages assombries
+        if (App.Settings.ForceDarkAllSites) ApplyNightMode();
         UpdateDarkButton();
         _settingsWindow?.Refresh();
     }
@@ -559,7 +570,9 @@ public partial class MainWindow : Window
         App.Settings.ForceDarkAllSites = ForceDarkItem.IsChecked;
         if (ForceDarkItem.IsChecked) App.Settings.DarkSites = true;
         App.Settings.Save();
-        ApplyPageScripts();
+        UpdateDarkButton();
+        ApplyAllProfiles();
+        ApplyNightMode();
     }
 
     SettingsWindow? _settingsWindow;

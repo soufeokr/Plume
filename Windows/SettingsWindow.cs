@@ -132,8 +132,7 @@ public class SettingsWindow : Border
         // Fenêtre étroite : la colonne se décale pour ne pas passer sous le menu
         SizeChanged += (_, _) =>
         {
-            column.HorizontalAlignment = HorizontalAlignment.Left;
-            column.Margin = new Thickness(Math.Max((ActualWidth - 790) / 2, 108 + 300 + 40), 0, 0, 0);
+            GxShell.FitColumns(ActualWidth, navCard, column, 0);
             navCard.MaxHeight = Math.Max(200, ActualHeight - 140 - 16);
         };
         BuildNav();
@@ -227,6 +226,9 @@ public class SettingsWindow : Border
     }
 
     /// <summary>Affiche une rubrique (comme un clic dans le menu de gauche) et remonte en haut.</summary>
+    /// <summary>Toutes les rubriques (banc de test).</summary>
+    internal IReadOnlyList<string> PageIds => _pages.Keys.ToList();
+
     public void ShowPage(string id)
     {
         if (!_pages.ContainsKey(id)) return;
@@ -412,19 +414,19 @@ public class SettingsWindow : Border
                 Row("Afficher les traces des onglets utilisés récemment", "Un point marque les cinq derniers onglets consultés.",
                     Switch(s.TabTraces, on => { s.TabTraces = on; s.Save(); })),
                 Row("Mettre les onglets inactifs en attente pour économiser de la mémoire", null,
-                    Switch(s.SuspendTabsAfterMinutes > 0, on => { s.SuspendTabsAfterMinutes = on ? 5 : 0; s.Save(); Refresh(); })),
+                    Switch(s.SuspendTabsAfterMinutes > 0, on => { s.SuspendTabsAfterMinutes = on ? 5 : 0; s.Save(); _main.ReapplyGxSettings(); Refresh(); })),
                 s.SuspendTabsAfterMinutes > 0 ? Inset(Row("Mettre en attente après", null,
                     Combo(new[] { ("1", "1 minute"), ("5", "5 minutes"), ("15", "15 minutes"), ("30", "30 minutes"), ("60", "1 heure") }, s.SuspendTabsAfterMinutes.ToString(),
-                        key => { s.SuspendTabsAfterMinutes = int.Parse(key); s.Save(); }))) : null,
+                        key => { s.SuspendTabsAfterMinutes = int.Parse(key); s.Save(); _main.ReapplyGxSettings(); }))) : null,
                 Row("Suspendre les onglets inactifs pour libérer la mémoire", "Un onglet caché longtemps est vidé de la mémoire ; il se recharge quand tu l'ouvres.",
-                    Switch(s.UnloadTabsAfterMinutes > 0, on => { s.UnloadTabsAfterMinutes = on ? 15 : 0; s.Save(); Refresh(); })),
+                    Switch(s.UnloadTabsAfterMinutes > 0, on => { s.UnloadTabsAfterMinutes = on ? 15 : 0; s.Save(); _main.ReapplyGxSettings(); Refresh(); })),
                 s.UnloadTabsAfterMinutes > 0 ? Inset(Row("Suspendre après", null,
                     Combo(new[] { ("5", "5 minutes"), ("15", "15 minutes"), ("30", "30 minutes"), ("60", "1 heure"), ("240", "4 heures") }, s.UnloadTabsAfterMinutes.ToString(),
-                        key => { s.UnloadTabsAfterMinutes = int.Parse(key); s.Save(); }))) : null,
+                        key => { s.UnloadTabsAfterMinutes = int.Parse(key); s.Save(); _main.ReapplyGxSettings(); }))) : null,
                 Row("Faire défiler les onglets dans l'ordre d'utilisation", "Ctrl+Tab montre les onglets, des derniers vus aux plus anciens.",
                     Switch(s.TabCycler, on => { s.TabCycler = on; s.Save(); })),
                 Row("Demander aux sites leur thème sombre", null,
-                    Switch(s.DarkSites, on => { s.DarkSites = on; s.Save(); _main.ApplyAllProfiles(); _main.UpdateDarkButton(); }))));
+                    Switch(s.DarkSites, on => { s.DarkSites = on; s.Save(); _main.ApplyAllProfiles(); _main.UpdateDarkButton(); _main.ApplyNightMode(); }))));
 
         Section("apparence", "Barre latérale",
             Card(
@@ -483,7 +485,7 @@ public class SettingsWindow : Border
                 ArrowRow("Web modding", null, () => ShowPage("webmodding")),
                 ArrowRow("Panic button", null, () => ShowPage("panic")),
                 BrowserTab.Horizontal ? Row("Afficher la barre latérale", null, Switch(s.ShowSidebar, on => { s.ShowSidebar = on; s.Save(); _main.ApplyTabLayout(); })) : null,
-                Row("Forcer les pages sombres", "Assombrit tous les sites (moteur de Dark Reader, comme Brave).", Switch(s.ForceDarkAllSites, on => { s.ForceDarkAllSites = on; if (on) s.DarkSites = true; s.Save(); _main.ForceDarkItem.IsChecked = on; _main.ApplyPageScripts(); }))));
+                Row("Forcer les pages sombres", "Assombrit tous les sites (moteur de Dark Reader, comme Brave).", Switch(s.ForceDarkAllSites, on => { s.ForceDarkAllSites = on; if (on) s.DarkSites = true; s.Save(); _main.ForceDarkItem.IsChecked = on; _main.ApplyAllProfiles(); _main.UpdateDarkButton(); _main.ApplyNightMode(); }))));
 
         SubPage("fonctionnalites", "sons", "Sons du navigateur", () =>
         {
@@ -576,7 +578,7 @@ public class SettingsWindow : Border
         // ═════════ CONFIDENTIALITÉ ET SÉCURITÉ (opera://settings/privacy) ═════════
         Section("confidentialite", "Protection de confidentialité",
             Card(
-                Row("Bloquer les publicités et surfer sur le Web jusqu'à trois fois plus vite", $"{AdBlocker.Count:N0} filtres (EasyList, EasyPrivacy, Liste FR), y compris les pubs YouTube.",
+                Row("Bloquer les publicités et surfer sur le Web jusqu'à trois fois plus vite", AdBlocker.Delegated ? "uBlock Origin s'en charge dans les onglets ; Plume bloque dans les onglets privés et les panneaux, et les pubs YouTube." : $"{AdBlocker.Count:N0} filtres (EasyList, EasyPrivacy, Liste FR), y compris les pubs YouTube.",
                     Switch(s.AdBlock, async on => { s.AdBlock = on; s.Save(); _main.ApplyAllProfiles(); _main.UpdateToolbar(); await _main.RefreshYouTubeAdBlock(); })),
                 Row("Bloquer les traqueurs", "Retire les paramètres de pistage des liens et demande aux sites de ne pas te suivre (GPC).",
                     Switch(s.StripTrackingParams && s.GlobalPrivacyControl, on => { s.StripTrackingParams = on; s.GlobalPrivacyControl = on; s.Save(); }))));

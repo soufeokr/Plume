@@ -56,6 +56,7 @@ public partial class BrowserTab
     public int? MainWorldContext(string devId) =>
         _mainContexts.TryGetValue(devId, out var c) ? c : null;
 
+    readonly ConcurrentDictionary<int, byte> _nightContexts = new();    // contextes du mode sombre forcé (NightMode)
     readonly ConcurrentDictionary<string, int> _mainContexts = new();   // cadre DevTools → contexte du monde de la page
 
     FrameInfo Info(DevFrame f) => new(FrameIdOfDev(f.DevId), f.ParentDevId == null ? -1 : FrameIdOfDev(f.ParentDevId), f.Url, f.LoaderId);
@@ -124,6 +125,7 @@ public partial class BrowserTab
                 _devFrameIds.TryRemove(f.Id, out var _d1);
                 if (main)
                 {
+                    if (_autoDark) Engine.OnUi(() => _ = SetAutoDarkAsync(false));
                     // Nouvelle page : les sous-cadres de l'ancienne disparaissent
                     foreach (var (k, v) in _frames) if (v.ParentDevId != null && k != f.Id) _frames.TryRemove(k, out var _d2);
                     _devFrameIds.Clear();
@@ -141,6 +143,7 @@ public partial class BrowserTab
             {
                 var c = e.Context;
                 if (c == null) return;
+                if (c.Name == NightMode.World) _nightContexts[c.Id] = 1;
                 string? frameId = null;
                 if (c.AuxData is JsonElement aux && aux.ValueKind == JsonValueKind.Object && aux.TryGetProperty("frameId", out var fid) && fid.ValueKind == JsonValueKind.String)
                     frameId = fid.GetString();
@@ -156,9 +159,10 @@ public partial class BrowserTab
             client.Runtime.ExecutionContextDestroyed += (_, e) =>
             {
                 _contextFrames.TryRemove(e.ExecutionContextId, out var _gone);
+                _nightContexts.TryRemove(e.ExecutionContextId, out var _night);
                 foreach (var (k, v) in _mainContexts) if (v == e.ExecutionContextId) _mainContexts.TryRemove(k, out var _d6);
             };
-            client.Runtime.ExecutionContextsCleared += (_, _) => { _contextFrames.Clear(); _mainContexts.Clear(); };
+            client.Runtime.ExecutionContextsCleared += (_, _) => { _contextFrames.Clear(); _mainContexts.Clear(); _nightContexts.Clear(); };
             // Navigation dans le document (history.pushState, #fragment) : nouvelle adresse du cadre
             client.Page.NavigatedWithinDocument += (_, e) =>
             {
@@ -180,12 +184,15 @@ public partial class BrowserTab
     {
         // Un seul contrôle à la fois par cadre (plusieurs contextes créés de suite pour un même document)
         static readonly ConcurrentDictionary<string, byte> Busy = new();
+        readonly bool _private;
+        public PageScriptsHandler(bool isPrivate) => _private = isPrivate;
 
         public void OnContextCreated(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame)
         {
             try
             {
-                if (frame == null || !frame.IsValid) return;
+                // Onglet privé : aucune extension, même par ce rattrapage
+                if (_private || frame == null || !frame.IsValid) return;
                 var scripts = ChromeExtensions.FallbackScripts(frame.Url ?? "", frame.IsMain);
                 if (scripts.Count == 0) return;
                 var key = frame.Identifier;

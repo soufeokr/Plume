@@ -122,6 +122,7 @@ public partial class App : Application
     {
         Engine.Shutdown();
         base.OnExit(e);
+        ChromeExtensions.FlushLog();
     }
 
     static readonly List<DateTime> _errors = new();
@@ -132,6 +133,7 @@ public partial class App : Application
         var text = ex?.ToString() ?? "Erreur inconnue";
         var log = Path.Combine(Settings.Folder, "crash.txt");
         try { Directory.CreateDirectory(Settings.Folder); File.WriteAllText(log, text); } catch { }
+        ChromeExtensions.FlushLog();
         if (SelfTestMode) { SelfTest.NoteCrash(text); return; }
         try { Clipboard.SetText(text); } catch { }
         if (_showing) return; // une seule fenêtre d'erreur à la fois

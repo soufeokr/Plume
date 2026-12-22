@@ -511,6 +511,8 @@ public partial class BrowserTab
     {
         if (_active && !active) LastActive = DateTime.UtcNow;
         _active = active;
+        // Plantage de la page pendant qu'elle était cachée : rechargée maintenant
+        if (active && _crashed) { _crashed = false; try { Browser?.Reload(); } catch { } }
         ApplyBackgroundMode();
         UpdateHeader();
         if (_traceDot != null) UpdateTrace();
@@ -544,6 +546,9 @@ public partial class BrowserTab
             _unloadTimer.Start();
         }
     }
+
+    /// <summary>Un réglage de veille a changé : les minuteurs d'un onglet déjà caché repartent avec.</summary>
+    public void RearmTimers() { if (!_active && IsReady) SetActive(false); }
 
     /// <summary>Crée le moteur web de l'onglet s'il n'existe pas encore, puis charge l'adresse en attente.</summary>
     public Task EnsureLoadedAsync() => _loadTask ??= LoadAsync();
@@ -583,6 +588,10 @@ public partial class BrowserTab
         _loadTask = null;
         _netLimited = false;
         _perfEnabled = false; // le prochain moteur de l'onglet devra réactiver ses mesures
+        _crashed = false;
+        _docScripts.Clear();
+        _docClient = null;
+        _nightContexts.Clear();
         _youTubeScriptId = null;
         _upgradedFrom = _upgradedTo = null;
         _playing = false;
@@ -598,46 +607,69 @@ public partial class BrowserTab
     }
 
     int _blockedPending, _blockedPosted;
-    // Identifiants des scripts de la fenêtre installés dans cet onglet. La liste est remplacée (jamais vidée) à chaque
-    // installation : un identifiant qui arrive pour une liste déjà remplacée est un script périmé, retiré aussitôt.
-    List<string> _extraScriptIds = new();
-    readonly object _scriptIdsGate = new();
-
-    /// <summary>Ajoute l'identifiant à la liste quand le moteur répond, même tard ; retire le script si la liste a été remplacée entre-temps.</summary>
-    Task KeepScriptId(DevToolsClient client, Task<string?> added, List<string> owner) =>
-        added.ContinueWith(t =>
-        {
-            if (!t.IsCompletedSuccessfully || t.Result is not { } id) return;
-            bool stale;
-            lock (_scriptIdsGate)
-            {
-                stale = !ReferenceEquals(_extraScriptIds, owner);
-                if (!stale) owner.Add(id);
-            }
-            if (stale) _ = Engine.RemoveDocumentScriptAsync(client, id);
-        }, TaskScheduler.Default);
+    // Scripts installés dans cet onglet : (monde, source) → identifiant du moteur (null : demande en cours)
+    readonly Dictionary<(string World, string Source), string?> _docScripts = new();
+    DevToolsClient? _docClient;
+    bool _syncing, _syncAgain;
 
     /// <summary>
-    /// Les scripts de la fenêtre ont changé (extension installée, activée ou coupée ; Video Popout) :
-    /// ils sont remplacés pour les prochaines pages de cet onglet.
+    /// Les scripts de la fenêtre ont changé (extension installée, activée ou coupée ; mode sombre ; Video Popout) : ils sont
+    /// mis à jour pour les prochaines pages de cet onglet. Au démarrage, plusieurs extensions le demandent presque en même
+    /// temps : une seule mise à jour à la fois, la suivante part après. Avant, chacune retirait les scripts des autres et
+    /// l'onglet pouvait se retrouver sans aucun script (ni extensions, ni mode sombre).
     /// </summary>
     public async Task RefreshExtraScriptsAsync()
     {
-        var client = DevTools();
-        if (client == null || ExtraScripts == null) return;
-        await EnsurePageEnabled(client);
-        // Nouvelle liste d'abord : un identifiant en retard de l'installation précédente sera retiré par KeepScriptId
-        var ids = new List<string>();
-        string[] old;
-        lock (_scriptIdsGate) { old = _extraScriptIds.ToArray(); _extraScriptIds = ids; }
-        foreach (var id in old) await Engine.RemoveDocumentScriptAsync(client, id);
-        var added = new List<Task<string?>>();
-        foreach (var script in ExtraScripts(this)) added.Add(Engine.AddDocumentScriptAsync(client, script));
-        added.AddRange(IsolatedSetup(client));
-        try { await Task.WhenAll(added.Select(t => KeepScriptId(client, t, ids))); } catch { }
-        int count;
-        lock (_scriptIdsGate) count = ids.Count;
-        ChromeExtensions.Log($"Onglet {ExtId} : {count} scripts de page installés");
+        _syncAgain = true;
+        // Onglet en préparation : PrepareAsync reprendra la demande
+        if (_syncing || !_prepared || Browser?.IsBrowserInitialized != true) return;
+        _syncing = true;
+        try
+        {
+            while (_syncAgain)
+            {
+                _syncAgain = false;
+                var client = DevTools();
+                if (client == null) return;
+                await EnsurePageEnabled(client);
+                await Task.WhenAny(SyncScriptsAsync(client), Task.Delay(5000));
+            }
+        }
+        catch (Exception ex) { ChromeExtensions.Log($"Onglet {ExtId} : mise à jour des scripts de page : {ex.Message}"); }
+        finally { _syncing = false; }
+    }
+
+    /// <summary>Installe les scripts qui manquent, puis retire ceux qui ne servent plus ; les autres ne bougent pas (fil de l'interface).</summary>
+    async Task SyncScriptsAsync(DevToolsClient client)
+    {
+        if (!ReferenceEquals(_docClient, client)) { _docClient = client; _docScripts.Clear(); }
+        var wanted = new List<(string World, string Source)>();
+        if (ExtraScripts != null) foreach (var s in ExtraScripts(this)) wanted.Add(("", s));
+        wanted.AddRange(IsolatedSetup(client));
+        var keep = wanted.ToHashSet();
+        var adding = new List<Task>();
+        foreach (var key in wanted)
+        {
+            if (_docScripts.ContainsKey(key)) continue;
+            _docScripts[key] = null;
+            adding.Add(AddScriptAsync(client, key));
+        }
+        var stale = _docScripts.Where(kv => kv.Value != null && !keep.Contains(kv.Key)).ToList();
+        if (adding.Count > 0) await Task.WhenAll(adding);
+        foreach (var (key, id) in stale)
+        {
+            _docScripts.Remove(key);
+            _ = Engine.RemoveDocumentScriptAsync(client, id!);
+        }
+        if (adding.Count > 0 || stale.Count > 0) ChromeExtensions.Log($"Onglet {ExtId} : {_docScripts.Count} scripts de page ({adding.Count} ajoutés, {stale.Count} retirés)");
+    }
+
+    async Task AddScriptAsync(DevToolsClient client, (string World, string Source) key)
+    {
+        var id = await Engine.AddDocumentScriptAsync(client, key.Source, key.World == "" ? null : key.World);
+        if (!ReferenceEquals(_docClient, client)) return;
+        // Refusé : oublié, il sera redemandé à la prochaine mise à jour
+        if (id == null) _docScripts.Remove(key); else _docScripts[key] = id;
     }
 
     // ───────── Monde isolé des extensions ─────────
@@ -660,9 +692,15 @@ public partial class BrowserTab
         return Engine.EnablePageAsync(client);
     }
 
-    List<Task<string?>> IsolatedSetup(DevToolsClient client)
+    /// <summary>Liaisons des mondes isolés (créées tout de suite), et leurs scripts à installer.</summary>
+    List<(string World, string Source)> IsolatedSetup(DevToolsClient client)
     {
-        var tasks = new List<Task<string?>>();
+        var scripts = new List<(string World, string Source)>();
+        void Bind(string binding, string world)
+        {
+            if (_isoBindings.Add(binding))
+                _ = Ignore(Engine.DevToolsCall(client, "Runtime.addBinding", new Dictionary<string, object> { ["name"] = binding, ["executionContextName"] = world }));
+        }
         try
         {
             if (!ReferenceEquals(_isoClient, client))
@@ -675,17 +713,38 @@ public partial class BrowserTab
                 client.Runtime.ExecutionContextsCleared += (_, _) => Engine.OnUi(() => ExtensionHost.ContextsCleared(this));
                 // Cadres et contextes (webNavigation, sender.frameId, scripting par cadre)
                 ExtensionHost.AttachDevTools(this, client);
-                tasks.Add(Ignore(Engine.DevToolsCall(client, "Runtime.enable", null)));
+                _ = Ignore(Engine.DevToolsCall(client, "Runtime.enable", null));
             }
-            foreach (var (binding, world) in IsolatedBindings?.Invoke() ?? new())
-                if (_isoBindings.Add(binding))
-                    tasks.Add(Ignore(Engine.DevToolsCall(client, "Runtime.addBinding",
-                        new Dictionary<string, object> { ["name"] = binding, ["executionContextName"] = world })));
-            foreach (var (world, source) in IsolatedScripts?.Invoke() ?? new())
-                tasks.Add(Engine.AddDocumentScriptAsync(client, source, world));
+            // Mode sombre forcé (comme le Night Mode de Brave), dans son propre monde
+            if (NightMode.Script() is { Length: > 0 } night) { Bind(NightMode.Binding, NightMode.World); scripts.Add((NightMode.World, night)); }
+            // Onglet privé : pas d'extension (comme Chrome sans l'autorisation « navigation privée »)
+            if (!IsPrivate)
+            {
+                foreach (var (binding, world) in IsolatedBindings?.Invoke() ?? new()) Bind(binding, world);
+                scripts.AddRange(IsolatedScripts?.Invoke() ?? new());
+            }
         }
         catch (Exception ex) { ChromeExtensions.Log("Monde isolé : " + ex.Message); }
-        return tasks;
+        return scripts;
+    }
+
+    bool _autoDark;
+
+    /// <summary>Assombrissement par le moteur lui-même, pour les sites qui interdisent d'ajouter des styles (CSP stricte) ; levé à la page suivante.</summary>
+    public async Task SetAutoDarkAsync(bool on)
+    {
+        if (_autoDark == on) return;
+        _autoDark = on;
+        (await DevToolsAsync("Emulation.setAutoDarkModeOverride", on ? new() { ["enabled"] = true } : new()))?.Dispose();
+    }
+
+    /// <summary>Mode sombre forcé allumé ou éteint sur place, dans la page et ses cadres ; false si la page doit être rechargée.</summary>
+    public async Task<bool> SetNightAsync(bool on)
+    {
+        var contexts = _nightContexts.Keys.ToList();
+        if (contexts.Count == 0) return !on || Browser == null || IsInternalPage;
+        foreach (var c in contexts) (await EvaluateInContextAsync(c, $"globalThis.__plumeNightSet&&__plumeNightSet({(on ? "true" : "false")})"))?.Dispose();
+        return true;
     }
 
     static async Task<string?> Ignore(Task t) { try { await t; } catch { } return null; }
@@ -738,7 +797,7 @@ public partial class BrowserTab
             Blocked = OnBlocked,
             DnrTabId = ExtId,
             Private = IsPrivate,
-            Crashed = () => Engine.OnUi(() => { IsLoading = false; UpdateIcon(); Changed?.Invoke(this); }),
+            Crashed = () => Engine.OnUi(() => OnPageCrashed(b)),
         };
         b.RequestHandler = requests;
         // Extensions : chrome.webNavigation (onCommitted, onCompleted…)
@@ -776,7 +835,7 @@ public partial class BrowserTab
         // Pont des extensions (scripts de page → arrière-plan, stockage, messages)
         b.JavascriptMessageReceived += (_, e) => ExtensionHost.Receive(b, e.Frame, e.Message, this);
         // Filet de sécurité : scripts du monde de la page relancés si un document leur a échappé (voir BrowserTab.Frames.cs)
-        b.RenderProcessMessageHandler = new PageScriptsHandler();
+        b.RenderProcessMessageHandler = new PageScriptsHandler(IsPrivate);
         // Nouvelle page dans le cadre principal : les ports de l'ancienne (site autorisé, page d'extension) se ferment
         b.FrameLoadStart += (_, e) => { if (e.Frame.IsMain) Engine.OnUi(() => ExtensionHost.PageNavigated(this)); };
         b.LoadingStateChanged += (_, e) => Engine.OnUi(() =>
@@ -795,8 +854,11 @@ public partial class BrowserTab
             Engine.OnUi(() =>
             {
                 _ = ApplyCosmeticAsync(b);
-                _ = ExtensionHost.ProbeExternalAsync(b, loadedUrl);
-                _ = ExtensionHost.EnsureExternalAsync(b, loadedUrl);
+                if (!IsPrivate)
+                {
+                    _ = ExtensionHost.ProbeExternalAsync(b, loadedUrl);
+                    _ = ExtensionHost.EnsureExternalAsync(b, loadedUrl);
+                }
                 ApplyDefaultZoom();
                 PageReady?.Invoke(this);
             });
@@ -836,12 +898,8 @@ public partial class BrowserTab
             Task<string?>? youTube = null;
             if (YouTubeAdBlock.Script() is { Length: > 0 } yt) pending.Add(youTube = Engine.AddDocumentScriptAsync(client, yt));
             if (App.Settings.GlobalPrivacyControl) pending.Add(Engine.AddDocumentScriptAsync(client, Privacy.GpcScript));
-            // Les identifiants sont gardés même s'ils arrivent après le délai ci-dessous (un Refresh doit pouvoir les retirer)
-            var ids = new List<string>();
-            lock (_scriptIdsGate) _extraScriptIds = ids;
-            if (ExtraScripts != null)
-                foreach (var script in ExtraScripts(this)) { var t = Engine.AddDocumentScriptAsync(client, script); _ = KeepScriptId(client, t, ids); pending.Add(t); }
-            foreach (var t in IsolatedSetup(client)) { _ = KeepScriptId(client, t, ids); pending.Add(t); }
+            _syncAgain = false;
+            pending.Add(SyncScriptsAsync(client));
             // Thème sombre demandé aux sites (prefers-color-scheme)
             pending.Add(DevToolsAsync("Emulation.setEmulatedMedia", new()
             {
@@ -868,9 +926,38 @@ public partial class BrowserTab
             _plumeNavigating = IsInternalUrl(url);
             b.LoadUrl(url);
         }
+        // Extension activée pendant la préparation : ses scripts, pour la page suivante
+        if (_syncAgain) _ = RefreshExtraScriptsAsync();
     }
 
     string? _startUrl;
+
+    bool _crashed;
+    readonly List<DateTime> _crashTimes = new();
+
+    /// <summary>
+    /// Le processus de la page s'est arrêté (plantage, mémoire épuisée) : la dernière image restait affichée et la page
+    /// semblait figée pour toujours. Elle est rechargée tout de suite, ou au retour sur l'onglet s'il est caché. Une page qui
+    /// plante trois fois en une minute n'est plus rechargée seule.
+    /// </summary>
+    void OnPageCrashed(ChromiumWebBrowser page)
+    {
+        if (Browser != page || page.IsDisposed) return;
+        IsLoading = false;
+        UpdateIcon();
+        var now = DateTime.UtcNow;
+        _crashTimes.RemoveAll(t => now - t > TimeSpan.FromMinutes(1));
+        _crashTimes.Add(now);
+        bool retry = _crashTimes.Count < 3;
+        ChromeExtensions.Log($"Onglet {ExtId} : processus de la page arrêté ({_pageHost ?? "page interne"}, {(_active ? "affiché" : "caché")}){(retry ? " → rechargée" : ", trop de plantages : pas rechargée")}");
+        if (!retry) PageCrashed?.Invoke(this);
+        else if (_active) { try { page.Reload(); } catch { } }
+        else _crashed = true;
+        Changed?.Invoke(this);
+    }
+
+    /// <summary>Une page plante en boucle (la fenêtre prévient).</summary>
+    public static event Action<BrowserTab>? PageCrashed;
 
     /// <summary>
     /// Filet de sécurité : l'adresse demandée avant que le moteur soit prêt doit finir par s'ouvrir. Si la page
@@ -903,8 +990,10 @@ public partial class BrowserTab
         ["features"] = new object[] { new Dictionary<string, object> { ["name"] = "prefers-color-scheme", ["value"] = App.Settings.DarkSites ? "dark" : "light" } },
     });
 
-    void OnPopup(string url, bool background, bool gesture)
+    async void OnPopup(string url, bool background, bool gesture)
     {
+        // Filtres rendus à la mémoire : rechargés avant de décider
+        if (gesture && App.Settings.AdBlock) await Task.WhenAny(AdBlocker.EnsureLoadedAsync(), Task.Delay(3000));
         // Pop-up ouverte par un script sans clic de l'utilisateur, ou vers une régie publicitaire : bloquée
         if (!gesture || (App.Settings.AdBlock && !AdBlocker.IsWhitelisted(_pageHost) && AdBlocker.ShouldBlockPopup(url, _pageHost)))
         {
@@ -1120,8 +1209,10 @@ public partial class BrowserTab
     /// Appareils du réseau local (box, imprimante, NAS…) qui n'ont presque jamais de HTTPS : laissés en HTTP.
     /// Une adresse IP publique, elle, passe en HTTPS comme un nom de domaine.
     /// </summary>
-    static bool IsLocalHost(string host)
+    internal static bool IsLocalHost(string host)
     {
+        host = host.TrimEnd('.');
+        if (host == "0.0.0.0" || host == "[::]") return true;
         if (host == "localhost" || host.EndsWith(".localhost") || host.EndsWith(".local") ||
             host.EndsWith(".test") || host.EndsWith(".lan") || host.EndsWith(".home.arpa")) return true;
         if (!System.Net.IPAddress.TryParse(host.Trim('[', ']'), out var ip)) return !host.Contains('.');

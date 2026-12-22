@@ -9,6 +9,7 @@
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Plume</AssemblyName>
     <RootNamespace>Plume</RootNamespace>
@@ -35,6 +36,7 @@
     <EmbeddedResource Include="blocklist-base.txt" LogicalName="Plume.blocklist-base.txt" />
     <EmbeddedResource Include="youtube-adblock.js" LogicalName="Plume.youtube-adblock.js" />
     <EmbeddedResource Include="darkreader.js" LogicalName="Plume.darkreader.js" />
+    <EmbeddedResource Include="darkreader-fixes.config" LogicalName="Plume.darkreader-fixes.config" />
   </ItemGroup>
 
   <ItemGroup>

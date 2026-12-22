@@ -468,7 +468,7 @@ public static class ExtensionNet
     static IEnumerable<string> RequiredOrigins(ChromeExtension ext) =>
         ManifestStrings(ext, "permissions").Where(IsOrigin).Concat(ManifestStrings(ext, "host_permissions")).Concat(ext.Scripts.SelectMany(s => s.Matches));
 
-    static HashSet<string> GrantedOf(string extId)
+    internal static HashSet<string> GrantedOf(string extId)
     {
         lock (Gate) return Granted.TryGetValue(extId, out var s) ? new HashSet<string>(s) : new HashSet<string>();
     }

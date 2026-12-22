@@ -167,7 +167,13 @@ public static class Updater
         }
         finally { second?.Dispose(); }
 
-        if (update.Sha256 != "")
+        // Empreinte publiée par GitHub : obligatoire (un paquet sans empreinte vérifiable n'est jamais installé)
+        if (update.Sha256 == "")
+        {
+            File.Delete(zip);
+            throw new InvalidOperationException("GitHub n'a pas donné l'empreinte de cette version : mise à jour annulée par sécurité. Réessaie plus tard.");
+        }
+        else
         {
             string actual;
             await using (var file = File.OpenRead(zip)) actual = Convert.ToHexString(await SHA256.HashDataAsync(file, ct));

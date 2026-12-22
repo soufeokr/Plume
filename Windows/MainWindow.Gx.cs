@@ -235,6 +235,7 @@ public partial class MainWindow
         foreach (var tab in _tabs)
         {
             tab.ApplyBackgroundMode();
+            tab.RearmTimers();
             _ = tab.ApplyNetworkLimitAsync();
         }
         _gx?.Reconfigure();

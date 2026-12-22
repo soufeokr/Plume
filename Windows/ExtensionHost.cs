@@ -229,7 +229,25 @@ public static partial class ExtensionHost
         public void Send(object payload)
         {
             var json = JsonSerializer.Serialize(payload);
-            var script = $"window.__pxd_{DispatchName}&&window.__pxd_{DispatchName}({JsonSerializer.Serialize(json)})";
+            SendScript(json, ScriptFor(json));
+        }
+
+        static string ScriptFor(string json) => $"window.__pxd_{DispatchName}&&window.__pxd_{DispatchName}({JsonSerializer.Serialize(json)})";
+
+        /// <summary>Gros message : écrit hors du fil de l'interface, envoyé depuis lui (les vues du moteur n'acceptent que lui).</summary>
+        public void SendLarge(Func<object> payload) => _ = Task.Run(() =>
+        {
+            try
+            {
+                var json = JsonSerializer.Serialize(payload());
+                var script = ScriptFor(json);
+                Engine.OnUi(() => SendScript(json, script));
+            }
+            catch (Exception ex) { ChromeExtensions.Log("Réponse à une extension : " + ex.Message); }
+        });
+
+        void SendScript(string json, string script)
+        {
             // Arrière-plan en cours de réveil : le message attend qu'il soit chargé (ExtensionHost.Sleep)
             if (Hold(this, json, script)) return;
             // Script de contenu dans son monde isolé : on lui répond dans ce monde-là, jamais dans la page
@@ -292,6 +310,7 @@ public static partial class ExtensionHost
         _layer = layer;
         ChromeExtensions.Changed += () => Engine.OnUi(RestartBackgrounds);
         // Règles réseau (declarativeNetRequest) : chargées avant que les arrière-plans ne démarrent
+        Storage.Preload(ChromeExtensions.Installed.Where(e => e.Enabled).Select(e => e.Id));
         DeclarativeNetRequest.Start();
         // Réglages des extensions (proxy, WebRTC…) réappliqués au moteur, avant que les arrière-plans ne démarrent
         ExtensionNet.Start();
@@ -592,6 +611,11 @@ public static partial class ExtensionHost
     }
 
     /// <summary>Navigateur appartenant à une extension (arrière-plan, popup, hors écran) ?</summary>
+    /// <summary>L'extension à qui appartient ce navigateur caché ou cette popup (null : onglet ordinaire).</summary>
+    public static ChromeExtension? OwnerOf(IBrowser? browser) => browser != null && PageBrowsers.TryGetValue(browser.Identifier, out var o) ? o.Ext : null;
+
+    internal static Task<List<string>> SelfTestStorageAsync() => Storage.SelfTestAsync();
+
     public static bool IsExtensionBrowser(IBrowser? browser) => browser != null && PageBrowsers.ContainsKey(browser.Identifier);
 
     // ───────── Fenêtre d'action (popup) et options ─────────
@@ -668,8 +692,21 @@ public static partial class ExtensionHost
 
     /// <summary>Message d'une page (onglet, arrière-plan, popup). Appelé sur le fil du moteur.</summary>
     /// <summary>Journal détaillé des appels d'extension : actif si le fichier Plume\\ext-trace.txt existe.</summary>
-    internal static readonly bool TraceOn = File.Exists(Path.Combine(Settings.Folder, "ext-trace.txt")) &&
-        File.ReadAllText(Path.Combine(Settings.Folder, "ext-trace.txt")).Contains("on", StringComparison.OrdinalIgnoreCase);
+    internal static readonly bool TraceOn = ReadTraceFlag();
+
+    /// <summary>Diagnostic ponctuel : une trace oubliée se coupe seule au bout de deux jours (elle note les adresses visitées et ralentit).</summary>
+    static bool ReadTraceFlag()
+    {
+        try
+        {
+            var file = Path.Combine(Settings.Folder, "ext-trace.txt");
+            if (!File.Exists(file) || !File.ReadAllText(file).Contains("on", StringComparison.OrdinalIgnoreCase)) return false;
+            if (DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < TimeSpan.FromDays(2)) return true;
+            File.Delete(file);
+        }
+        catch { }
+        return false;
+    }
     /// <summary>Forme d'un message (clés et type), sans son contenu : trace seulement.</summary>
     static string MsgShape(JsonElement m)
     {
@@ -736,6 +773,7 @@ public static partial class ExtensionHost
 
     static void ReceiveExternal(ChromiumWebBrowser source, IFrame? frame, string text, BrowserTab tab)
     {
+        if (tab.IsPrivate) return; // une page d'un onglet privé ne parle à aucune extension
         var (frameUrl, isMainFrame) = FrameUrlOf(source, frame);
         Engine.OnUi(() =>
         {
@@ -810,6 +848,7 @@ public static partial class ExtensionHost
     /// <summary>Un script de contenu parle par la liaison secrète de son monde isolé (fil du moteur).</summary>
     public static void ReceiveIsolated(BrowserTab tab, string bindingName, string payload, int contextId)
     {
+        if (bindingName == NightMode.Binding) { System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => _ = NightMode.ServeAsync(tab, payload ?? "", contextId)); return; } // jamais depuis le rappel du moteur : il ignorerait la réponse
         if (string.IsNullOrEmpty(payload) || !payload.Contains(Token)) return;
         Engine.OnUi(() =>
         {
@@ -1072,7 +1111,7 @@ public static partial class ExtensionHost
                 Ok(ExtensionFrames.Frames(wt, wf ?? (wd == null ? 0 : null), wd, false));
                 break;
             }
-            case "storage.get": Ok(Storage.Get(extId, Arg(0).GetString() ?? "local", Arg(1))); break;
+            case "storage.get": Storage.Reply(me, cb, extId, Arg(0).GetString() ?? "local", Arg(1)); break;
             case "storage.set": Ok(null); Storage.Set(extId, Arg(0).GetString() ?? "local", Arg(1)); break;
             case "storage.remove": Ok(null); Storage.Remove(extId, Arg(0).GetString() ?? "local", Arg(1)); break;
             case "storage.clear": Ok(null); Storage.Clear(extId, Arg(0).GetString() ?? "local"); break;
@@ -1362,6 +1401,7 @@ public static partial class ExtensionHost
     /// <summary>Onglet créé : tabs.onCreated, et webNavigation.onCreatedNavigationTarget s'il a été ouvert par une page.</summary>
     public static void TabCreated(BrowserTab tab, BrowserTab? opener, string? url)
     {
+        if (tab.IsPrivate) return; // jamais montré aux extensions, comme Chrome sans l'autorisation « navigation privée »
         foreach (var (id, b) in Listening("tabs.onCreated")) Fire(id, "tabs.onCreated", new object[] { TabInfo(tab) }, b);
         if (opener != null && url != null) ExtensionFrames.CreatedNavigationTarget(opener.ExtId, tab.ExtId, url);
     }
@@ -1693,7 +1733,7 @@ public static partial class ExtensionHost
 
     public static void TabUpdated(BrowserTab tab, bool complete)
     {
-        if (Backgrounds.Count == 0 && !AnyAsleep) return;
+        if (tab.IsPrivate || (Backgrounds.Count == 0 && !AnyAsleep)) return;
         var info = TabInfo(tab);
         foreach (var (id, b) in Listening("tabs.onUpdated"))
             Fire(id, "tabs.onUpdated", new object[] { tab.ExtId, new { status = complete ? "complete" : "loading", url = tab.Url }, info }, b);
@@ -1702,6 +1742,7 @@ public static partial class ExtensionHost
     public static void TabActivated(BrowserTab tab)
     {
         ActionChanged?.Invoke(); // badge propre à l'onglet
+        if (tab.IsPrivate) return;
         foreach (var (id, b) in Listening("tabs.onActivated")) Fire(id, "tabs.onActivated", new object[] { new { tabId = tab.ExtId, windowId = 1 } }, b);
     }
 
@@ -1713,7 +1754,7 @@ public static partial class ExtensionHost
         foreach (var st in ActionState.Values) foreach (var k in st.Keys.Where(k => k.EndsWith("@" + tab.ExtId, StringComparison.Ordinal)).ToList()) st.Remove(k);
         ExtensionFrames.TabClosed(tab.ExtId);
         foreach (var capKey in Captures.Where(cap => cap.Value.Tab == tab).Select(cap => cap.Key).ToList()) Captures.Remove(capKey);
-        foreach (var (id, b) in Listening("tabs.onRemoved")) Fire(id, "tabs.onRemoved", new object[] { tab.ExtId, new { windowId = 1, isWindowClosing = false } }, b);
+        if (!tab.IsPrivate) foreach (var (id, b) in Listening("tabs.onRemoved")) Fire(id, "tabs.onRemoved", new object[] { tab.ExtId, new { windowId = 1, isWindowClosing = false } }, b);
         TabGone(tab);
     }
 
@@ -1868,210 +1909,5 @@ public static partial class ExtensionHost
         var browser = c.Tab.Browser;
         if (browser != null && browser.IsBrowserInitialized)
             Engine.Run(browser, "(function(S){if(S&&S.stop)S.stop();})(window[" + J(CaptureName) + "])");
-    }
-
-    // ───────── chrome.storage : un fichier JSON par extension ─────────
-
-    static class Storage
-    {
-        static readonly Dictionary<string, JsonObject> Cache = new();
-        static readonly Dictionary<string, JsonObject> Session = new();
-        static string FileOf(string ext) => Path.Combine(Settings.Folder, "extdata", ext + ".json");
-
-        static JsonObject Area(string ext, string area)
-        {
-            if (area == "session")
-            {
-                if (!Session.TryGetValue(ext, out var s)) Session[ext] = s = new JsonObject();
-                return s;
-            }
-            if (!Cache.TryGetValue(ext, out var root))
-            {
-                root = new JsonObject();
-                try { if (File.Exists(FileOf(ext)) && JsonNode.Parse(File.ReadAllText(FileOf(ext))) is JsonObject o) root = o; } catch { }
-                Cache[ext] = root;
-            }
-            var key = area == "sync" ? "sync" : "local";
-            if (root[key] is not JsonObject a) root[key] = a = new JsonObject();
-            return a;
-        }
-
-        static readonly HashSet<string> Dirty = new();
-        static System.Windows.Threading.DispatcherTimer? _saveTimer;
-        static readonly object WriteLock = new();
-
-        /// <summary>
-        /// Écriture regroupée : au plus une fois par seconde et par extension, le fichier écrit hors du fil de l'interface
-        /// (uBlock Origin range plusieurs Mo de listes compilées dans storage.local, en plusieurs fois).
-        /// </summary>
-        static void Save(string ext)
-        {
-            Dirty.Add(ext);
-            if (_saveTimer == null)
-            {
-                _saveTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-                _saveTimer.Tick += (_, _) => { _saveTimer!.Stop(); Flush(); };
-                if (Application.Current != null) Application.Current.Exit += (_, _) => Flush(sync: true);
-            }
-            if (!_saveTimer.IsEnabled) _saveTimer.Start();
-        }
-
-        /// <summary>Écrit les fichiers en attente (à la fermeture de Plume : tout de suite).</summary>
-        public static void Flush(bool sync = false)
-        {
-            foreach (var ext in Dirty.ToList())
-            {
-                Dirty.Remove(ext);
-                if (!Cache.TryGetValue(ext, out var root)) continue;
-                string json;
-                try { json = root.ToJsonString(); } catch { continue; }
-                var file = FileOf(ext);
-                void Write()
-                {
-                    lock (WriteLock)
-                        try
-                        {
-                            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-                            var tmp = file + ".tmp";
-                            File.WriteAllText(tmp, json);
-                            File.Move(tmp, file, true);
-                        }
-                        catch { }
-                }
-                if (sync) Write(); else _ = Task.Run(Write);
-            }
-        }
-
-        /// <summary>Parties de l'extension qui écoutent storage.onChanged (inscrites par l'API au premier écouteur).</summary>
-        static readonly Dictionary<(ChromiumWebBrowser Browser, int Context, string Frame), Endpoint> Watchers = new();
-
-        public static void Watch(Endpoint me, IFrame? frame)
-        {
-            string fid = "";
-            try { if (frame is { IsValid: true }) fid = frame.Identifier ?? ""; } catch { }
-            if (Watchers.Count > 2000) Prune();
-            Watchers[(me.Browser, me.Context, fid + "|" + me.Ext)] = me;
-        }
-
-        static void Prune()
-        {
-            foreach (var (k, ep) in Watchers.ToList())
-            {
-                bool dead = ep.Browser.IsDisposed || (ep.Frame != null && !ep.Frame.IsValid) ||
-                            (ep.Context != 0 && ep.Tab != null && !(IsoContexts.TryGetValue((ep.Tab.ExtId, ep.Ext), out var set) && set.Contains(ep.Context)));
-                if (dead) Watchers.Remove(k);
-            }
-        }
-
-        /// <summary>storage.*.getBytesInUse : taille JSON des valeurs (toutes, ou celles des clés demandées).</summary>
-        public static long Bytes(string ext, string area, JsonElement keys)
-        {
-            var a = Area(ext, area);
-            IEnumerable<string> names = keys.ValueKind switch
-            {
-                JsonValueKind.String => new[] { keys.GetString()! },
-                JsonValueKind.Array => keys.EnumerateArray().Select(x => x.GetString()).OfType<string>(),
-                _ => a.Select(p => p.Key).ToList(),
-            };
-            long total = 0;
-            foreach (var k in names)
-                if (a.TryGetPropertyValue(k, out var v)) total += Encoding.UTF8.GetByteCount(k) + (v == null ? 4 : Encoding.UTF8.GetByteCount(v.ToJsonString()));
-            return total;
-        }
-
-        public static JsonObject Get(string ext, string area, JsonElement keys)
-        {
-            var a = Area(ext, area);
-            var result = new JsonObject();
-            switch (keys.ValueKind)
-            {
-                case JsonValueKind.Undefined:
-                case JsonValueKind.Null:
-                    foreach (var (k, v) in a) result[k] = v?.DeepClone();
-                    break;
-                case JsonValueKind.String:
-                    if (a.TryGetPropertyValue(keys.GetString()!, out var one)) result[keys.GetString()!] = one?.DeepClone();
-                    break;
-                case JsonValueKind.Array:
-                    foreach (var k in keys.EnumerateArray().Select(x => x.GetString()).OfType<string>())
-                        if (a.TryGetPropertyValue(k, out var v)) result[k] = v?.DeepClone();
-                    break;
-                case JsonValueKind.Object:
-                    foreach (var p in keys.EnumerateObject())
-                        result[p.Name] = a.TryGetPropertyValue(p.Name, out var v) ? v?.DeepClone() : JsonNode.Parse(p.Value.GetRawText());
-                    break;
-            }
-            return result;
-        }
-
-        public static void Set(string ext, string area, JsonElement items)
-        {
-            if (items.ValueKind != JsonValueKind.Object) return;
-            var a = Area(ext, area);
-            var changes = new JsonObject();
-            // Personne n'écoute : pas de copie des anciennes et nouvelles valeurs
-            bool track = Watchers.Values.Any(w => w.Ext == ext) || Sleeper(ext, area);
-            foreach (var p in items.EnumerateObject())
-            {
-                if (!track) { a[p.Name] = JsonNode.Parse(p.Value.GetRawText()); continue; }
-                var old = a.TryGetPropertyValue(p.Name, out var o) ? o?.DeepClone() : null;
-                var nv = JsonNode.Parse(p.Value.GetRawText());
-                a[p.Name] = nv;
-                // Comme Chrome : valeur identique, pas d'évènement. Sinon une extension qui réécrit dans son onChanged
-                // (Adobe Acrobat) tourne en boucle : des milliers d'écritures et de messages, jusqu'au plantage de Plume
-                if (old != null && nv != null && old.ToJsonString() == nv.ToJsonString()) continue;
-                var change = new JsonObject { ["newValue"] = nv?.DeepClone() };
-                if (old != null) change["oldValue"] = old;
-                changes[p.Name] = change;
-            }
-            Done(ext, area, changes);
-        }
-
-        public static void Remove(string ext, string area, JsonElement keys)
-        {
-            var a = Area(ext, area);
-            var list = keys.ValueKind == JsonValueKind.Array ? keys.EnumerateArray().Select(x => x.GetString()).OfType<string>().ToArray()
-                     : keys.ValueKind == JsonValueKind.String ? new[] { keys.GetString()! } : Array.Empty<string>();
-            var changes = new JsonObject();
-            foreach (var k in list)
-                if (a.Remove(k, out var old)) changes[k] = new JsonObject { ["oldValue"] = old };
-            Done(ext, area, changes);
-        }
-
-        public static void Clear(string ext, string area)
-        {
-            var a = Area(ext, area);
-            var changes = new JsonObject();
-            foreach (var k in a.Select(p => p.Key).ToList())
-                if (a.Remove(k, out var old)) changes[k] = new JsonObject { ["oldValue"] = old };
-            Done(ext, area, changes);
-        }
-
-        /// <summary>L'arrière-plan endormi (ou en cours de réveil) écoute les changements de cette zone.</summary>
-        static bool Sleeper(string ext, string area) => Listens(ext, "storage.onChanged") || Listens(ext, "storage." + area + ".onChanged");
-
-        static void Done(string ext, string area, JsonObject changes)
-        {
-            if (area != "session") Save(ext);
-            if (changes.Count == 0) return;
-            // Seules les parties de l'extension qui écoutent l'apprennent (pages, popup, cadres, mondes isolés des onglets) :
-            // les changements peuvent peser plusieurs Mo (listes de filtres de uBlock Origin)
-            Prune();
-            var targets = Watchers.Values.Where(w => w.Ext == ext).ToList();
-            if (Sleeper(ext, area) && (BackgroundFor(ext, "storage.onChanged") ?? BackgroundFor(ext, "storage." + area + ".onChanged")) is { } woken)
-            {
-                targets.RemoveAll(t => t.Browser == woken);
-                targets.Add(new Endpoint(woken, null, ext, "bg", null));
-            }
-            if (targets.Count == 0) return;
-            var json = changes.ToJsonString();
-            var payloadArgs = new object[] { JsonSerializer.Deserialize<JsonElement>(json), area };
-            var areaArgs = new object[] { JsonSerializer.Deserialize<JsonElement>(json) };
-            foreach (var ep in targets)
-            {
-                ep.Send(new { k = "event", ext, name = "storage.onChanged", args = payloadArgs });
-                ep.Send(new { k = "event", ext, name = "storage." + area + ".onChanged", args = areaArgs });
-            }
-        }
     }
 }

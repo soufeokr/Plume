@@ -33,6 +33,8 @@ static class ExtensionCors
     {
         /// <summary>Erreur réseau à rendre à la page (fetch rejeté, comme Chrome), ou None.</summary>
         CefErrorCode _error = CefErrorCode.None;
+        readonly ChromeExtension? _owner;
+        public Handler(ChromeExtension? owner) => _owner = owner;
 
         // Réponse : celle de ResourceHandler, ou une vraie erreur réseau. (Annuler par le rappel ne suffit pas : le moteur
         // en fait une réponse 404, voire relance la requête sans passer par ici.)
@@ -112,14 +114,25 @@ static class ExtensionCors
         }
 
         /// <summary>Requête par le réseau du moteur ; sans réponse HTTP, _error reçoit l'erreur du moteur.</summary>
-        async Task Run(string url, string method, NameValueCollection reqHeaders, byte[]? body, string origin, UrlRequestFlags cache)
+        async Task Run(string url, string method, NameValueCollection reqHeaders, byte[]? body, string origin, UrlRequestFlags cache, int hops = 0)
         {
+            bool allowed = _owner == null || ExtensionPermissions.Of(_owner).Allows(url, ExtensionNet.GrantedOf(_owner.Id));
+            // Ni vers le réseau local (box, imprimante…), sauf l'ordinateur lui-même (application compagnon, ex. PreMiD)
+            if (!allowed && Uri.TryCreate(url, UriKind.Absolute, out var target) && !target.IsLoopback && BrowserTab.IsLocalHost(target.Host))
+            {
+                ChromeExtensions.Log($"Réseau d'extension : [{_owner!.Id}] {target.Host} refusé (réseau local, hors de ses permissions)");
+                _error = CefErrorCode.AccessDenied;
+                return;
+            }
             var client = new Client(url);
             await Cef.UIThreadTaskFactory.StartNew(() =>
             {
                 var req = new CefSharp.Request { Url = url, Method = method.ToUpperInvariant() };
                 // Cookies et identifiants du navigateur ; pas de nouvel essai automatique sur une erreur 5xx (fetch n'en fait pas)
-                req.Flags = UrlRequestFlags.AllowStoredCredentials | UrlRequestFlags.NoRetryOn5XX | cache;
+                // Site hors des permissions de l'extension : jamais avec les cookies de l'utilisateur (Chrome ne les envoie pas non plus)
+                req.Flags = (allowed ? UrlRequestFlags.AllowStoredCredentials : 0) | UrlRequestFlags.NoRetryOn5XX | cache;
+                // … ni en suivant une redirection qui pourrait mener au réseau local : elles sont vérifiées une par une
+                if (!allowed) req.Flags |= UrlRequestFlags.StopOnRedirect;
                 var h = new NameValueCollection();
                 foreach (string? key in reqHeaders.AllKeys)
                 {
@@ -141,6 +154,20 @@ static class ExtensionCors
                 throw new TimeoutException("délai dépassé");
             }
             var (status, resp, data) = await client.Done.Task;
+            if (!allowed && resp is { StatusCode: 301 or 302 or 303 or 307 or 308 } && hops < 10 &&
+                resp.Headers.FirstOrDefault(x => x.Item1.Equals("Location", StringComparison.OrdinalIgnoreCase)).Item2?.FirstOrDefault() is { } to &&
+                Uri.TryCreate(new Uri(url), to, out var next) && next.Scheme is "http" or "https")
+            {
+                bool keep = resp.StatusCode is 307 or 308;
+                // Vers un autre site, l'identifiant posé par l'extension ne suit pas (comme fetch)
+                if (next.GetLeftPart(UriPartial.Authority) != new Uri(url).GetLeftPart(UriPartial.Authority))
+                {
+                    reqHeaders = new NameValueCollection(reqHeaders);
+                    reqHeaders.Remove("Authorization");
+                }
+                await Run(next.AbsoluteUri, keep || method is "GET" or "HEAD" ? method : "GET", reqHeaders, keep ? body : null, origin, cache, hops + 1);
+                return;
+            }
             if (status != UrlRequestStatus.Success || resp == null || resp.StatusCode <= 0)
             {
                 ChromeExtensions.Log($"Réseau d'extension : {method} {url} → {resp?.ErrorCode.ToString() ?? status.ToString()}");
@@ -167,6 +194,32 @@ static class ExtensionCors
         }
     }
 
+    /// <summary>
+    /// Feuille de style lue pour le mode sombre (voir NightMode) : réseau du moteur, sans cookies ni identifiants, sans suivre
+    /// de redirection ; null si ce n'est pas du CSS, si elle dépasse 4 Mo ou au bout de 12 s.
+    /// </summary>
+    public static async Task<string?> FetchCssAsync(string url, bool isPrivate)
+    {
+        var context = isPrivate ? Engine.PrivateIfCreated : Cef.GetGlobalRequestContext();
+        if (context == null) return null;
+        var client = new Client(url) { Limit = 4 * 1024 * 1024 };
+        await Cef.UIThreadTaskFactory.StartNew(() =>
+        {
+            var req = new CefSharp.Request { Url = url, Method = "GET", Flags = UrlRequestFlags.StopOnRedirect | UrlRequestFlags.NoRetryOn5XX };
+            client.Request = new CefSharp.UrlRequest(req, client, context);
+        });
+        if (await Task.WhenAny(client.Done.Task, Task.Delay(12_000)) != client.Done.Task)
+        {
+            try { await Cef.UIThreadTaskFactory.StartNew(() => client.Request?.Dispose()); } catch { }
+            return null;
+        }
+        var (status, resp, data) = await client.Done.Task;
+        if (status != UrlRequestStatus.Success || resp is not { StatusCode: 200 } || client.TooBig || !"text/css".Equals(resp.MimeType, StringComparison.OrdinalIgnoreCase)) return null;
+        var encoding = System.Text.Encoding.UTF8;
+        try { if (!string.IsNullOrEmpty(resp.Charset)) encoding = System.Text.Encoding.GetEncoding(resp.Charset.Trim('"')); } catch { }
+        return encoding.GetString(data);
+    }
+
     /// <summary>Réponse copiée hors du moteur (l'objet du moteur ne vit que pendant le rappel).</summary>
     sealed record Reply(int StatusCode, string? StatusText, string? MimeType, string? Charset, CefErrorCode ErrorCode, List<(string, string[])> Headers);
 
@@ -177,6 +230,9 @@ static class ExtensionCors
         readonly MemoryStream _body = new();
         public IUrlRequest? Request;
         public readonly TaskCompletionSource<(UrlRequestStatus, Reply?, byte[])> Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        /// <summary>Taille maximale gardée (0 : sans limite) ; au-delà, la réponse est jetée.</summary>
+        public int Limit;
+        public bool TooBig;
         public Client(string url) => _url = url;
 
         // Proxy ou site qui demande des identifiants : les extensions qui écoutent webRequest.onAuthRequired répondent
@@ -188,7 +244,12 @@ static class ExtensionCors
             return false;
         }
 
-        public void OnDownloadData(IUrlRequest request, Stream data) => data.CopyTo(_body);
+        public void OnDownloadData(IUrlRequest request, Stream data)
+        {
+            if (TooBig) return;
+            data.CopyTo(_body);
+            if (Limit > 0 && _body.Length > Limit) { TooBig = true; _body.SetLength(0); }
+        }
         public void OnDownloadProgress(IUrlRequest request, long current, long total) { }
         public void OnUploadProgress(IUrlRequest request, long current, long total) { }
 

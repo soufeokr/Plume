@@ -14,11 +14,14 @@ public partial class MainWindow
     void StartAudioWatch()
     {
         bool busy = false;
+        int turn = 0;
         _audioWatch = new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Background, async (_, _) =>
         {
             if (busy) return; // la vérification précédente n'est pas finie
             busy = true;
-            try { await Task.WhenAll(_tabs.Where(t => t.IsReady).ToList().Select(t => t.RefreshAudioAsync())); }
+            // Onglets cachés et muets : une fois sur cinq (toutes les 10 s), pas toutes les 2 s
+            bool all = turn++ % 5 == 0;
+            try { await Task.WhenAll(_tabs.Where(t => t.IsReady && (all || t.IsActive || t.IsPlayingAudio)).ToList().Select(t => t.RefreshAudioAsync())); }
             catch { }
             finally { busy = false; }
         }, Dispatcher);

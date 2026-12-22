@@ -24,16 +24,15 @@ public partial class MainWindow
         StartPage.Prepare();
         BrowserTab.IsolatedBindings = ChromeExtensions.Bindings;
         BrowserTab.IsolatedScripts = ChromeExtensions.IsolatedScripts;
-        BrowserTab.ExtraScripts = _ =>
+        BrowserTab.ExtraScripts = tab =>
         {
             var list = new List<string>();
             try
             {
             // Scripts et styles des extensions Chrome installées, en premier (pont externally_connectable avant tout script de la page)
-            list.AddRange(ChromeExtensions.Scripts());
+            // Onglet privé : pas d'extension, comme Chrome sans l'autorisation « navigation privée »
+            if (!tab.IsPrivate) list.AddRange(ChromeExtensions.Scripts());
             if (App.Settings.VideoPopout) list.Add(GxPage.VideoPopoutScript);
-            // Mode sombre forcé des pages (comme le Night Mode de Brave)
-            if (App.Settings.ForceDarkAllSites && NightMode.Script() is { Length: > 0 } night) list.Add(night);
             // WebRTC par relais seulement, quand un VPN (extension) le demande (voir ExtensionNet)
             if (ExtensionNet.WebRtcGuardScript() is { } rtc) list.Add(rtc);
             }
@@ -48,6 +47,7 @@ public partial class MainWindow
         // Scripts déclarés par une extension à l'exécution (chrome.scripting.registerContentScripts)
         ChromeExtensions.ScriptsChanged += refreshExtensionScripts;
         ExtensionNet.PageScriptsChanged += refreshExtensionScripts;
+        BrowserTab.PageCrashed += tab => { if (_tabs.Contains(tab)) ShowToast($"« {tab.Title} » plante en boucle : actualise la page (F5) pour réessayer.", 7000); };
         BrowserTab.PageReady += ApplyPageStyles;
         BrowserTab.PageReady += OnPageReadyHistory;
 
@@ -83,7 +83,7 @@ public partial class MainWindow
         {
             StartPage.WriteConfig();
             ScheduleStartRefresh();
-            foreach (var tab in _tabs) tab.ApplyBackgroundMode();
+            foreach (var tab in _tabs) { tab.ApplyBackgroundMode(); tab.RearmTimers(); }
         };
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
 
@@ -259,6 +259,22 @@ public partial class MainWindow
         {
             foreach (var tab in _tabs.ToList()) { try { await tab.RefreshExtraScriptsAsync(); } catch { } }
             try { _active?.Reload(); } catch { }
+        }));
+    }
+
+    /// <summary>Mode sombre forcé activé ou coupé : coupé sur place dans les pages ouvertes, activé en rechargeant l'onglet affiché.</summary>
+    internal void ApplyNightMode()
+    {
+        bool on = NightMode.Enabled;
+        Dispatcher.BeginInvoke(new Action(async () =>
+        {
+            foreach (var tab in _tabs.ToList()) if (tab != _active) _ = tab.RefreshExtraScriptsAsync();
+            if (_active is { } first) await first.RefreshExtraScriptsAsync(); // avant un rechargement éventuel
+            // L'onglet affiché d'abord ; une page qui ne répond pas ne retarde pas les autres
+            bool live = true;
+            if (_active is { } shown) { try { var t = shown.SetNightAsync(on); live = await Task.WhenAny(t, Task.Delay(2000)) != t || t.Result; /* page occupée : pas de rechargement, elle suivra */ } catch { } }
+            foreach (var tab in _tabs.ToList()) if (tab != _active) _ = tab.SetNightAsync(on).ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
+            if (on && !live) { try { _active?.Reload(); } catch { } }
         }));
     }
 

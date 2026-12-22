@@ -25,8 +25,16 @@
     <AssemblyTitle>Plume</AssemblyTitle>
     <Product>Plume</Product>
     <Company>Plume</Company>
-    <TieredPGO>true</TieredPGO>
+    <!-- Mémoire : code déjà compilé (partagé, lu dans le fichier) au lieu d'être recompilé en mémoire à chaque lancement,
+         et mémoire .NET libérée rendue à Windows au lieu d'être gardée -->
+    <TieredPGO>false</TieredPGO>
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
   </PropertyGroup>
+
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="CefSharp.Wpf.NETCore" Version="154.0.340" />

@@ -283,6 +283,7 @@ public partial class BrowserTab
         {
             _purgeTimer.Stop();
             if (_active || !IsReady) return;
+            ReleasePicture();
             // Page en cours de chargement ou qui joue du son : plus tard
             if (IsLoading || _playing) { _purgeTimer.Start(); return; }
             // Ramasse-miettes complet de la page (JavaScript et DOM) : rien n'est perdu ni rechargé. Onglet caché : la courte
@@ -546,6 +547,38 @@ public partial class BrowserTab
             _unloadTimer.Start();
         }
     }
+
+    DateTime _loadedAt;
+    int _tidied = -1;
+
+    /// <summary>
+    /// Page affichée, chargée depuis un moment : ramasse-miettes complet, une fois par page. Le chargement laisse des dizaines
+    /// de Mo de restes (styles et mise en page recalculés) que le moteur garde sinon tant que la page ne bouge pas.
+    /// Appelé seulement quand personne ne touche à l'ordinateur (<see cref="MemoryCare"/>).
+    /// </summary>
+    public void TidyPage()
+    {
+        if (!_active || !IsReady || IsLoading || _playing || _tidied == _navigation || DateTime.UtcNow - _loadedAt < TimeSpan.FromSeconds(8)) return;
+        _tidied = _navigation;
+        _ = DevToolsAsync("HeapProfiler.collectGarbage").ContinueWith(t => { try { t.Result?.Dispose(); } catch { } }, TaskScheduler.Default);
+    }
+
+    /// <summary>
+    /// Onglet caché depuis un moment : sa dernière image (deux ou trois copies, 8 Mo chacune en 1080p) est rendue. Au retour,
+    /// le moteur redessine la page, comme il le fait déjà à chaque changement d'onglet.
+    /// </summary>
+    void ReleasePicture()
+    {
+        if (_active || Browser is not { IsDisposed: false } b || b.RenderHandler is not CefSharp.Wpf.Rendering.WritableBitmapRenderHandler old) return;
+        if (b.Template?.FindName("PART_image", b) is not System.Windows.Controls.Image { Source: not null } image) return;
+        var dpi = 96 * System.Windows.Media.VisualTreeHelper.GetDpi(b).DpiScaleX;
+        b.RenderHandler = new CefSharp.Wpf.Rendering.WritableBitmapRenderHandler(dpi, dpi);
+        old.Dispose();
+        image.Source = null;
+    }
+
+    /// <summary>Banc de test : l'image de l'onglet est en mémoire.</summary>
+    internal bool SelfTestHasPicture => Browser?.Template?.FindName("PART_image", Browser) is System.Windows.Controls.Image { Source: not null };
 
     /// <summary>Un réglage de veille a changé : les minuteurs d'un onglet déjà caché repartent avec.</summary>
     public void RearmTimers() { if (!_active && IsReady) SetActive(false); }
@@ -843,6 +876,7 @@ public partial class BrowserTab
             bool loading = e.IsLoading;
             if (loading != IsLoading) ExtensionHost.TabUpdated(this, !loading);
             if (loading && !IsLoading) { BlockedCount = 0; BlockedPopups = 0; _navigation++; }
+            if (!loading) _loadedAt = DateTime.UtcNow;
             IsLoading = loading;
             UpdateIcon();
             Changed?.Invoke(this);

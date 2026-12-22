@@ -12,6 +12,44 @@ static class Native
     [DllImport("ntdll.dll")]
     static extern int NtQueryInformationProcess(IntPtr process, int infoClass, IntPtr info, int length, out int returned);
 
+    public readonly record struct ProcessInfo(int Pid, int Parent, string Name, long PrivateWorkingSet, long PrivateBytes, TimeSpan Cpu, long Started);
+
+    [DllImport("ntdll.dll")]
+    static extern int NtQuerySystemInformation(int infoClass, IntPtr info, int length, out int returned);
+
+    /// <summary>
+    /// Tous les processus de Windows en un seul appel, avec la mémoire que montre le Gestionnaire des tâches (part privée de la
+    /// mémoire vive) : ni le code partagé, ni ce qui a été envoyé sur le disque.
+    /// </summary>
+    public static List<ProcessInfo> Processes()
+    {
+        var list = new List<ProcessInfo>(300);
+        for (int size = 1 << 20; size <= 1 << 25; size *= 2)
+        {
+            var buffer = Marshal.AllocHGlobal(size);
+            try
+            {
+                int status = NtQuerySystemInformation(5, buffer, size, out _); // SystemProcessInformation
+                if (status == unchecked((int)0xC0000004)) continue; // tampon trop petit
+                if (status != 0) return list;
+                for (var p = buffer; ;)
+                {
+                    int length = (ushort)Marshal.ReadInt16(p, 56);
+                    var text = Marshal.ReadIntPtr(p, 64);
+                    list.Add(new ProcessInfo((int)Marshal.ReadInt64(p, 80), (int)Marshal.ReadInt64(p, 88),
+                        text == IntPtr.Zero ? "" : Marshal.PtrToStringUni(text, length / 2) ?? "",
+                        Marshal.ReadInt64(p, 8), Marshal.ReadInt64(p, 200),
+                        TimeSpan.FromTicks(Marshal.ReadInt64(p, 40) + Marshal.ReadInt64(p, 48)), Marshal.ReadInt64(p, 32)));
+                    int next = Marshal.ReadInt32(p);
+                    if (next == 0) return list;
+                    p += next;
+                }
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
+        }
+        return list;
+    }
+
     /// <summary>Processus parent (0 si Windows ne le dit pas).</summary>
     public static int ParentPid(int pid)
     {

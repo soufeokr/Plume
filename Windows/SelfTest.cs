@@ -111,6 +111,7 @@ public static partial class SelfTest
                 KnownErrors = new[] { "failed to read a CSRFToken cookie", "Failed to get Iterable client access token 401", "SideEffect getting Iterable client access token failed: bgFirstStart 401", "Manage storage timeout to get" } },
         new() { Key = "adblock-plus-opera", Name = "Adblock Plus (Opera)", Source = "opera:adblock-plus", Pages = new[] { Example }, Checks = new[] { "block-ads-easylist" }, Last = true, TimeoutSec = 300 },
         new() { Key = BrowserKey, Name = "Le navigateur lui-même", Source = "", TimeoutSec = 420, Last = true },
+        new() { Key = MemoryKey, Name = "Mémoire, comparée à Chrome et Edge", Source = "", TimeoutSec = 380, Last = true },
         // Les 9 extensions de l'utilisateur ensemble, Plume fermé puis relancé avec ses données (SelfTest.Combined.cs)
         CombinedSpec(),
     };
@@ -262,6 +263,7 @@ public static partial class SelfTest
                 JsonObject r;
                 if (DateTime.UtcNow + TimeSpan.FromSeconds(30) > deadline)
                     r = new JsonObject { ["key"] = spec.Key, ["name"] = spec.Name, ["source"] = spec.Source, ["status"] = "NON TESTÉE", ["problems"] = new JsonArray("délai global du banc dépassé : pas lancée") };
+                else if (spec.Key == MemoryKey) r = RunMemory(spec, outDir, deadline, Note);
                 else r = spec.Sources.Length > 0 ? RunCombined(spec, outDir, deadline, Note) : RunChild(spec, outDir, deadline, Note);
                 lock (gate) results[spec.Key] = r;
                 lock (gate) WriteReport(outDir, list, results, started, partial: true);
@@ -474,6 +476,7 @@ public static partial class SelfTest
         s.ForceDarkAllSites = false;
         s.DarkSites = false;
         if (_spec.Key == BrowserKey) BrowserSettings(s); // le navigateur lui-même (SelfTest.Browser.cs)
+        if (_spec.Key == MemoryKey) MemorySettings(s); // SelfTest.Memory.cs
         if (_spec.Sources.Length > 0) CombinedSettings(s); // réglages proches de ceux de l'utilisateur (SelfTest.Combined.cs)
         s.Save();
         Step("démarrage");
@@ -531,7 +534,7 @@ public static partial class SelfTest
         Application.Current.Dispatcher.BeginInvoke(new Action(async () =>
         {
             if (_spec.Sources.Length > 0) { await RunCombinedChildAsync(); return; } // ferme Plume lui-même (SelfTest.Combined.cs)
-            try { if (_spec.Key == BrowserKey) await RunBrowserAsync(); else await RunChildAsync(); }
+            try { if (_spec.Key == BrowserKey) await RunBrowserAsync(); else if (_spec.Key == MemoryKey) await RunMemoryAsync(); else await RunChildAsync(); }
             catch (Exception ex) { AddProblem("erreur du banc : " + ex); }
             Finish(null);
         }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);

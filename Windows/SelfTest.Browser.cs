@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Text;
@@ -244,6 +244,23 @@ public static partial class SelfTest
         Set("changementApresNettoyage", await SwitchTestAsync(main, tabs, 4));
         main.WindowState = WindowState.Minimized; await Task.Delay(1500); main.WindowState = WindowState.Normal; await Task.Delay(800);
         Set("changementApresReduction", await SwitchTestAsync(main, tabs, 4));
+
+        // ── Image d'un onglet caché depuis longtemps ──
+        {
+            Step("image des onglets cachés");
+            var first = tabs[0];
+            main.ExtSelect(first.Tab);
+            await WaitUntil(() => first.Tab.SelfTestHasPicture, 5000, 20);
+            main.ExtSelect(tabs[2].Tab);
+            bool released = await WaitUntil(() => !first.Tab.SelfTestHasPicture, 40_000);
+            if (!released) AddProblem("image de l'onglet caché jamais rendue");
+            first.Paints.Reset();
+            var clock = Stopwatch.StartNew();
+            main.ExtSelect(first.Tab);
+            bool again = await WaitUntil(() => first.Tab.SelfTestHasPicture && Near(first.Paints.Center, first.Color), 5000, 5);
+            Set("retourSansImageMs", again ? Math.Round(clock.Elapsed.TotalMilliseconds) : -1);
+            if (!again) AddProblem("onglet resté vide après la remise de son image");
+        }
 
         // ── Déchargement et retour ──
         Step("déchargement");

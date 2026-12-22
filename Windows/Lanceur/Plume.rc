@@ -1,0 +1,31 @@
+#pragma code_page(65001)
+#include <winver.h>
+#ifndef RT_MANIFEST
+#define RT_MANIFEST 24
+#endif
+1 ICON "..\\Plume.ico"
+1 RT_MANIFEST "..\\app.manifest"
+1 VERSIONINFO
+FILEVERSION PLUME_VERSION_N,0
+PRODUCTVERSION PLUME_VERSION_N,0
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040C04B0"
+    BEGIN
+      VALUE "CompanyName", "Plume"
+      VALUE "FileDescription", "Plume"
+      VALUE "ProductName", "Plume"
+      VALUE "InternalName", "Plume.exe"
+      VALUE "OriginalFilename", "Plume.exe"
+      VALUE "FileVersion", PLUME_VERSION
+      VALUE "ProductVersion", PLUME_VERSION
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x040C, 1200
+  END
+END

@@ -152,7 +152,8 @@ public partial class App : Application
 }
 
 /// <summary>
-/// Point d'entrée : les processus du moteur Chromium (pages, GPU, réseau…) sont ce même Plume.exe relancé.
+/// Point d'entrée de la fenêtre, appelé par Plume.exe (Lanceur/Plume.cpp). Les processus du moteur Chromium (pages, GPU,
+/// réseau…) sont ce même Plume.exe relancé, mais ils s'arrêtent au lanceur : ils ne chargent pas .NET.
 /// Dans le Gestionnaire des tâches, tout apparaît donc sous « Plume ».
 /// </summary>
 public static class Program
@@ -160,8 +161,12 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        // Compilé sans le lanceur (Visual Studio) : les processus du moteur passent encore par ici
         int exit = CefSharp.BrowserSubprocess.SelfHost.Main(args);
         if (exit >= 0) return exit;
+        // Réglages posés par le lanceur pour .NET : pas pour les programmes que Plume ouvre
+        Environment.SetEnvironmentVariable("DOTNET_GCgen0size", null);
+        Environment.SetEnvironmentVariable("DOTNET_GCgen0MaxBudget", null);
         // Banc de test des extensions : le chef d'orchestre lance un Plume isolé par extension (SelfTest.cs)
         if (args.Length > 0 && args[0] == "--selftest") return SelfTest.Orchestrate(args);
         if (args.Contains("--selftest-child")) App.SelfTestMode = true;

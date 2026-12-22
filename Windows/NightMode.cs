@@ -76,11 +76,12 @@ function lum(c){var m=(c||'').match(/[\d.]+/g);if(!m||m.length<3)return null;m=m
 var loading=function(){return document.readyState==='loading';};
 function canvasLum(){var s='';try{s=getComputedStyle(document.documentElement).colorScheme||'';}catch(e){}return /dark/.test(s)&&(!/light/.test(s)||matchMedia('(prefers-color-scheme: dark)').matches)?(loading()?null:0.07):1;} // page encore vide : son seul « color-scheme » ne suffit pas à la dire sombre
 // Fond réellement visible sous un point ; comme le moteur, le fond de <body> vaut pour toute la page si <html> n'en a pas
-function lumOf(el){for(;el;el=el.parentElement){var s=getComputedStyle(el),l=lum(s.backgroundColor);if(l!==null)return l;if(el===document.documentElement&&document.body&&(l=lum(getComputedStyle(document.body).backgroundColor))!==null)return l;if(s.backgroundImage!=='none'&&el!==document.body&&el!==document.documentElement&&el.clientWidth>innerWidth/2)return null;}return canvasLum();}
+function lumOf(el){for(;el;el=el.parentElement){var s=getComputedStyle(el),l=lum(s.backgroundColor);if(l!==null)return l;if(el===document.documentElement&&document.body&&(l=lum(getComputedStyle(document.body).backgroundColor))!==null)return l;if(s.backgroundImage!=='none'&&el!==document.body&&el!==document.documentElement&&el.clientWidth>innerWidth/2)return null;}guessed=true;return canvasLum();}
 // La page est-elle sombre d'elle-même ? Mesurée sans les styles ajoutés par Plume, en neuf points de l'écran
 function nativeDark(){
+ guessed=false;mark=themeMark();
  // Sans transitions : sinon la couleur lue est encore celle d'avant la mesure (page prise pour sombre, puis rendue blanche)
- var still=document.createElement('style');still.textContent='*,*::before,*::after{transition:none!important}';(document.head||document.documentElement).appendChild(still);
+ var still=on||cover?document.createElement('style'):null;if(still){still.textContent='*,*::before,*::after{transition:none!important}';(document.head||document.documentElement).appendChild(still);}
  var off=[];if(cover&&cover.sheet){cover.sheet.disabled=true;off.push(cover.sheet);}
  document.querySelectorAll('style.darkreader').forEach(function(s){if(s.sheet&&!s.sheet.disabled){s.sheet.disabled=true;off.push(s.sheet);}});
  try{
@@ -88,8 +89,14 @@ function nativeDark(){
   if(w>0&&h>0)for(var x=1;x<6;x+=2)for(var y=1;y<6;y+=2){var el=document.elementFromPoint(w*x/6,h*y/6),l=el?lumOf(el):null;if(l===null)continue;if(l<0.35)dark++;else light++;}
   if(!dark&&!light){var b=lumOf(document.body||document.documentElement);if(b!==null&&b<0.35)dark++;}
   return dark>light;
- }finally{off.forEach(function(s){s.disabled=false;});try{void getComputedStyle(document.documentElement).backgroundColor;void getComputedStyle(document.body||document.documentElement).backgroundColor;void document.documentElement.offsetHeight;}catch(e){}still.remove();}
+ }finally{var nav=performance.getEntriesByType('navigation')[0];if(nav&&nav.loadEventEnd&&performance.now()-nav.loadEventEnd>1000)guessed=false;off.forEach(function(s){s.disabled=false;});if(still)try{void getComputedStyle(document.documentElement).backgroundColor;void getComputedStyle(document.body||document.documentElement).backgroundColor;void document.documentElement.offsetHeight;}catch(e){}if(still)still.remove();}
 }
+// Mesurer coupe puis remet tous les styles : le moteur recalcule la page entière, et garde ensuite 30 à 130 Mo de plus sur une
+// longue page. Page déjà assombrie : seulement si la première mesure n'était qu'une supposition (page encore vide), ou si un
+// signe de thème a changé (classe « dark », data-theme…).
+var guessed=false,mark='';
+function themeMark(){var o='';[document.documentElement,document.body].forEach(function(e){if(!e)return;for(var i=0;i<e.attributes.length;i++){var a=e.attributes[i];if(a.name==='class')o+=(a.value.match(/\S*(dark|night|light|theme|mode|black|dim)\S*/gi)||[]).join(' ')+';';else if(a.name!=='style'&&/theme|mode|dark|scheme/i.test(a.name)&&!/darkreader/.test(a.name))o+=a.name+'='+a.value+';';}});var m=document.querySelector('meta[name="color-scheme"]');return o+(m?m.content:'');}
+function recheck(){if(!on||guessed||mark!==themeMark())decide();}
 function decide(){
  if(!wanted||!document.body)return;
  // Cadre minuscule (mesure d'audience, bouton…) : laissé tel quel ; revu s'il grandit
@@ -109,15 +116,15 @@ function start(){
 // Corrections de Dark Reader propres à ce site (logos, icônes…), données par Plume
 Object.defineProperty(globalThis,'__plumeFix',{value:function(f){site=f;if(on&&!strict)try{DR.enable(options,fixes());}catch(e){}}});
 if(location.hostname)ask({h:location.hostname,p:location.pathname});
-var asked=0;function soon(ms){clearTimeout(asked);asked=setTimeout(decide,ms);}
+var asked=0;function soon(ms,f){clearTimeout(asked);asked=setTimeout(f||decide,ms);}
 Object.defineProperty(globalThis,'__plumeNightSet',{value:function(v){wanted=!!v;if(wanted)decide();else{uncover();if(on){on=false;if(strict){strict=false;ask({csp:0});}else DR.disable();}}return on;}});
 coverPage();
 if(!cover){var mo=new MutationObserver(function(){if(document.documentElement){mo.disconnect();coverPage();}});mo.observe(document,{childList:true});}
 var tries=0;(function first(){if(document.body&&document.head){decide();return;}if(++tries<1200)requestAnimationFrame(first);})();
-document.addEventListener('DOMContentLoaded',function(){decide();},{once:true});
-addEventListener('load',function(){soon(1200);},{once:true});
+document.addEventListener('DOMContentLoaded',recheck,{once:true});
+addEventListener('load',function(){soon(1200,recheck);},{once:true});
 // Le site change lui-même de thème (bouton clair / sombre)
-document.addEventListener('DOMContentLoaded',function(){var ob=new MutationObserver(function(){soon(400);}),o={attributes:true,attributeFilter:['class','data-theme','data-color-mode','data-bs-theme','data-mode','theme','dark']};ob.observe(document.documentElement,o);if(document.body)ob.observe(document.body,o);},{once:true});
+document.addEventListener('DOMContentLoaded',function(){var ob=new MutationObserver(function(){soon(400,recheck);}),o={attributes:true,attributeFilter:['class','data-theme','data-color-mode','data-bs-theme','data-mode','theme','dark']};ob.observe(document.documentElement,o);if(document.body)ob.observe(document.body,o);},{once:true});
 }catch(e){console.warn('[Plume mode sombre]',e);}})();
 """;
 
@@ -242,9 +249,9 @@ document.addEventListener('DOMContentLoaded',function(){var ob=new MutationObser
                 {
                     try { css = await ExtensionCors.FetchCssAsync(url, tab.IsPrivate); }
                     finally { Interlocked.Decrement(ref _running); }
-                    if (css != null && !tab.IsPrivate && css.Length < 2_000_000)
+                    if (css != null && !tab.IsPrivate && css.Length < 500_000)
                     {
-                        if (Interlocked.Add(ref _cacheSize, css.Length) > 12_000_000) { Cache.Clear(); Interlocked.Exchange(ref _cacheSize, css.Length); }
+                        if (Interlocked.Add(ref _cacheSize, css.Length) > 2_000_000) { Cache.Clear(); Interlocked.Exchange(ref _cacheSize, css.Length); }
                         Cache[url] = css;
                     }
                 }

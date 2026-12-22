@@ -21,6 +21,7 @@ public partial class MainWindow
     void InitGx()
     {
         _gx = new GxEngine(() => _tabs, FreeTab);
+        MemoryCare.Start(() => _tabs);
         _gx.Reconfigure();
         _downloads.Changed += UpdateDownloadsIndicator;
         _downloads.Started += _ => PeekFlyout("downloads");

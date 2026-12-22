@@ -86,23 +86,21 @@ public class GxEngine
             // Lister les processus de Windows prend plusieurs millisecondes : jamais sur le fil de l'interface
             await Task.Run(() =>
             {
-            foreach (var p in Process.GetProcessesByName(name))
+            foreach (var p in Native.Processes())
             {
-                using (p)
-                {
+                    if (!p.Name.Equals(name + ".exe", StringComparison.OrdinalIgnoreCase)) continue;
                     try
                     {
                         // Seulement cette instance de Plume et ses propres processus
-                        var (parent, renderer) = p.Id == Environment.ProcessId ? (0, 0) : Kind(p);
+                        var (parent, renderer) = p.Pid == Environment.ProcessId ? (0, 0) : Kind(p);
                         if (parent != 0 && parent != Environment.ProcessId) continue;
-                        if (renderer != 0) renderers[renderer] = p.Id;
-                        pids.Add(p.Id);
-                        // Mémoire propre au processus : le code du moteur, partagé entre tous, était compté une fois par processus
-                        memByPid[p.Id] = Math.Min(p.WorkingSet64, p.PrivateMemorySize64);
-                        cpuSeconds += CpuDelta(p.Id, p.TotalProcessorTime);
+                        if (renderer != 0) renderers[renderer] = p.Pid;
+                        pids.Add(p.Pid);
+                        // Même mesure que le Gestionnaire des tâches
+                        memByPid[p.Pid] = p.PrivateWorkingSet;
+                        cpuSeconds += CpuDelta(p.Pid, p.Cpu);
                     }
                     catch { /* le processus vient de se terminer */ }
-                }
             }
             });
             pids.Remove(Environment.ProcessId); // le plafond du processeur ne vise que les processus du moteur
@@ -209,23 +207,23 @@ public class GxEngine
     // ───────── Processus de chaque page ─────────
 
     DateTime _lastRelief;
-    readonly Dictionary<(int Pid, DateTime Start), (int Parent, int Renderer)> _kinds = new();
+    readonly Dictionary<(int Pid, long Start), (int Parent, int Renderer)> _kinds = new();
 
     /// <summary>Processus parent, et numéro du processus de rendu dans le moteur (0 : autre processus). Lu une fois par processus.</summary>
-    (int Parent, int Renderer) Kind(Process p)
+    (int Parent, int Renderer) Kind(Native.ProcessInfo p)
     {
-        var key = (p.Id, p.StartTime);
+        var key = (p.Pid, p.Started);
         if (_kinds.TryGetValue(key, out var kind)) return kind;
         if (_kinds.Count > 500) _kinds.Clear();
-        var m = System.Text.RegularExpressions.Regex.Match(Native.CommandLine(p.Id), @"--renderer-client-id=(\d+)");
-        return _kinds[key] = (Native.ParentPid(p.Id), m.Success ? int.Parse(m.Groups[1].Value) : 0);
+        var m = System.Text.RegularExpressions.Regex.Match(Native.CommandLine(p.Pid), @"--renderer-client-id=(\d+)");
+        return _kinds[key] = (p.Parent, m.Success ? int.Parse(m.Groups[1].Value) : 0);
     }
 
     /// <summary>
     /// Numéro du processus de rendu qui porte la page : le moteur l'écrit en hexadécimal au début de l'identifiant de ses cadres
     /// (« 1F-… »), et Chromium le passe à ce processus (--renderer-client-id). 0 : inconnu.
     /// </summary>
-    static int RendererOf(ChromiumWebBrowser b)
+    internal static int RendererOf(ChromiumWebBrowser b)
     {
         try
         {
@@ -243,11 +241,8 @@ public class GxEngine
         int wanted = RendererOf(b);
         if (wanted == 0) return false;
         var gx = new GxEngine(() => Array.Empty<BrowserTab>(), _ => { });
-        string name;
-        using (var self = Process.GetCurrentProcess()) name = self.ProcessName;
-        foreach (var p in Process.GetProcessesByName(name))
-            using (p)
-                try { if (p.Id != Environment.ProcessId && gx.Kind(p) is var k && k.Parent == Environment.ProcessId && k.Renderer == wanted) { p.Kill(); return true; } } catch { }
+        foreach (var p in Native.Processes().Where(p => p.Parent == Environment.ProcessId))
+            try { if (gx.Kind(p).Renderer == wanted) { using var process = Process.GetProcessById(p.Pid); process.Kill(); return true; } } catch { }
         return false;
     }
 

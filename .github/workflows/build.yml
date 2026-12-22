@@ -79,6 +79,11 @@ jobs:
           dotnet publish Windows/Plume.csproj -c Release -r win-x64 --self-contained true
           -p:DebugType=none -p:Version=${{ steps.version.outputs.value }} -o publish
 
+      # Plume.exe lui-même, en C++ : les processus du moteur (pages, GPU, réseau…) ne chargent plus .NET (Windows/Lanceur)
+      - name: Lanceur
+        shell: pwsh
+        run: ./Windows/Lanceur/compile.ps1 -Out publish -Version ${{ steps.version.outputs.value }}
+
       # Bibliothèques Visual C++ nécessaires au moteur, copiées à côté (aucune installation demandée).
       # Allègement : documentation, fichiers de débogage, traductions de Chromium autres que le français et
       # l'anglais, et moteurs pour d'autres processeurs (x86, ARM) que le paquet NuGet ajoute parfois.
@@ -163,6 +168,8 @@ jobs:
           New-ItemProperty -Force -Path $wer -Name DumpType -PropertyType DWord -Value 1 | Out-Null
           New-ItemProperty -Force -Path $wer -Name DumpCount -PropertyType DWord -Value 10 | Out-Null
           $env:PLUME_DUMPS = $dumps
+          # Banc de mémoire : contenu du tas .NET, par type
+          if ($env:ONLY -match 'memoire') { dotnet tool install -g dotnet-gcdump | Out-Null; $env:PATH += ";$env:USERPROFILE\.dotnet\tools" }
           $start = Get-Date
           $args2 = @('--selftest', (Resolve-Path out).Path, '--parallel', '3', '--timeout-min', '36')
           # Seulement quelques extensions (entrée « only » du workflow_dispatch)

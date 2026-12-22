@@ -614,6 +614,9 @@ public static partial class ExtensionHost
     /// <summary>L'extension à qui appartient ce navigateur caché ou cette popup (null : onglet ordinaire).</summary>
     public static ChromeExtension? OwnerOf(IBrowser? browser) => browser != null && PageBrowsers.TryGetValue(browser.Identifier, out var o) ? o.Ext : null;
 
+    /// <summary>Grosses données d'extensions compressées en mémoire (voir <see cref="MemoryCare"/>).</summary>
+    public static Task PackStorageAsync() => Storage.PackAsync();
+
     internal static Task<List<string>> SelfTestStorageAsync() => Storage.SelfTestAsync();
 
     public static bool IsExtensionBrowser(IBrowser? browser) => browser != null && PageBrowsers.ContainsKey(browser.Identifier);
@@ -1781,7 +1784,7 @@ public static partial class ExtensionHost
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern bool GetLastInputInfo(ref LastInputInfo info);
 
-    static double IdleSeconds()
+    internal static double IdleSeconds()
     {
         try
         {

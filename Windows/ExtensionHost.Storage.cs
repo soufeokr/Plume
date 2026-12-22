@@ -82,6 +82,49 @@ public static partial class ExtensionHost
             }
         }
 
+        // ───────── Grosses valeurs compressées ─────────
+        // uBlock Origin relit ses listes compilées au démarrage, puis presque jamais : inutile d'en garder 30 Mo en clair.
+        // Valeur compressée : un octet 0 (jamais au début d'un JSON), la taille d'origine sur 4 octets, puis les données.
+
+        const int PackFrom = 64 * 1024;
+
+        static bool Packed(byte[] v) => v.Length > 5 && v[0] == 0;
+        static int Size(byte[] v) => Packed(v) ? BitConverter.ToInt32(v, 1) : v.Length;
+
+        static byte[] Plain(byte[] v)
+        {
+            if (!Packed(v)) return v;
+            var plain = new byte[Size(v)];
+            using var z = new System.IO.Compression.DeflateStream(new MemoryStream(v, 5, v.Length - 5), System.IO.Compression.CompressionMode.Decompress);
+            z.ReadExactly(plain);
+            return plain;
+        }
+
+        static byte[]? Pack(byte[] v)
+        {
+            using var into = new MemoryStream(v.Length / 3);
+            into.WriteByte(0);
+            into.Write(BitConverter.GetBytes(v.Length));
+            using (var z = new System.IO.Compression.DeflateStream(into, System.IO.Compression.CompressionLevel.Fastest, true)) z.Write(v);
+            return into.Length < v.Length * 0.8 ? into.ToArray() : null;
+        }
+
+        /// <summary>Valeurs déjà essayées, qui ne se compressent pas.</summary>
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<byte[], object> Dense = new();
+
+        /// <summary>Compresse les grosses valeurs, hors du fil de l'interface ; une valeur changée entre-temps est laissée.</summary>
+        public static async Task PackAsync()
+        {
+            foreach (var root in Roots.Values.Where(r => r.IsValueCreated).Select(r => r.Value).ToList())
+                foreach (var area in new[] { root.Local, root.Sync })
+                    foreach (var (key, value) in area.Where(p => p.Value.Length >= PackFrom && !Packed(p.Value) && !Dense.TryGetValue(p.Value, out _)).ToList())
+                    {
+                        var small = await Task.Run(() => Pack(value));
+                        if (small == null) { Dense.TryAdd(value, key); continue; }
+                        if (area.TryGetValue(key, out var now) && ReferenceEquals(now, value)) area[key] = small;
+                    }
+        }
+
         static byte[] Raw(JsonElement e) => Encoding.UTF8.GetBytes(e.GetRawText());
 
         static Dictionary<string, byte[]> Area(string ext, string area)
@@ -163,7 +206,7 @@ public static partial class ExtensionHost
             // Copies légères : les valeurs ne changent jamais, elles sont remplacées
             var local = new Dictionary<string, byte[]>(root.Local);
             var synced = new Dictionary<string, byte[]>(root.Sync);
-            LastSave[ext] = (DateTime.UtcNow, local.Values.Sum(v => (long)v.Length) + synced.Values.Sum(v => (long)v.Length));
+            LastSave[ext] = (DateTime.UtcNow, local.Values.Sum(v => (long)Size(v)) + synced.Values.Sum(v => (long)Size(v)));
             var file = FileOf(ext);
             long version = ++_version;
             lock (Pending) Pending[ext] = version;
@@ -193,7 +236,7 @@ public static partial class ExtensionHost
                                 foreach (var (k, v) in values)
                                 {
                                     w.WritePropertyName(k);
-                                    w.WriteRawValue(v, skipInputValidation: true);
+                                    w.WriteRawValue(Plain(v), skipInputValidation: true);
                                     if (w.BytesPending > 1 << 20) w.Flush();
                                 }
                                 w.WriteEndObject();
@@ -252,7 +295,7 @@ public static partial class ExtensionHost
             var a = Area(ext, area);
             long total = 0;
             foreach (var k in keys.ValueKind is JsonValueKind.String or JsonValueKind.Array ? Names(keys) : a.Keys)
-                if (a.TryGetValue(k, out var v)) total += Encoding.UTF8.GetByteCount(k) + v.Length;
+                if (a.TryGetValue(k, out var v)) total += Encoding.UTF8.GetByteCount(k) + Size(v);
             return total;
         }
 
@@ -262,7 +305,7 @@ public static partial class ExtensionHost
             using (var w = new Utf8JsonWriter(buffer))
             {
                 w.WriteStartObject();
-                foreach (var (k, v) in items) { w.WritePropertyName(k); w.WriteRawValue(v, skipInputValidation: true); }
+                foreach (var (k, v) in items) { w.WritePropertyName(k); w.WriteRawValue(Plain(v), skipInputValidation: true); }
                 w.WriteEndObject();
             }
             return new RawJson(buffer.WrittenMemory);
@@ -294,7 +337,7 @@ public static partial class ExtensionHost
         {
             var found = Find(ext, area, keys);
             object Payload() => new { k = "res", cb, value = (object)Object(found) };
-            if (found.Sum(x => (long)x.Value.Length) > 100_000) me.SendLarge(Payload); else me.Send(Payload());
+            if (found.Sum(x => (long)Size(x.Value)) > 100_000) me.SendLarge(Payload); else me.Send(Payload());
         }
 
         public static void Set(string ext, string area, JsonElement items)
@@ -311,7 +354,7 @@ public static partial class ExtensionHost
                 a.TryGetValue(p.Name, out var old);
                 // Comme Chrome : valeur identique, pas d'évènement. Sinon une extension qui réécrit dans son onChanged
                 // (Adobe Acrobat) tourne en boucle : des milliers d'écritures et de messages, jusqu'au plantage de Plume
-                if (old != null && old.AsSpan().SequenceEqual(value)) continue;
+                if (old != null && Size(old) == value.Length && Plain(old).AsSpan().SequenceEqual(value)) continue;
                 a[p.Name] = value;
                 any = true;
                 if (track) changes.Add((p.Name, old, value));
@@ -370,7 +413,7 @@ public static partial class ExtensionHost
             var file = FileOf(id);
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             void Restart() { Roots.TryRemove(id, out _); Session.Remove(id); }
-            string Value(string key) => Area(id, "local").TryGetValue(key, out var v) ? Encoding.UTF8.GetString(v) : "absent";
+            string Value(string key) => Area(id, "local").TryGetValue(key, out var v) ? Encoding.UTF8.GetString(Plain(v)) : "absent";
             static JsonElement J(string json) { using var d = JsonDocument.Parse(json); return d.RootElement.Clone(); }
             // Écrit par une ancienne version de Plume
             File.WriteAllText(file, "{\"local\":{\"a\":{\"x\":[1,2.50,\"é \\u003c\"]},\"b\":\"texte\"},\"sync\":{\"c\":true}}");
@@ -394,6 +437,17 @@ public static partial class ExtensionHost
             if (clock.ElapsedMilliseconds > 1000) bad.Add($"interface bloquée {clock.ElapsedMilliseconds} ms par une écriture en cours");
             release.Set();
             await slow;
+            // Grosses valeurs compressées : relues, réécrites et comparées à l'identique
+            var big = "\"" + string.Concat(Enumerable.Range(0, 30_000).Select(i => "é ligne " + i + ";")) + "\"";
+            Set(id, "local", J("{\"liste\":" + big + "}"));
+            await PackAsync();
+            var packed = Area(id, "local")["liste"];
+            if (!Packed(packed) || packed.Length * 2 > Size(packed)) bad.Add("grosse valeur non compressée");
+            Set(id, "local", J("{\"liste\":" + big + "}"));
+            if (!ReferenceEquals(packed, Area(id, "local")["liste"])) bad.Add("valeur identique vue comme un changement");
+            FlushAll();
+            Restart();
+            if (Value("liste") != big) bad.Add("grosse valeur abîmée par la compression");
             // Fermeture juste après une modification, écriture déjà lancée
             Set(id, "local", J("{\"b\":\"dernier\"}"));
             LastSave.Remove(id);

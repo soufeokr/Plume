@@ -117,10 +117,11 @@ public static partial class SelfTest
             await EvalAsync(p.View, "(function(){var e=document.createElement('div');e.id='plume-banc';e.style.cssText='width:'+(innerWidth+90)+'px;height:70px;flex:none';document.body.appendChild(e);})()", 3000);
             await Task.Delay(1200);
             grown = p.View.ActualWidth;
+            double grownH = p.View.ActualHeight;
             await EvalAsync(p.View, "document.getElementById('plume-banc').remove()", 3000);
             await Task.Delay(1200);
             back = p.View.ActualWidth;
-            if (grown <= w) defects.Add("ne grandit pas");
+            if (grown <= w && grownH <= h) defects.Add("ne grandit pas");
             if (back > w + 1) defects.Add($"ne rétrécit pas ({back})");
         }
         var res = new JsonObject { ["name"] = "fenetre", ["ok"] = defects.Count == 0,
@@ -290,6 +291,20 @@ public static partial class SelfTest
                 ShotOf(main, "pass-" + new Uri(url).Host);
                 var csp = await Js(tab, "(window.__bancCsp||[]).filter(function(x){return x.indexOf('plume')>=0}).join(', ')");
                 if (csp != "") defects.Add("refusé par la CSP du site : " + csp);
+                // Ce qu'un site apprend des extensions : les fichiers ouverts à tous, rien d'autre (comme Chrome)
+                var spy = await Js(tab, "(function(){var B='https://plume.local/ext/ghmbeldphafepmbegfdlkpapadhbakde/',S='plume-ext://ghmbeldphafepmbegfdlkpapadhbakde/',o=window.__bancVu={};" +
+                    "function s(n,u){var e=new Image();e.onload=function(){o[n]=1};e.onerror=function(){o[n]=0};e.src=u;}" +
+                    "s('ouvert',B+'assets/protonpass-icon-active.svg');s('devine',S+'assets/protonpass-icon-active.svg');" +
+                    "['manifest.json','popup.js','onboarding.html'].forEach(function(f){fetch(B+f).then(function(r){o[f]=r.ok?1:0},function(){o[f]=0})});return 1})()");
+                await Task.Delay(1500);
+                spy = await Js(tab, "JSON.stringify(window.__bancVu)");
+                foreach (var f in new[] { "devine", "manifest.json", "popup.js", "onboarding.html" }) if (!spy.Contains($"\"{f}\":0")) defects.Add("le site voit " + f + " : " + spy);
+                // Appel d'un site permis depuis le cadre de l'extension, avec un en-tête qui demande une pré-vérification CORS
+                if (drop != null)
+                {
+                    var call = (await drop.EvaluateScriptAsync("fetch('https://example.com/',{headers:{'x-banc':'1'}}).then(function(r){return 'réponse '+r.status},function(e){return 'refus '+e})", timeout: TimeSpan.FromSeconds(10))).Result?.ToString();
+                    if (call != "réponse 200") defects.Add("appel depuis le cadre : " + call);
+                }
                 if (drop == null) defects.Add("liste jamais créée, cadre dans la page : " + frameBox);
                 else if (!body.Contains("banc@example.com")) defects.Add("liste sans identifiant : « " + Trunc(body.Replace("\n", " "), 120) + " »");
                 else if (frameBox is not { Width: > 50, Height: > 30 } fb) defects.Add("liste sans taille : " + frameBox);

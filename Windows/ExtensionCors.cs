@@ -34,7 +34,9 @@ static class ExtensionCors
         /// <summary>Erreur réseau à rendre à la page (fetch rejeté, comme Chrome), ou None.</summary>
         CefErrorCode _error = CefErrorCode.None;
         readonly ChromeExtension? _owner;
-        public Handler(ChromeExtension? owner) => _owner = owner;
+        /// <summary>Cadre d'extension dans un site : jamais hors de ses permissions, même au bout d'une redirection.</summary>
+        readonly bool _onlyAllowed;
+        public Handler(ChromeExtension? owner, bool onlyAllowed = false) { _owner = owner; _onlyAllowed = onlyAllowed; }
 
         // Réponse : celle de ResourceHandler, ou une vraie erreur réseau. (Annuler par le rappel ne suffit pas : le moteur
         // en fait une réponse 404, voire relance la requête sans passer par ici.)
@@ -117,6 +119,7 @@ static class ExtensionCors
         async Task Run(string url, string method, NameValueCollection reqHeaders, byte[]? body, string origin, UrlRequestFlags cache, int hops = 0)
         {
             bool allowed = _owner == null || ExtensionPermissions.Of(_owner).Allows(url, ExtensionNet.GrantedOf(_owner.Id));
+            if (!allowed && _onlyAllowed) { _error = CefErrorCode.AccessDenied; return; }
             // Ni vers le réseau local (box, imprimante…), sauf l'ordinateur lui-même (application compagnon, ex. PreMiD)
             if (!allowed && Uri.TryCreate(url, UriKind.Absolute, out var target) && !target.IsLoopback && BrowserTab.IsLocalHost(target.Host))
             {
@@ -132,7 +135,7 @@ static class ExtensionCors
                 // Site hors des permissions de l'extension : jamais avec les cookies de l'utilisateur (Chrome ne les envoie pas non plus)
                 req.Flags = (allowed ? UrlRequestFlags.AllowStoredCredentials : 0) | UrlRequestFlags.NoRetryOn5XX | cache;
                 // … ni en suivant une redirection qui pourrait mener au réseau local : elles sont vérifiées une par une
-                if (!allowed) req.Flags |= UrlRequestFlags.StopOnRedirect;
+                if (!allowed || _onlyAllowed) req.Flags |= UrlRequestFlags.StopOnRedirect;
                 var h = new NameValueCollection();
                 foreach (string? key in reqHeaders.AllKeys)
                 {
@@ -154,7 +157,7 @@ static class ExtensionCors
                 throw new TimeoutException("délai dépassé");
             }
             var (status, resp, data) = await client.Done.Task;
-            if (!allowed && resp is { StatusCode: 301 or 302 or 303 or 307 or 308 } && hops < 10 &&
+            if ((!allowed || _onlyAllowed) && resp is { StatusCode: 301 or 302 or 303 or 307 or 308 } && hops < 10 &&
                 resp.Headers.FirstOrDefault(x => x.Item1.Equals("Location", StringComparison.OrdinalIgnoreCase)).Item2?.FirstOrDefault() is { } to &&
                 Uri.TryCreate(new Uri(url), to, out var next) && next.Scheme is "http" or "https")
             {

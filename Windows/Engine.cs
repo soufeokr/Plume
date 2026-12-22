@@ -376,7 +376,7 @@ public sealed class PlumeRequestHandler : RequestHandler
     {
         // Les pages internes de Plume ne s'ouvrent jamais dans un cadre d'un site
         bool cancel;
-        if (!frame.IsMain && ExtensionWar.IsSite(request.Url)) cancel = !ExtensionWar.IsWebAccessible(request.Url, out _);
+        if (!frame.IsMain && ExtensionWar.IsSite(request.Url)) cancel = false; // PlumeResourceHandler sait qui demande : il sert ou refuse
         else if (!frame.IsMain)
             cancel = Uri.TryCreate(request.Url, UriKind.Absolute, out var sub) && sub.Host.Equals(BrowserTab.StartHost, StringComparison.OrdinalIgnoreCase) &&
                      !ExtensionWar.IsWebAccessible(request.Url ?? "", out _); // sauf les pages web_accessible_resources d'une extension
@@ -429,6 +429,16 @@ public sealed class PlumeResourceHandler : ResourceRequestHandler
     {
         // Fichier d'une extension dans la page d'un site ; jamais dans un onglet privé
         if (ExtensionWar.IsSite(request.Url)) { try { if (!_owner.Private) return ExtensionWar.Serve(request, _initiator); } catch { } return null; }
+        try { if (_owner.DnrTabId != null && ExtensionWar.Refuse(request, _initiator) is { } none) return none; } catch { }
+        // Cadre d'une extension servi par plume-ext:// : ses appels vers les sites de ses permissions, eux seuls, passent sans
+        // blocage CORS. Tout autre appel (réseau local compris) suit les règles ordinaires du moteur.
+        try
+        {
+            if (_owner.DnrTabId != null && !_owner.Private && request.ResourceType == ResourceType.Xhr && ExtensionWar.OwnerOfOrigin(_initiator) is { } from &&
+                WebRequest.IsWeb(request.Url) && ExtensionPermissions.Of(from).Allows(request.Url, ExtensionNet.GrantedOf(from.Id)))
+                return new ExtensionCors.Handler(from, onlyAllowed: true);
+        }
+        catch { }
         // Ressource redirigée par une extension (webRequest) vers data: ou vers un de ses fichiers : servie ici
         try { if (_owner.DnrTabId != null && WebRequest.Substitute(request) is { } sub) return sub; } catch { }
         try { if (ExtensionCors.Applies(browser, request)) return new ExtensionCors.Handler(ExtensionHost.OwnerOf(browser)); } catch { }
@@ -543,8 +553,12 @@ public sealed class PlumeBrowser : ChromiumWebBrowser, CefSharp.Internals.IWebBr
         }
         catch { return; }
         var message = args.Message;
-        Task.Run(() => Message?.Invoke(frame, message));
+        // Un par un, dans l'ordre d'envoi : Proton Pass envoie « remplir » puis « fermer la liste », et refuse de remplir une
+        // liste déjà fermée. Avec une tâche par message, le second passait parfois devant.
+        lock (_order) _last = _last.ContinueWith(_ => { try { Message?.Invoke(frame, message); } catch { } }, TaskScheduler.Default);
     }
+    readonly object _order = new();
+    Task _last = Task.CompletedTask;
 }
 
 /// <summary>Plein écran, icône du site et lien survolé.</summary>

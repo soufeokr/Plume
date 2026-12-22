@@ -77,7 +77,7 @@ public static partial class SelfTest
             // Premier lancement : sa page d'accueil enregistre la langue, et watchLanguageChanges() appelle i18next.changeLanguage()
             // dans l'arrière-plan avant son init() (this.store encore indéfini). Lu dans son code, pas essayé dans Chrome.
             new() { Ctx = "bg", Pattern = @"reading 'hasLanguageSomeTranslations'", Why = "PreMiD change de langue avant d'avoir préparé ses traductions, au premier lancement seulement" } } },
-        new() { Key = "proton-pass", Name = "Proton Pass", Source = "ghmbeldphafepmbegfdlkpapadhbakde", Pages = new[] { "https://account.proton.me/", Example }, Checks = new[] { "pass-installed" }, Known = new KnownError[] {
+        new() { Key = "proton-pass", Name = "Proton Pass", TimeoutSec = 330, Source = "ghmbeldphafepmbegfdlkpapadhbakde", Pages = new[] { "https://account.proton.me/", Example }, Checks = new[] { "pass-installed" }, Known = new KnownError[] {
             // settings.js : sans compte connecté, la page n'affiche qu'un symbole d'attente au centre (« authorized ? réglages : icône »)
             new() { Ctx = "options", Pattern = "^page vide$", Why = "réglages de Proton Pass : seulement un symbole d'attente tant qu'aucun compte n'est connecté, identique dans Chrome" } } },
         new() { Key = "proton-vpn", Name = "Proton VPN", Source = "jplgfhpmjnbigmhklmmbgecoobifkmpa", Checks = new[] { "proxy" } },
@@ -701,7 +701,8 @@ public static partial class SelfTest
             Step("remplissage automatique");
             checkResults.Add(await PassFillTestAsync(main, ext, "https://the-internet.herokuapp.com/login", "#username", "#password")); // sans CSP
             checkResults.Add(await PassFillTestAsync(main, ext, "https://en.wikipedia.org/w/index.php?title=Special:UserLogin", "#wpName1", "#wpPassword1"));
-            checkResults.Add(await PassFillTestAsync(main, ext, "https://github.com/login", "#login_field", "#password")); // CSP stricte
+            // CSP stricte ; trois fois : l'ordre des messages (remplir, puis fermer la liste) se perdait une fois sur deux environ
+            for (int i = 0; i < 3; i++) checkResults.Add(await PassFillTestAsync(main, ext, "https://github.com/login", "#login_field", "#password"));
             Set("captures", Shots.DeepClone());
         }
         foreach (var c in checks.Where(c => c.Check == null)) { checkResults.Add(new JsonObject { ["name"] = c.Name, ["ok"] = false, ["msg"] = "vérification inconnue" }); }

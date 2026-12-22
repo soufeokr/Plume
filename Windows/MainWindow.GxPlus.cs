@@ -51,6 +51,9 @@ public partial class MainWindow
         BrowserTab.PageReady += ApplyPageStyles;
         BrowserTab.PageReady += OnPageReadyHistory;
 
+        Wheel.Install();
+        Wheel.Zoomed = page => { if (_tabs.FirstOrDefault(t => t.Browser == page) is { } tab) _ = SyncWheelZoomAsync(tab); };
+
         // Sons de l'interface : tous les boutons de Plume (fenêtres flottantes comprises)
         _ = GxSounds.InitAsync();
         EventManager.RegisterClassHandler(typeof(ButtonBase), ButtonBase.ClickEvent, new RoutedEventHandler(OnAnyClick), true);
@@ -83,6 +86,7 @@ public partial class MainWindow
         {
             StartPage.WriteConfig();
             ScheduleStartRefresh();
+            FollowScreen();
             foreach (var tab in _tabs) { tab.ApplyBackgroundMode(); tab.RearmTimers(); }
         };
         SystemEvents.PowerModeChanged += OnPowerModeChanged;

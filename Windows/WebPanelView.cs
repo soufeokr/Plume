@@ -50,7 +50,7 @@ public sealed class WebPanelView : Grid
         if (_view != null) return Task.FromResult(true);
         var view = new ChromiumWebBrowser();
         var bg = Theme.Parse(ThemeManager.Current.BgDeep);
-        view.BrowserSettings = new BrowserSettings { BackgroundColor = Cef.ColorSetARGB(255, bg.R, bg.G, bg.B) };
+        view.BrowserSettings = new BrowserSettings { WindowlessFrameRate = Wheel.FrameRate, BackgroundColor = Cef.ColorSetARGB(255, bg.R, bg.G, bg.B) };
         view.RequestHandler = new PlumeRequestHandler { ShouldBlock = shouldBlock };
         // Fenêtres de connexion et liens externes : dans un onglet normal (même session)
         view.LifeSpanHandler = new PlumeLifeSpanHandler

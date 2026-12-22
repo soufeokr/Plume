@@ -110,7 +110,7 @@ public static partial class SelfTest
         new() { Key = "grammarly", Name = "Grammarly", Source = "kbfnbcaeplbcioakkpcpgfkobkghlhen", Pages = new[] { Example }, Checks = new[] { "grammarly-session" },
                 KnownErrors = new[] { "failed to read a CSRFToken cookie", "Failed to get Iterable client access token 401", "SideEffect getting Iterable client access token failed: bgFirstStart 401", "Manage storage timeout to get" } },
         new() { Key = "adblock-plus-opera", Name = "Adblock Plus (Opera)", Source = "opera:adblock-plus", Pages = new[] { Example }, Checks = new[] { "block-ads-easylist" }, Last = true, TimeoutSec = 300 },
-        new() { Key = BrowserKey, Name = "Le navigateur lui-même", Source = "", TimeoutSec = 420, Last = true },
+        new() { Key = BrowserKey, Name = "Le navigateur lui-même", Source = "", TimeoutSec = 520, Last = true },
         new() { Key = PageKey, Name = "Défilement et vidéos, comparés à Chrome et Edge", Source = "", TimeoutSec = 300, Last = true },
         new() { Key = MemoryKey, Name = "Mémoire, comparée à Chrome et Edge", Source = "", TimeoutSec = 380, Last = true },
         // Les 9 extensions de l'utilisateur ensemble, Plume fermé puis relancé avec ses données (SelfTest.Combined.cs)

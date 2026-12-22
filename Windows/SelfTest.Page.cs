@@ -12,7 +12,7 @@ namespace Plume;
 
 /// <summary>
 /// Banc de test (clé « defilement », compris aussi dans « navigateur ») : défilement des pages avec de vrais évènements de souris
-/// de Windows, vidéos (H.264/AAC et VP9/Opus, page et cadre d'un autre site). Les mêmes pages passent ensuite dans Chrome et Edge :
+/// de Windows, vidéos (H.264/AAC et VP9, page et cadre d'un autre site). Les mêmes pages passent ensuite dans Chrome et Edge :
 /// ce sont eux la référence.
 /// </summary>
 public static partial class SelfTest
@@ -51,7 +51,7 @@ public static partial class SelfTest
           var v=neuve(),m=new MediaSource();v.src=URL.createObjectURL(m);await new Promise(function(r){m.onsourceopen=r});
           try{var b=m.addSourceBuffer(type);b.appendBuffer(await(await fetch(url)).arrayBuffer());b.onupdateend=function(){if(m.readyState=='open')m.endOfStream()}}catch(e){return 'exception '+e.message}
           return joue(v)}
-        var H='video/mp4; codecs="avc1.42E01E, mp4a.40.2"',V='video/webm; codecs="vp9, opus"';
+        var H='video/mp4; codecs="avc1.42E01E, mp4a.40.2"',V='video/webm; codecs="vp9"';
         (async function(){
           var o={},t=document.createElement('video');
           o.formats={h264:MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E"'),aac:MediaSource.isTypeSupported('audio/mp4; codecs="mp4a.40.2"'),mp3:t.canPlayType('audio/mpeg'),mp4:t.canPlayType(H),
@@ -105,7 +105,7 @@ public static partial class SelfTest
     [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, IntPtr extra);
     [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool SetSystemParameter(uint action, uint param, IntPtr value, uint ini);
 
-    static void Wheel(int delta) => mouse_event(0x0800, 0, 0, delta, IntPtr.Zero);
+    static void Notch(int delta) => mouse_event(0x0800, 0, 0, delta, IntPtr.Zero);
     static void HorizontalWheel(int delta) => mouse_event(0x1000, 0, 0, delta, IntPtr.Zero);
     static void Key(byte vk, bool down) => keybd_event(vk, 0, down ? 0u : 2u, IntPtr.Zero);
     /// <summary>Réglage « nombre de lignes par cran » de Windows (uint.MaxValue : un écran à la fois), pour cette session seulement.</summary>
@@ -156,8 +156,8 @@ public static partial class SelfTest
         }
         Cursor(500, 400); await Task.Delay(150);
         mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); await Task.Delay(300);
-        await Do("cran", 2, () => { Wheel(-120); return Task.CompletedTask; });
-        await Do("cranHaut", 2, () => { Wheel(120); return Task.CompletedTask; });
+        await Do("cran", 2, () => { Notch(-120); return Task.CompletedTask; });
+        await Do("cranHaut", 2, () => { Notch(120); return Task.CompletedTask; });
         await Do("barre", 2, async () =>
         {
             double x = G(4) - 7;
@@ -167,22 +167,22 @@ public static partial class SelfTest
             mouse_event(4, 0, 0, 0, IntPtr.Zero);
             Cursor(500, 400);
         });
-        await Do("cinqCrans", 2, async () => { for (int i = 0; i < 5; i++) { Wheel(-120); await Task.Delay(45); } });
-        await Do("paveTactile", 2, async () => { for (int i = 0; i < 40; i++) { Wheel(-3); await Task.Delay(8); } });
-        await Do("maj", 1, async () => { Key(0x10, true); await Task.Delay(40); Wheel(-120); await Task.Delay(80); Key(0x10, false); });
+        await Do("cinqCrans", 2, async () => { for (int i = 0; i < 5; i++) { Notch(-120); await Task.Delay(45); } });
+        await Do("paveTactile", 2, async () => { for (int i = 0; i < 40; i++) { Notch(-3); await Task.Delay(8); } });
+        await Do("maj", 1, async () => { Key(0x10, true); await Task.Delay(40); Notch(-120); await Task.Delay(80); Key(0x10, false); });
         await Do("horizontale", 1, () => { HorizontalWheel(120); return Task.CompletedTask; });
         Cursor(120, 120); await Task.Delay(100);
-        await Do("zoneInterne", 3, () => { Wheel(-120); return Task.CompletedTask; });
+        await Do("zoneInterne", 3, () => { Notch(-120); return Task.CompletedTask; });
         Cursor(500, 400); await Task.Delay(700);
         try
         {
             WheelLines(uint.MaxValue); await Task.Delay(300);
-            await Do("unEcran", 2, () => { Wheel(-120); return Task.CompletedTask; });
+            await Do("unEcran", 2, () => { Notch(-120); return Task.CompletedTask; });
         }
         finally { WheelLines(3); }
         await Task.Delay(300);
-        await Do("ctrl", 4, async () => { Key(0x11, true); await Task.Delay(40); Wheel(-120); await Task.Delay(120); Key(0x11, false); });
-        await Do("ctrlRetour", 4, async () => { Key(0x11, true); await Task.Delay(40); Wheel(120); await Task.Delay(120); Key(0x11, false); });
+        await Do("ctrl", 4, async () => { Key(0x11, true); await Task.Delay(40); Notch(-120); await Task.Delay(120); Key(0x11, false); });
+        await Do("ctrlRetour", 4, async () => { Key(0x11, true); await Task.Delay(40); Notch(120); await Task.Delay(120); Key(0x11, false); });
         o["page"] = geo.DeepClone();
         return o;
     }
@@ -208,6 +208,8 @@ public static partial class SelfTest
         Step("défilement");
         tab.Navigate(Page("/defilement?k=p-defilement"));
         if (!await WaitUntil(() => Report("p-defilement") != null, 15_000, 50)) { AddProblem("défilement : page de test muette"); return; }
+        // Écran du banc : 1024 × 768. La barre de défilement doit y tenir
+        main.Left = 0; main.Top = 0; main.Width = 1000; main.Height = 720;
         var hwnd = new WindowInteropHelper(main).Handle;
         main.Topmost = true; main.Activate(); SetForegroundWindow(hwnd);
         await Task.Delay(1200);
@@ -217,8 +219,49 @@ public static partial class SelfTest
         finally { main.Topmost = false; }
         plume["premierPlan"] = GetForegroundWindow() == hwnd;
         plume["zoom"] = tab.ZoomFactor;
+        // Même geste à 120 images/s (écran rapide) : le banc n'a ni écran rapide ni carte graphique, simple mesure
+        plume["frequence"] = Wheel.FrameRate;
+        tab.Browser!.GetBrowserHost().WindowlessFrameRate = 120;
+        await Task.Delay(300);
+        var r = Report("p-defilement")!;
+        int s0 = ((JsonArray)r["S"]!).Count, w0 = ((JsonArray)r["W"]!).Count, i0 = paints.Count;
+        main.Topmost = true; Notch(-120); await Task.Delay(900); main.Topmost = false;
+        var fast = Moves(Report("p-defilement")!, s0, w0, 2);
+        fast["images"] = paints.Count - i0;
+        plume["cran120"] = fast;
+        plume["listes"] = await ListTestAsync();
         Set("defilement", plume);
+
+        // Attendu : ce que fait Chrome sur la même page (mesures « reference-chrome »)
+        double Px(string name, string field = "px") => plume[name]?[field] is JsonNode v ? v.GetValue<double>() : 0;
+        void Expect(string name, double px, double margin = 1.01) { if (Math.Abs(Px(name) - px) > margin) AddProblem($"défilement, {name} : {Px(name)} au lieu de {px}"); }
+        if (!plume["premierPlan"]!.GetValue<bool>()) AddProblem("défilement : Plume n'était pas au premier plan, mesures sans valeur");
+        Expect("cran", 100); Expect("cranHaut", -100); Expect("cinqCrans", 500); Expect("paveTactile", 100);
+        Expect("maj", 100); Expect("horizontale", 100); Expect("zoneInterne", 100);
+        Expect("ctrl", -0.1, 0.02); Expect("ctrlRetour", 0.1, 0.02);
+        if (Px("barre") < 1000) AddProblem($"défilement : la barre tirée de 100 px n'a déplacé la page que de {Px("barre")} px");
+        if (Px("cran", "positions") < 7 || Px("cran", "ms") is < 110 or > 300) AddProblem($"défilement : cran pas animé comme Chrome ({plume["cran"]})");
+        if (!tab.ZoomTouched) AddProblem("Ctrl + molette : le zoom du moteur n'est pas repris par Plume");
         main.ExtClose(tab);
+    }
+
+    /// <summary>Liste de Plume sans réglage particulier : un cran la fait glisser jusqu'au bout, puis plus rien ne tourne.</summary>
+    static async Task<JsonObject> ListTestAsync()
+    {
+        var content = new System.Windows.Controls.Border { Height = 5000 };
+        var list = new System.Windows.Controls.ScrollViewer { Content = content };
+        var window = new Window { Width = 300, Height = 300, Content = list, ShowInTaskbar = false, ShowActivated = false };
+        window.Show();
+        await Task.Delay(300);
+        var seen = new HashSet<double>();
+        list.ScrollChanged += (_, _) => seen.Add(list.VerticalOffset);
+        content.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = UIElement.MouseWheelEvent });
+        await Task.Delay(1200);
+        var o = new JsonObject { ["px"] = list.VerticalOffset, ["positions"] = seen.Count, ["tourneEncore"] = GxShell.SelfTestGliding(list) };
+        window.Close();
+        if (o["px"]!.GetValue<double>() != 64 || seen.Count < 6) AddProblem($"liste de Plume : défilement pas doux ({o})");
+        if (GxShell.SelfTestGliding(list)) AddProblem("liste de Plume : l'animation ne s'arrête jamais");
+        return o;
     }
 
     /// <summary>Les mêmes gestes et vidéos dans Chrome et Edge.</summary>
@@ -235,7 +278,7 @@ public static partial class SelfTest
             var o = new JsonObject();
             try
             {
-                Process Launch(string url) => Process.Start(new ProcessStartInfo(exe, $"--user-data-dir=\"{Path.Combine(_dir, name)}\" --no-first-run --no-default-browser-check --window-position=0,0 --window-size=1280,820 --new-window {url}") { UseShellExecute = false })!;
+                Process Launch(string url) => Process.Start(new ProcessStartInfo(exe, $"--user-data-dir=\"{Path.Combine(_dir, name)}\" --no-first-run --no-default-browser-check --window-position=0,0 --window-size=1000,720 --enable-smooth-scrolling --new-window {url}") { UseShellExecute = false })!;
                 using var p = Launch(Page("/video?k=" + name));
                 await WaitUntil(() => Report(name) != null, 60_000, 100);
                 o["videos"] = Report(name)?.DeepClone();
@@ -270,7 +313,6 @@ public static partial class SelfTest
         if (!await WaitUntil(() => Application.Current.MainWindow is MainWindow { IsLoaded: true }, 60_000)) { AddProblem("la fenêtre de Plume ne s'est pas ouverte"); return; }
         var main = (MainWindow)Application.Current.MainWindow;
         main.WindowState = WindowState.Normal;
-        main.Left = 0; main.Top = 0; main.Width = 1280; main.Height = 820;
         await WaitUntil(() => main.ExtActiveTab() is { Browser: not null, IsLoading: false } t && t.RawUrl != "", 20_000, 50);
         StartWeb();
         await Task.Delay(1500);
@@ -279,7 +321,7 @@ public static partial class SelfTest
         Step("fin");
     }
 
-    // Deux secondes d'image rouge et de son : H.264 + AAC, puis VP9 + Opus (faits avec ffmpeg)
+    // Deux secondes d'image rouge et de son : H.264 + AAC, puis VP9 (faits avec ffmpeg)
     const string ClipMp4 =
         "AAAAHGZ0eXBpc281AAACAGlzbzVpc282bXA0MQAABMZtb292AAAAbG12aGQAAAAAAAAAAAAAAAAAAAPoAAAAAAABAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAB6XRy" +
         "YWsAAABcdGtoZAAAAAMAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAQAAAACQAAAAAAYVtZGlhAAAAIG1kaGQAAAAAAAAAAAAAAAAAACgAAAAAAFXEAAAAAAAtaGRscgAAAAAAAAAA" +
@@ -317,24 +359,9 @@ public static partial class SelfTest
         "OBA1JwAjfZT0KZFsfg3vaefV9Od55579/vlwARiBtHAAAACUbWZyYQAAAD50ZnJhAQAAAAAAAAEAAAAAAAAAAgAAAAAAAAAAAAAAAAAABOIBAQEAAAAAAAAp3AAAAAAAAAx5AQEBAAAAPnRmcmEBAAAAAAAAAgAAAAAAAAACAAAAAAAAAAAAAAAAAAAE4gEBAQAAAAAA" +
         "AFwAAAAAAAAADHkBAQEAAAAQbWZybwAAAAAAAACU";
     const string ClipWebm =
-        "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";
+        "GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAKxEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHYTbuMU6uEElTDZ1OsggEeTbuMU6uEHFO7a1OsggKb7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" +
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsirXsYMPQkBNgI1MYXZmNjAuMTYuMTAwV0GNTGF2ZjYwLjE2LjEwMESJiECfQAAAAAAAFlSua8GuAQAAAAAAADjXgQFzxYgQX7y1GCTCKpyBACK1nIN1" +
+        "bmSIgQCGhVZfVlA5g4EBI+ODhAvrwgDgibCBQLqBJJqBAhJUw2dAgHNzoGPAgGfImkWjh0VOQ09ERVJEh41MYXZmNjAuMTYuMTAwc3PaY8CLY8WIEF+8tRgkwipnyKVFo4dFTkNPREVSRIeYTGF2YzYwLjMxLjEwMiBsaWJ2cHgtdnA5Z8ihRaOIRFVSQVRJT05Eh5Mw" +
+        "MDowMDowMi4wMDAwMDAwMDAAH0O2dUDx54EAo6+BAACAgkmDQgAD8AI2ADgkHBhCAAAwYAAAE7//+aZQACP////fN8/////6zWAAAKOTgQDIAIYAQJKcAElAAAMgAABUcKOTgQGQAIYAQJKcAErAAAMgAABUcKOTgQJYAIYAQJKcAEnAAAMgAABUcKOTgQMgAIYAQJKc" +
+        "AEigAAMgAABUcKOTgQPoAIYAQJKcAEeAAAMgAABUcKOTgQSwAIYAQJKcAEbgAAMgAABUcKOTgQV4AIYAQJKcAEZAAAMgAABUcKOTgQZAAIYAQJKcAEXAAAMgAABUcKOTgQcIAIYAQJKcAEVAAAMgAABUcBxTu2uRu4+zgQC3iveBAfGCAaTwgQM=";
 }

@@ -447,9 +447,9 @@ public partial class BrowserTab
         try
         {
             var host = Browser.GetBrowserHost();
-            // Toujours 60 i/s : un onglet caché ne dessine déjà plus rien (WasHidden), et passer à 1 i/s puis revenir à 60
+            // Fréquence de l'écran, même caché : un onglet caché ne dessine déjà plus rien (WasHidden), et passer à 1 i/s puis revenir
             // laissait le moteur hors écran bloqué à 1 image/s au retour sur l'onglet (page « figée »).
-            if (host != null && host.WindowlessFrameRate != 60) host.WindowlessFrameRate = 60;
+            if (host != null && host.WindowlessFrameRate != Wheel.FrameRate) host.WindowlessFrameRate = Wheel.FrameRate;
         }
         catch { }
     }
@@ -819,7 +819,7 @@ public partial class BrowserTab
             BrowserSettings = new BrowserSettings
             {
                 BackgroundColor = Cef.ColorSetARGB(255, bg.R, bg.G, bg.B),
-                WindowlessFrameRate = 60,
+                WindowlessFrameRate = Wheel.FrameRate,
             },
         };
         if (IsPrivate) b.RequestContext = Engine.PrivateContext;
@@ -1178,6 +1178,21 @@ public partial class BrowserTab
             Browser.ZoomLevel = Math.Log(Math.Clamp(value, 0.25, 5)) / Math.Log(1.2);
             Changed?.Invoke(this);
         }
+    }
+
+    /// <summary>Relit le zoom du moteur (Ctrl + molette) ; vrai s'il a changé.</summary>
+    public async Task<bool> ReadZoomAsync()
+    {
+        if (Browser is not { IsBrowserInitialized: true, IsDisposed: false } b) return false;
+        try
+        {
+            var level = await b.GetZoomLevelAsync();
+            if (Browser != b || Math.Abs(level - b.ZoomLevel) < 0.001) return false;
+            ZoomTouched = true;
+            b.ZoomLevel = level;
+            return true;
+        }
+        catch { return false; }
     }
 
     /// <summary>Place le curseur dans la page.</summary>

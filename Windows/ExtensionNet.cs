@@ -952,10 +952,7 @@ public static class ExtensionNet
 
                 var body = new StackPanel { Margin = new Thickness(12, 0, 0, 0) };
                 var header = new DockPanel { LastChildFill = true };
-                var close = new Button { Content = "✕", Padding = new Thickness(6, 0, 6, 1), FontSize = 11, Cursor = System.Windows.Input.Cursors.Hand, ToolTip = "Fermer" };
-                close.SetResourceReference(FrameworkElement.StyleProperty, "FlatButton");
-                close.SetResourceReference(Control.ForegroundProperty, "TextDim");
-                close.Click += (_, _) => Close(ext.Id, id, byUser: true);
+                var close = Ui.IconButton("I_Close", "Fermer", (_, _) => Close(ext.Id, id, byUser: true), 24);
                 DockPanel.SetDock(close, Dock.Right);
                 header.Children.Add(close);
                 header.Children.Add(Ui.Text(ext.Name, 11, "TextDim"));

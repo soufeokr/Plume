@@ -63,6 +63,7 @@ public static partial class SelfTest
     {
         try
         {
+            if (ServePage(c)) return;
             var path = c.Request.Url!.AbsolutePath;
             string type = "text/html; charset=utf-8", body;
             const string text = "<h1 id=t>Titre</h1><p id=p>Texte de la page</p>";
@@ -300,6 +301,7 @@ public static partial class SelfTest
 
         await DarkTestAsync(main);
         await InterfaceTestAsync(main);
+        await RunPageAsync(main);
         await HeavyTestAsync(main);
         Step("données des extensions");
         foreach (var defect in await ExtensionHost.SelfTestStorageAsync()) AddProblem("données des extensions : " + defect);

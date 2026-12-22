@@ -234,6 +234,7 @@ public partial class MainWindow
         var card = new Border { Child = stack, Padding = new Thickness(14), CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1), Width = 310 };
         card.SetResourceReference(Border.BackgroundProperty, "BgPanel");
         card.SetResourceReference(Border.BorderBrushProperty, "Border");
+        Ui.PopupFont(card);
         card.MouseLeave += (_, _) => CloseControlsSoon();
 
         _controlsPopup = new Popup

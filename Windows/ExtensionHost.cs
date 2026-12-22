@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -173,10 +173,10 @@ public static partial class ExtensionHost
 
     /// <summary>Fichier de l'extension. Un fichier vide est servi vide (FromByteArray refuse 0 octet : « Unable to load byte[]
     /// with length 0 », et la requête finissait en erreur, ex. fichiers vides de uBlock Origin).</summary>
-    static IResourceHandler FileResponse(string full)
+    internal static ResourceHandler FileResponse(string full)
     {
         var data = File.ReadAllBytes(full);
-        return data.Length > 0 ? ResourceHandler.FromByteArray(data, MimeOf(full)) : ResourceHandler.FromStream(new MemoryStream(), MimeOf(full), true);
+        return ResourceHandler.FromStream(new MemoryStream(data), MimeOf(full), true);
     }
 
     /// <summary>
@@ -360,7 +360,7 @@ public static partial class ExtensionHost
                 b.IsHitTestVisible = false;
                 b.BrowserSettings = new BrowserSettings { WindowlessFrameRate = 1 };
                 var id = ext.Id;
-                b.JavascriptMessageReceived += (_, e) => Receive(b, e.Frame, e.Message, null, id);
+                b.Message += (frame, text, from) => Receive(b, frame, text, from, null, id);
                 // Arrière-plan (re)chargé : ses écouteurs webRequest (onAuthRequired compris) sont à réinscrire
                 b.FrameLoadStart += (_, e) => { if (e.Frame.IsMain) { WebRequest.Drop(b); ExtensionNet.BackgroundReset(id); } };
                 b.FrameLoadEnd += (_, e) =>
@@ -447,15 +447,17 @@ public static partial class ExtensionHost
     /// API chrome.* d'une page de l'extension (arrière-plan, popup), injectée par le moteur avant tout chargement :
     /// jamais écrite dans un fichier, pour que le jeton reste secret.
     /// </summary>
-    public static string ApiScript(ChromeExtension ext, string ctx)
+    public static string ApiScript(ChromeExtension ext, string ctx, string? address = null)
     {
+        // Page servie aux sites (iframe) : son adresse et runtime.getURL sont ceux d'ExtensionWar.SiteUrl
+        var baseUrl = address ?? BaseUrl(ext);
         var opt = ctx == "bg" && ext.Background?.ServiceWorker is { } sw ? "{sw:" + J(sw.TrimStart('/')) + (Asleep.ContainsKey(ext.Id) ? ",wake:1" : "") + "}" : "null";
         var guard = ctx == "bg" ? "location.href.indexOf(" + J($"https://{BrowserTab.StartHost}/_generated_background_page.html") + ")!==0&&"
                   : RootPath(ext) ? "location.origin!==" + J($"https://{BrowserTab.StartHost}") + "&&" : "";
         // Page d'une extension « RootPath » : elle prend son adresse à la racine (voir RootPath)
         var rootPath = ctx != "bg" ? RootPathJs(ext) : "";
-        return "(function(){if(" + guard + "location.href.indexOf(" + J(BaseUrl(ext)) + ")!==0)return;" + ExtensionApi.For() +
-               "var c=__plx.api(" + J(ext.Id) + "," + J(ctx) + "," + J(BaseUrl(ext)) + "," + JsonSerializer.Serialize(ext.Messages) + "," + ext.ManifestJson + "," + opt + ");" +
+        return "(function(){if(" + guard + "location.href.indexOf(" + J(baseUrl) + ")!==0)return;" + ExtensionApi.For() +
+               "var c=__plx.api(" + J(ext.Id) + "," + J(ctx) + "," + J(baseUrl) + "," + JsonSerializer.Serialize(ext.Messages) + "," + ext.ManifestJson + "," + opt + ");" +
                "try{Object.defineProperty(window,'chrome',{value:c,configurable:true,writable:true});}catch(e){window.chrome=c;}window.browser=c;" + rootPath +
                // Banc de test : l'API installée par Plume reste lisible même si l'extension masque ensuite ses globales
                // (Proton Pass remplace chrome et browser par un Proxy muet, comme dans Chrome)
@@ -535,9 +537,9 @@ public static partial class ExtensionHost
     }
 
     /// <summary>Navigateur caché ou de popup : l'API est installée avant le premier chargement.</summary>
-    static ChromiumWebBrowser CreateExtensionBrowser(ChromeExtension ext, string ctx, string url)
+    static PlumeBrowser CreateExtensionBrowser(ChromeExtension ext, string ctx, string url)
     {
-        var b = new ChromiumWebBrowser();
+        var b = new PlumeBrowser();
         b.RequestHandler = new PlumeRequestHandler
         {
             // Page plantée : ses écouteurs webRequest ne répondraient plus (chaque requête attendrait) ; l'arrière-plan repart
@@ -593,7 +595,7 @@ public static partial class ExtensionHost
         b.Width = b.Height = 4;
         b.IsHitTestVisible = false;
         var id = ext.Id;
-        b.JavascriptMessageReceived += (_, e) => Receive(b, e.Frame, e.Message, null, id);
+        b.Message += (frame, text, from) => Receive(b, frame, text, from, null, id);
         PageOwners[b] = id;
         _layer.Children.Add(b);
         Offscreens[id] = b;
@@ -656,19 +658,22 @@ public static partial class ExtensionHost
         var view = CreateExtensionBrowser(ext, "popup", url);
         view.Width = isPanel ? 400 : 360;
         view.Height = isPanel ? 640 : 480;
-        var bg = Theme.Parse(ThemeManager.Current.BgPanel);
-        view.BrowserSettings = new BrowserSettings { BackgroundColor = Cef.ColorSetARGB(255, bg.R, bg.G, bg.B) };
+        // Fond blanc comme dans Chrome : une page sans couleur de fond (Shazam) était écrite en noir sur le fond sombre du thème
+        view.BrowserSettings = new BrowserSettings { WindowlessFrameRate = 60, BackgroundColor = Cef.ColorSetARGB(255, 255, 255, 255) };
         view.LifeSpanHandler = new PlumeLifeSpanHandler { Popup = (target, background, gesture) => Engine.OnUi(() => _ = _main?.GxOpenUrlTab(target)) };
         var id = ext.Id;
-        view.JavascriptMessageReceived += (_, e) => Receive(view, e.Frame, e.Message, null, id);
+        view.Message += (frame, text, from) => Receive(view, frame, text, from, null, id);
         PageOwners[view] = id;
         var card = new Border { Child = view, CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), Padding = new Thickness(0) };
         card.SetResourceReference(Border.BorderBrushProperty, "Border");
         card.SetResourceReference(Border.BackgroundProperty, "BgPanel");
+        card.UseLayoutRounding = true;
+        if (!isPanel) FollowContent(view, card);
         var popup = new Popup
         {
-            Child = card, PlacementTarget = anchor, Placement = PlacementMode.Bottom, StaysOpen = false, AllowsTransparency = true,
-            HorizontalOffset = -300, VerticalOffset = 6,
+            Child = card, PlacementTarget = anchor, Placement = PlacementMode.Custom, StaysOpen = SelfTestKeepPopup, AllowsTransparency = true,
+            // Bord droit sous celui du bouton, comme Chrome, quelle que soit la largeur de la fenêtre
+            CustomPopupPlacementCallback = (size, target, _) => new[] { new CustomPopupPlacement(new Point(target.Width - size.Width, target.Height + 6), PopupPrimaryAxis.Horizontal) },
         };
         popup.Closed += (_, _) =>
         {
@@ -680,6 +685,39 @@ public static partial class ExtensionHost
         };
         _popup = popup;
         popup.IsOpen = true;
+    }
+
+    /// <summary>
+    /// Taille d'une fenêtre d'action : le moteur la calcule lui-même, comme Chrome (largeur minimale du contenu, hauteur du
+    /// document, de 25×25 à 800×600), et la redonne à chaque changement, en plus grand comme en plus petit.
+    /// </summary>
+    static void FollowContent(ChromiumWebBrowser view, Border card)
+    {
+        // Montrée une fois la page chargée et mesurée, comme Chrome (au plus 1,5 s après)
+        bool loaded = false, sized = false;
+        card.Opacity = 0;
+        void Show() { if (loaded && sized) card.Opacity = 1; }
+        view.DisplayHandler = new PlumeDisplayHandler
+        {
+            AutoResized = size =>
+            {
+                view.Width = Math.Clamp(size.Width, 25, 800);
+                view.Height = Math.Clamp(size.Height, 25, 600);
+                sized = true;
+                if (App.SelfTestMode) SelfTestSizes.Add($"{size.Width}x{size.Height}");
+                Show();
+            },
+        };
+        view.IsBrowserInitializedChanged += (_, _) =>
+        {
+            if (!view.IsBrowserInitialized) return;
+            try { view.GetBrowserHost()?.SetAutoResizeEnabled(true, new CefSharp.Structs.Size(25, 25), new CefSharp.Structs.Size(800, 600)); } catch { }
+        };
+        // Un instant après le chargement : la page se met en forme (une taille reçue avant compte aussi)
+        view.FrameLoadEnd += (_, e) => { if (e.Frame.IsMain) Engine.OnUi(async () => { await Task.Delay(120); loaded = true; Show(); }); };
+        var late = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+        late.Tick += (_, _) => { late.Stop(); card.Opacity = 1; };
+        late.Start();
     }
 
     /// <summary>Page d'options de l'extension, dans un onglet.</summary>
@@ -774,13 +812,11 @@ public static partial class ExtensionHost
         catch (Exception ex) { ChromeExtensions.Log("sonde externe : " + ex.Message); }
     }
 
-    static void ReceiveExternal(ChromiumWebBrowser source, IFrame? frame, string text, BrowserTab tab)
+    static void ReceiveExternal(ChromiumWebBrowser source, IFrame? frame, string text, string frameUrl, BrowserTab tab)
     {
         if (tab.IsPrivate) return; // une page d'un onglet privé ne parle à aucune extension
-        var (frameUrl, isMainFrame) = FrameUrlOf(source, frame);
         Engine.OnUi(() =>
         {
-            if (frameUrl.Length == 0 && isMainFrame) frameUrl = MainUrlOf(tab);
             try
             {
                 using var doc = JsonDocument.Parse(text);
@@ -950,11 +986,11 @@ public static partial class ExtensionHost
         return new[] { new Endpoint(tab.Browser, null, extId, "content", tab) };
     }
 
-    public static void Receive(ChromiumWebBrowser source, IFrame? frame, object? message, BrowserTab? tab, string? ownerExt = null)
+    public static void Receive(ChromiumWebBrowser source, IFrame? frame, object? message, (string Url, bool IsMain) from, BrowserTab? tab, string? ownerExt = null)
     {
         if (message is string ext && ext.StartsWith("{\"p\":\"plxext\"", StringComparison.Ordinal))
         {
-            if (tab != null) ReceiveExternal(source, frame, ext, tab);
+            if (tab != null) ReceiveExternal(source, frame, ext, from.Url, tab);
             else if (TraceOn) ChromeExtensions.Log("externe ignoré : message hors onglet (" + (ownerExt ?? "?") + ")");
             return;
         }
@@ -963,12 +999,10 @@ public static partial class ExtensionHost
         if (source.IsDisposed) return;
         // Réponse de webRequest bloquant : appliquée tout de suite, sans attendre le fil de l'interface (la requête attend)
         if (WebRequest.TryReply(source, text)) return;
-        // Adresse réelle du cadre qui parle, lue tout de suite (le cadre peut disparaître) : elle décide des droits
-        var (frameUrl, isMain) = FrameUrlOf(source, frame);
+        // Adresse réelle du cadre qui parle, prise à l'envoi (voir PlumeBrowser) : elle décide des droits
+        var (frameUrl, isMain) = from;
         Engine.OnUi(() =>
         {
-            // Cadre principal d'un onglet sans adresse lisible : celle de l'onglet
-            if (frameUrl.Length == 0 && isMain && tab != null) frameUrl = MainUrlOf(tab);
             try { Handle(source, frame, text, tab, ownerExt, frameUrl, isMain); }
             catch { }
         });
@@ -980,7 +1014,7 @@ public static partial class ExtensionHost
     /// puis, pour le cadre principal, c'est celle de la page. Sans cela, une page autorisée (externally_connectable) était
     /// refusée « depuis  » (Proton → Pass) et une page d'extension en onglet n'était pas reconnue.
     /// </summary>
-    static (string Url, bool IsMain) FrameUrlOf(ChromiumWebBrowser source, IFrame? frame)
+    internal static (string Url, bool IsMain) FrameUrlOf(ChromiumWebBrowser source, IFrame? frame)
     {
         string url = "";
         bool isMain = true;
@@ -1009,14 +1043,7 @@ public static partial class ExtensionHost
             try { if (!source.IsDisposed && source.GetBrowser()?.MainFrame is { IsValid: true } mf1) { url = mf1.Url ?? ""; isMain = true; } } catch { }
         }
         if (url.Length == 0 && TraceOn) ChromeExtensions.Log("message d'une page sans adresse de cadre : " + diag);
-        return (url, isMain);
-    }
-
-    /// <summary>Adresse du document principal d'un onglet (fil de l'interface).</summary>
-    static string MainUrlOf(BrowserTab tab)
-    {
-        try { if (tab.Browser?.GetBrowser()?.MainFrame is { IsValid: true } mf && !string.IsNullOrEmpty(mf.Url)) return mf.Url; } catch { }
-        try { return tab.Browser?.Address ?? tab.Url ?? ""; } catch { return ""; }
+        return (ExtensionWar.ToPage(url), isMain);
     }
 
     /// <summary>Ce qu'un script de page a le droit de demander (comme dans Chrome).</summary>
@@ -1366,13 +1393,6 @@ public static partial class ExtensionHost
             case "offscreen.create": Ok(null); CreateOffscreen(ext, Arg(0).ValueKind == JsonValueKind.String ? Arg(0).GetString() : null); break;
             case "offscreen.close": Ok(null); CloseOffscreen(extId); break;
             case "offscreen.has": Ok(Offscreens.ContainsKey(extId)); break;
-            case "popup.size":
-                if (_popup?.Child is Border { Child: ChromiumWebBrowser pv } && pv == source)
-                {
-                    pv.Width = Math.Clamp(Arg(0).ValueKind == JsonValueKind.Number ? Arg(0).GetDouble() : 360, 25, 800);
-                    pv.Height = Math.Clamp(Arg(1).ValueKind == JsonValueKind.Number ? Arg(1).GetDouble() : 480, 25, 600);
-                }
-                break;
             default:
                 // Suite de l'API (ExtensionHost.More.cs)
                 if (!HandleMore(me, ext, tab, source, op, args, Ok, Err)) { ChromeExtensions.Log($"[{extId}] opération non gérée : {op}"); Ok(null); }
@@ -1412,6 +1432,7 @@ public static partial class ExtensionHost
     static string? Absolute(ChromeExtension ext, string? url)
     {
         if (string.IsNullOrWhiteSpace(url)) return null;
+        url = ExtensionWar.ToPage(url);
         if (Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme is "http" or "https") return url;
         if (url.StartsWith("chrome-extension://")) url = Regex.Replace(url, "^chrome-extension://[^/]+/", "");
         // Page de l'extension : avec son API

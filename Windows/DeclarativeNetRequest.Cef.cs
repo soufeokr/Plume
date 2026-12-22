@@ -17,6 +17,14 @@ public static partial class DeclarativeNetRequest
     /// </summary>
     static readonly ConcurrentDictionary<string, long> InternalRedirects = new();
 
+    /// <summary>Requêtes d'un site qu'une règle vient d'envoyer vers un fichier de son extension (script de régie neutralisé).</summary>
+    static readonly ConcurrentDictionary<ulong, string> FileRedirects = new();
+
+    /// <summary>Cette requête a été redirigée ici par une règle, pas demandée par le site : le fichier est servi, même « use_dynamic_url ».</summary>
+    public static bool IsFileRedirect(IRequest request) =>
+        // Le numéro peut resservir dans un autre onglet : une seule fois, et pour cette adresse exacte
+        !FileRedirects.IsEmpty && FileRedirects.TryRemove(request.Identifier, out var url) && url == request.Url;
+
     static string NoFragment(string url) { int h = url.IndexOf('#'); return h < 0 ? url : url[..h]; }
 
     /// <summary>Navigation vers une page de Plume : vient-elle d'une redirection DNR toute récente ? (une seule fois)</summary>
@@ -97,6 +105,11 @@ public static partial class DeclarativeNetRequest
             {
                 if (InternalRedirects.Count > 100) InternalRedirects.Clear();
                 InternalRedirects[NoFragment(outcome.Url)] = Environment.TickCount64;
+            }
+            else if (IsPlume(outcome.Url))
+            {
+                if (FileRedirects.Count > 2000) FileRedirects.Clear();
+                FileRedirects[request.Identifier] = outcome.Url;
             }
             try { request.Url = outcome.Url; return 2; }
             catch { return 0; }

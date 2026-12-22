@@ -29,6 +29,7 @@ public partial class MainWindow
     internal SettingsWindow? SelfTestSettings => _settingsWindow;
     internal void SelfTestOpenSettings() => OpenSettings();
     internal void SelfTestExtensionsPanel(bool show) { if (show) ShowExtensionsPanel(); else if (_extPanel != null) _extPanel.IsOpen = false; }
+    internal FrameworkElement? SelfTestExtensionsPanelCard => _extPanel is { IsOpen: true } ? _extPanel.Child as FrameworkElement : null;
     internal Task<BrowserTab> SelfTestNewTab(string url, bool isPrivate) => NewTab(url, isPrivate: isPrivate);
 
     /// <summary>Appelé une fois la fenêtre prête : pages d'arrière-plan des extensions et bouton de la barre.</summary>

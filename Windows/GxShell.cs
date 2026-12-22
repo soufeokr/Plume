@@ -243,48 +243,89 @@ public static class GxShell
     }
 
     /// <summary>
-    /// Défilement doux de Chromium : environ 100 px par cran de molette, animé sur ~150 ms avec un ralenti à la fin
-    /// (au lieu des 48 px secs d'une liste WPF).
+    /// Défilement doux des pages de Plume : la molette est prise dès l'entrée de la page (les listes à l'intérieur n'arrêtent pas
+    /// le mouvement). Les autres listes passent par <see cref="Wheel"/>, avec le même mouvement.
     /// </summary>
-    public static void SmoothScroll(ScrollViewer viewer, double pixelsPerNotch = 64)
+    public static void SmoothScroll(ScrollViewer viewer)
     {
-        // Défilement amorti indépendant de la fréquence d'affichage : la distance restante est divisée
-        // par ~2,7 toutes les 40 ms (≈ 200 ms pour arriver), comme le défilement doux de Chromium.
-        double target = 0;
-        bool animating = false;
-        TimeSpan last = TimeSpan.Zero;
-        void Step(object? s, EventArgs e)
-        {
-            var now = e is RenderingEventArgs r ? r.RenderingTime : TimeSpan.FromTicks(DateTime.Now.Ticks);
-            if (now == last) return; // même image : rien à faire
-            double dt = last == TimeSpan.Zero ? 1 / 60.0 : Math.Min((now - last).TotalSeconds, 0.1);
-            last = now;
-            var current = viewer.VerticalOffset;
-            var next = current + (target - current) * (1 - Math.Exp(-dt / 0.07)); // plus posé (~300 ms)
-            if (Math.Abs(target - next) < 0.5) next = target;
-            viewer.ScrollToVerticalOffset(Math.Round(next));
-            if (next == target || viewer.ScrollableHeight <= 0)
-            {
-                CompositionTarget.Rendering -= Step;
-                animating = false;
-            }
-        }
         viewer.PreviewMouseWheel += (_, e) =>
         {
             if (viewer.ScrollableHeight <= 0) return;
             if (Math.Abs(e.Delta) >= 120 && InsideCarousel(e.OriginalSource as DependencyObject, viewer)) return; // molette : la rangée défile
-            if (!animating) target = viewer.VerticalOffset;
-            target = Math.Clamp(target - e.Delta / 120.0 * pixelsPerNotch, 0, viewer.ScrollableHeight);
+            SmoothWheel(viewer, e.Delta);
             e.Handled = true;
-            if (!animating)
-            {
-                animating = true;
-                last = TimeSpan.Zero;
-                CompositionTarget.Rendering += Step;
-            }
         };
-        viewer.Unloaded += (_, _) => { if (animating) { CompositionTarget.Rendering -= Step; animating = false; } };
     }
+
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ScrollViewer, Glide> Glides = new();
+
+    /// <summary>Un mouvement de molette : 64 px par cran, posé (~300 ms).</summary>
+    public static void SmoothWheel(ScrollViewer viewer, int delta) => Glides.GetValue(viewer, v => new Glide(v, false, 0.07)).By(-delta / 120.0 * 64);
+
+    /// <summary>
+    /// Défilement amorti, indépendant de la fréquence d'affichage : la distance restante est divisée par ~2,7 à chaque
+    /// <paramref name="ease"/> secondes. La position est gardée avec ses décimales : relue arrondie dans la liste, elle n'arrivait
+    /// jamais au bout (les derniers pixels s'arrondissaient à la position actuelle) et l'animation tournait sans fin.
+    /// </summary>
+    sealed class Glide
+    {
+        readonly ScrollViewer _viewer;
+        readonly bool _horizontal;
+        readonly double _ease;
+        double _target, _position, _shown;
+        bool _running;
+        TimeSpan _last;
+
+        public Glide(ScrollViewer viewer, bool horizontal, double ease)
+        {
+            _viewer = viewer; _horizontal = horizontal; _ease = ease;
+            viewer.Unloaded += (_, _) => Stop();
+        }
+
+        double Offset => _horizontal ? _viewer.HorizontalOffset : _viewer.VerticalOffset;
+        double Limit => _horizontal ? _viewer.ScrollableWidth : _viewer.ScrollableHeight;
+
+        public void By(double pixels) => To((_running ? _target : Offset) + pixels);
+
+        public void To(double offset)
+        {
+            _target = Math.Clamp(offset, 0, Limit);
+            if (_running) return;
+            _position = _shown = Offset;
+            _last = TimeSpan.Zero;
+            _running = true;
+            CompositionTarget.Rendering += Step;
+        }
+
+        void Stop()
+        {
+            if (!_running) return;
+            CompositionTarget.Rendering -= Step;
+            _running = false;
+        }
+
+        void Step(object? s, EventArgs e)
+        {
+            var now = ((RenderingEventArgs)e).RenderingTime;
+            if (now == _last) return; // même image : rien à faire
+            // Barre tirée à la souris, clavier, page changée : la main passe à l'utilisateur
+            if (Math.Abs(Offset - _shown) > 1) { Stop(); return; }
+            double dt = _last == TimeSpan.Zero ? 1 / 60.0 : Math.Min((now - _last).TotalSeconds, 0.1);
+            _last = now;
+            _target = Math.Min(_target, Limit);
+            _position += (_target - _position) * (1 - Math.Exp(-dt / _ease));
+            if (Math.Abs(_target - _position) < 0.5) _position = _target;
+            _shown = _position == _target ? _target : Math.Clamp(Math.Round(_position), 0, Limit);
+            if (_horizontal) _viewer.ScrollToHorizontalOffset(_shown); else _viewer.ScrollToVerticalOffset(_shown);
+            if (_position == _target) Stop();
+        }
+
+        /// <summary>Banc de test.</summary>
+        public bool Running => _running;
+    }
+
+    /// <summary>Banc de test : la liste défile encore.</summary>
+    internal static bool SelfTestGliding(ScrollViewer viewer) => Glides.TryGetValue(viewer, out var g) && g.Running;
 
     /// <summary>Rangées horizontales, et ce qu'il faut faire quand on glisse de côté sur le pavé tactile.</summary>
     public static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ScrollViewer, Action<double>> HorizontalScrollers = new();
@@ -343,49 +384,21 @@ public static class GxShell
         sv.ScrollChanged += (_, _) => Update();
         bar.SizeChanged += (_, _) => Update();
 
-        double target = 0;
-        bool animating = false;
-        TimeSpan last = TimeSpan.Zero;
-        void Step(object? s, EventArgs e)
-        {
-            var now = e is RenderingEventArgs r ? r.RenderingTime : TimeSpan.Zero;
-            if (now == last) return;
-            double dt = last == TimeSpan.Zero ? 1 / 60.0 : Math.Min((now - last).TotalSeconds, 0.1);
-            last = now;
-            var cur = sv.HorizontalOffset;
-            var next = cur + (target - cur) * (1 - Math.Exp(-dt / 0.05));
-            if (Math.Abs(target - next) < 0.5) next = target;
-            sv.ScrollToHorizontalOffset(Math.Round(next));
-            if (next == target) { CompositionTarget.Rendering -= Step; animating = false; }
-        }
-        void GoTo(double offset)
-        {
-            target = Math.Clamp(offset, 0, sv.ScrollableWidth);
-            if (animating) return;
-            animating = true;
-            last = TimeSpan.Zero;
-            CompositionTarget.Rendering += Step;
-        }
+        var glide = new Glide(sv, true, 0.05);
         // Molette de souris (crans de 120) : la rangée défile ; pavé tactile vertical (petits pas) : la page défile
         sv.PreviewMouseWheel += (_, e) =>
         {
             if (sv.ScrollableWidth <= 0 || Math.Abs(e.Delta) < 120) return;
-            if (!animating) target = sv.HorizontalOffset;
-            GoTo(target - e.Delta / 120.0 * 140);
+            glide.By(-e.Delta / 120.0 * 140);
             e.Handled = true;
         };
         // Glissement horizontal du pavé tactile (WM_MOUSEHWHEEL, relayé par la fenêtre) : suit le doigt
-        HorizontalScrollers.AddOrUpdate(sv, delta =>
-        {
-            if (!animating) target = sv.HorizontalOffset;
-            GoTo(target + delta);
-        });
-        sv.Unloaded += (_, _) => { if (animating) { CompositionTarget.Rendering -= Step; animating = false; } };
+        HorizontalScrollers.AddOrUpdate(sv, glide.By);
         void FromBar(double x)
         {
             double w = bar.ActualWidth, tw = thumb.Width;
             if (w <= tw) return;
-            GoTo((x - tw / 2) / (w - tw) * sv.ScrollableWidth);
+            glide.To((x - tw / 2) / (w - tw) * sv.ScrollableWidth);
         }
         bar.MouseLeftButtonDown += (_, e) => { bar.CaptureMouse(); FromBar(e.GetPosition(bar).X); e.Handled = true; };
         bar.MouseMove += (_, e) => { if (bar.IsMouseCaptured) FromBar(e.GetPosition(bar).X); };

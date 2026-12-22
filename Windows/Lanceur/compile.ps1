@@ -16,6 +16,7 @@ if (-not (Test-Path $tmp)) {
   Expand-Archive "$tmp.zip" $tmp
 }
 $include = (Get-ChildItem $tmp -Recurse -Filter cef_app.h | Where-Object { $_.Directory.Name -eq 'include' } | Select-Object -First 1).Directory.Parent.FullName
+Select-String -Path (Join-Path $include 'include\cef_version.h') -Pattern 'define CEF_VERSION "' | ForEach-Object { Write-Output $_.Line }
 $libcef = Get-ChildItem $tmp -Recurse -Filter libcef.lib | Where-Object { $_.FullName -match 'x64' } | Select-Object -First 1
 $wrapper = Get-ChildItem $tmp -Recurse -Filter libcef_dll_wrapper.lib | Where-Object { $_.FullName -match 'x64' -and $_.FullName -notmatch 'Debug' } | Sort-Object FullName | Select-Object -Last 1
 Write-Output "En-têtes : $include", "libcef : $($libcef.FullName)", "wrapper : $($wrapper.FullName)"

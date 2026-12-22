@@ -69,6 +69,12 @@ public static class Engine
             DomainName = BrowserTab.StartHost,
             SchemeHandlerFactory = StartPageFactory(),
         });
+        // Fichiers d'extension dans les pages des sites (voir ExtensionWar) ; mêmes options que Lanceur/Plume.cpp
+        cef.RegisterScheme(new CefCustomScheme
+        {
+            SchemeName = ExtensionWar.Scheme, IsStandard = true, IsSecure = true, IsCorsEnabled = true, IsCSPBypassing = true, IsFetchEnabled = true,
+            IsLocal = false, IsDisplayIsolated = false, SchemeHandlerFactory = new NoPageFactory(),
+        });
         // Vie privée : pas d'adresse IP locale révélée par WebRTC (les appels vidéo marchent toujours)
         // Une extension (VPN : privacy.network.webRTCIPHandlingPolicy) peut l'avoir rendue plus stricte (voir ExtensionNet)
         var webrtc = ExtensionNet.StartupWebRtcPolicy();
@@ -156,6 +162,13 @@ public static class Engine
             try { if (ExtensionWar.FrameHandler(request) is { } war) return war; } catch { }
             return _inner.Create(browser, frame, schemeName, request);
         }
+    }
+
+    /// <summary>plume-ext:// est servi par PlumeResourceHandler, qui sait qui demande ; nulle part ailleurs.</summary>
+    sealed class NoPageFactory : ISchemeHandlerFactory
+    {
+        public IResourceHandler Create(IBrowser browser, IFrame frame, string schemeName, IRequest request) =>
+            new ResourceHandler("text/plain", new MemoryStream(), true) { StatusCode = 404, StatusText = "Not Found" };
     }
 
     /// <summary>Le dernier onglet privé est fermé : sa session (cookies, cache) est oubliée.</summary>
@@ -363,7 +376,8 @@ public sealed class PlumeRequestHandler : RequestHandler
     {
         // Les pages internes de Plume ne s'ouvrent jamais dans un cadre d'un site
         bool cancel;
-        if (!frame.IsMain)
+        if (!frame.IsMain && ExtensionWar.IsSite(request.Url)) cancel = false; // PlumeResourceHandler sait qui demande : il sert ou refuse
+        else if (!frame.IsMain)
             cancel = Uri.TryCreate(request.Url, UriKind.Absolute, out var sub) && sub.Host.Equals(BrowserTab.StartHost, StringComparison.OrdinalIgnoreCase) &&
                      !ExtensionWar.IsWebAccessible(request.Url ?? "", out _); // sauf les pages web_accessible_resources d'une extension
         else
@@ -378,7 +392,7 @@ public sealed class PlumeRequestHandler : RequestHandler
 
     protected override IResourceRequestHandler GetResourceRequestHandler(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame,
         IRequest request, bool isNavigation, bool isDownload, string requestInitiator, ref bool disableDefaultHandling)
-        => new PlumeResourceHandler(this);
+        => new PlumeResourceHandler(this, requestInitiator);
 
     protected override void OnRenderProcessTerminated(IWebBrowser chromiumWebBrowser, IBrowser browser, CefTerminationStatus status, int errorCode, string errorMessage)
         => Crashed?.Invoke();
@@ -407,11 +421,24 @@ public sealed class PlumeRequestHandler : RequestHandler
 public sealed class PlumeResourceHandler : ResourceRequestHandler
 {
     readonly PlumeRequestHandler _owner;
-    public PlumeResourceHandler(PlumeRequestHandler owner) => _owner = owner;
+    readonly string? _initiator;
+    public PlumeResourceHandler(PlumeRequestHandler owner, string? initiator) { _owner = owner; _initiator = initiator; }
 
     // Pages d'extension : appels vers les sites sans blocage CORS (voir ExtensionCors)
     protected override IResourceHandler? GetResourceHandler(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request)
     {
+        // Fichier d'une extension dans la page d'un site ; jamais dans un onglet privé
+        if (ExtensionWar.IsSite(request.Url)) { try { if (!_owner.Private) return ExtensionWar.Serve(request, _initiator); } catch { } return null; }
+        try { if (_owner.DnrTabId != null && ExtensionWar.Refuse(request, _initiator) is { } none) return none; } catch { }
+        // Cadre d'une extension servi par plume-ext:// : ses appels vers les sites de ses permissions, eux seuls, passent sans
+        // blocage CORS. Tout autre appel (réseau local compris) suit les règles ordinaires du moteur.
+        try
+        {
+            if (_owner.DnrTabId != null && !_owner.Private && request.ResourceType == ResourceType.Xhr && ExtensionWar.OwnerOfOrigin(_initiator) is { } from &&
+                WebRequest.IsWeb(request.Url) && ExtensionPermissions.Of(from).Allows(request.Url, ExtensionNet.GrantedOf(from.Id)))
+                return new ExtensionCors.Handler(from, onlyAllowed: true);
+        }
+        catch { }
         // Ressource redirigée par une extension (webRequest) vers data: ou vers un de ses fichiers : servie ici
         try { if (_owner.DnrTabId != null && WebRequest.Substitute(request) is { } sub) return sub; } catch { }
         try { if (ExtensionCors.Applies(browser, request)) return new ExtensionCors.Handler(ExtensionHost.OwnerOf(browser)); } catch { }
@@ -447,6 +474,8 @@ public sealed class PlumeResourceHandler : ResourceRequestHandler
 
     protected override CefReturnValue OnBeforeResourceLoad(IWebBrowser chromiumWebBrowser, IBrowser browser, IFrame frame, IRequest request, IRequestCallback callback)
     {
+        // Fichiers d'extension : ni bloqués, ni montrés aux extensions (chrome.webRequest ne voit pas chrome-extension://)
+        if (ExtensionWar.IsSite(request.Url)) return CefReturnValue.Continue;
         try
         {
             if (App.Settings.GlobalPrivacyControl)
@@ -500,12 +529,57 @@ public sealed class PlumeLifeSpanHandler : LifeSpanHandler
     }
 }
 
+/// <summary>
+/// Navigateur de Plume. CefSharp donne avec chaque message d'une page (CefSharp.PostMessage) un cadre qu'il détruit aussitôt,
+/// alors que l'évènement JavascriptMessageReceived arrive plus tard, sur un autre fil : le cadre n'était presque jamais
+/// lisible. Un message d'une iframe d'extension passait pour un message de la page, et la réponse partait à la page : la liste
+/// de Proton Pass n'apprenait jamais son port et ne s'ouvrait pas. Ici, le cadre est repris tout de suite.
+/// </summary>
+public sealed class PlumeBrowser : ChromiumWebBrowser, CefSharp.Internals.IWebBrowserInternal
+{
+    /// <summary>(cadre qui parle, message, adresse de ce cadre au moment de l'envoi) — hors du fil du moteur et de celui de l'interface.</summary>
+    public event Action<IFrame?, object?, (string Url, bool IsMain)>? Message;
+
+    public PlumeBrowser() { }
+    public PlumeBrowser(string address) : base(address) { }
+
+    void CefSharp.Internals.IWebBrowserInternal.SetJavascriptMessageReceived(JavascriptMessageReceivedEventArgs args)
+    {
+        IFrame? frame;
+        (string Url, bool IsMain) from;
+        try
+        {
+            frame = args.Browser.GetFrameByIdentifier(args.Frame.Identifier);
+            if (frame == null && !args.Frame.IsMain) return; // iframe déjà fermée : jamais confondue avec la page
+            // Lue ici : quelques millisecondes plus tard, la page a pu changer, et l'ancienne passer pour la nouvelle
+            from = (ExtensionWar.ToPage(args.Frame.Url ?? ""), args.Frame.IsMain);
+            if (from.Url.Length == 0) from = ExtensionHost.FrameUrlOf(this, frame);
+        }
+        catch { return; }
+        var message = args.Message;
+        // Un par un, dans l'ordre d'envoi : Proton Pass envoie « remplir » puis « fermer la liste », et refuse de remplir une
+        // liste déjà fermée. Avec une tâche par message, le second passait parfois devant.
+        lock (_order) _last = _last.ContinueWith(_ => { try { Message?.Invoke(frame, message, from); } catch { } }, TaskScheduler.Default);
+    }
+    readonly object _order = new();
+    Task _last = Task.CompletedTask;
+}
+
 /// <summary>Plein écran, icône du site et lien survolé.</summary>
 public sealed class PlumeDisplayHandler : DisplayHandler
 {
     public Action<bool>? Fullscreen;
     public Action<IList<string>>? Favicons;
     public Action<string>? Status;
+    /// <summary>Taille voulue par le contenu (fenêtres d'extension, voir ExtensionHost.OpenAction).</summary>
+    public Action<CefSharp.Structs.Size>? AutoResized;
+
+    protected override bool OnAutoResize(IWebBrowser chromiumWebBrowser, IBrowser browser, CefSharp.Structs.Size newSize)
+    {
+        if (AutoResized == null) return false;
+        Engine.OnUi(() => AutoResized?.Invoke(newSize));
+        return true;
+    }
 
     protected override void OnFullscreenModeChange(IWebBrowser chromiumWebBrowser, IBrowser browser, bool fullscreen)
         => Engine.OnUi(() => Fullscreen?.Invoke(fullscreen));

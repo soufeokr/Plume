@@ -57,7 +57,8 @@ public partial class MainWindow
         sep.SetResourceReference(Border.BackgroundProperty, "Border");
         stack.Children.Add(sep);
         var manage = PanelRow();
-        var mi = new StackPanel { Orientation = Orientation.Horizontal };
+        manage.Margin = new Thickness(4, 4, 4, 0);
+        var mi = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 3, 0, 3) };
         var gear = new Path { Data = (Geometry)FindResource("G_Settings"), Width = 18, Height = 18, Stretch = Stretch.Uniform, StrokeThickness = 1.5, Margin = new Thickness(0, 0, 14, 0) };
         gear.SetResourceReference(Shape.StrokeProperty, "TextMain");
         mi.Children.Add(gear);
@@ -72,6 +73,7 @@ public partial class MainWindow
         card.SetResourceReference(Border.BackgroundProperty, "BgPanel");
         card.SetResourceReference(Border.BorderBrushProperty, "Border");
         card.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 18, ShadowDepth = 3, Opacity = 0.45 };
+        Ui.PopupFont(card);
 
         _extPanel = new Popup
         {
@@ -106,13 +108,12 @@ public partial class MainWindow
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var main = PanelRow();
-        main.Padding = new Thickness(12, 8, 8, 8);
-        var content = new StackPanel { Orientation = Orientation.Horizontal };
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 1, 0, 1) };
         content.Children.Add(ExtIcon(e, 20));
-        var name = new TextBlock { Text = e.Name, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 200, Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        var badge = ExtensionHost.Badge(e.Id);
+        var name = new TextBlock { Text = e.Name, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = badge != "" ? 175 : 215, Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         name.SetResourceReference(TextBlock.ForegroundProperty, "TextMain");
         content.Children.Add(name);
-        var badge = ExtensionHost.Badge(e.Id);
         if (badge != "")
         {
             var b = new Border { CornerRadius = new CornerRadius(3), Padding = new Thickness(4, 0, 4, 0), Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -181,8 +182,9 @@ public partial class MainWindow
 
     Button PanelRow()
     {
-        var b = new Button { HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(16, 10, 16, 10), Cursor = Cursors.Hand };
-        b.SetResourceReference(StyleProperty, "FlatButton");
+        // « TextButton » : toute la largeur, texte à gauche (« FlatButton » est un bouton d'icône : 34 px, centré, police d'icônes)
+        var b = new Button { Cursor = Cursors.Hand };
+        b.SetResourceReference(StyleProperty, "TextButton");
         return b;
     }
 
@@ -252,6 +254,7 @@ public partial class MainWindow
                 bb.SetResourceReference(Border.BackgroundProperty, "Accent");
                 var bt = new TextBlock { Text = badge.Length > 4 ? badge[..4] : badge, FontSize = 9 };
                 bt.SetResourceReference(TextBlock.ForegroundProperty, "OnAccent");
+                bt.SetResourceReference(TextBlock.FontFamilyProperty, "UiFont"); // le bouton est en police d'icônes
                 bb.Child = bt;
                 grid.Children.Add(bb);
             }

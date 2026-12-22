@@ -30,7 +30,17 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         SourceInitialized += (_, _) =>
+        {
             HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(WndProc);
+            FollowScreen();
+            LocationChanged += (_, _) => { if (Wheel.MonitorChanged(new WindowInteropHelper(this).Handle)) FollowScreen(); };
+        };
+    }
+
+    /// <summary>Les pages sont dessinées à la fréquence de l'écran où est la fenêtre.</summary>
+    internal void FollowScreen()
+    {
+        if (Wheel.UpdateFrameRate(new WindowInteropHelper(this).Handle)) foreach (var tab in _tabs) tab.ApplyBackgroundMode();
     }
 
     /// <summary>
@@ -39,12 +49,14 @@ public partial class MainWindow : Window
     /// </summary>
     IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        const int WM_GETMINMAXINFO = 0x0024, WM_MOUSEHWHEEL = 0x020E;
+        const int WM_GETMINMAXINFO = 0x0024, WM_MOUSEHWHEEL = 0x020E, WM_DISPLAYCHANGE = 0x007E, WM_EXITSIZEMOVE = 0x0232;
+        // Autre écran ou autre fréquence : les pages suivent
+        if (msg is WM_DISPLAYCHANGE or WM_EXITSIZEMOVE) FollowScreen();
         if (msg == WM_MOUSEHWHEEL)
         {
             // Glissement de côté sur le pavé tactile : WPF ne le transmet pas, on le donne à la rangée sous la souris
             int delta = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
-            if (GxShell.HorizontalWheel(Mouse.DirectlyOver as DependencyObject, delta * 0.9)) handled = true;
+            if (Wheel.Horizontal(delta) || GxShell.HorizontalWheel(Mouse.DirectlyOver as DependencyObject, delta * 0.9)) handled = true;
             return IntPtr.Zero;
         }
         if (msg != WM_GETMINMAXINFO || _fullscreen) return IntPtr.Zero;
@@ -420,6 +432,18 @@ public partial class MainWindow : Window
         _active.ZoomTouched = true;
         _active.ZoomFactor = next;
         UpdateToolbar();
+    }
+
+    int _wheelZoom;
+
+    /// <summary>Ctrl + molette : le moteur a zoomé tout seul (sauf si la page garde le geste pour elle) ; Plume reprend sa valeur.</summary>
+    async Task SyncWheelZoomAsync(BrowserTab tab)
+    {
+        // Seulement après le dernier cran : une valeur lue entre deux crans ramènerait la page en arrière
+        int turn = ++_wheelZoom;
+        await Task.Delay(200);
+        if (turn != _wheelZoom) return;
+        if (await tab.ReadZoomAsync() && tab == _active) UpdateToolbar();
     }
 
     void ResetZoom()

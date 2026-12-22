@@ -73,8 +73,11 @@ public static partial class SelfTest
         new() { Key = "showdown-fr", Name = "Pokémon Showdown FR", Source = "jfnmkihlclfepcjmfeobaijabammoegd", Pages = new[] { "https://play.pokemonshowdown.com/" } },
         new() { Key = "premid", Name = "PreMiD", Source = "agjnjboanicjcpenljmaaigopkgdnihi", Pages = new[] { "https://www.youtube.com/" }, Known = new KnownError[] {
             // Rapport d'erreurs de PreMiD vers ses développeurs : Sentry s'arrête si l'adresse n'est pas chrome-extension://. Rien d'autre n'en dépend.
-            new() { Ctx = "popup", Pattern = @"\[Sentry\] You cannot use Sentry\.init\(\) in a browser extension", Why = "envoi des rapports d'erreur de PreMiD à ses développeurs, coupé ; sans effet pour l'utilisateur" } } },
-        new() { Key = "proton-pass", Name = "Proton Pass", Source = "ghmbeldphafepmbegfdlkpapadhbakde", Pages = new[] { "https://account.proton.me/", Example }, Checks = new[] { "pass-installed" }, Known = new KnownError[] {
+            new() { Ctx = "popup", Pattern = @"\[Sentry\] You cannot use Sentry\.init\(\) in a browser extension", Why = "envoi des rapports d'erreur de PreMiD à ses développeurs, coupé ; sans effet pour l'utilisateur" },
+            // Premier lancement : sa page d'accueil enregistre la langue, et watchLanguageChanges() appelle i18next.changeLanguage()
+            // dans l'arrière-plan avant son init() (this.store encore indéfini). Lu dans son code, pas essayé dans Chrome.
+            new() { Ctx = "bg", Pattern = @"reading 'hasLanguageSomeTranslations'", Why = "PreMiD change de langue avant d'avoir préparé ses traductions, au premier lancement seulement" } } },
+        new() { Key = "proton-pass", Name = "Proton Pass", TimeoutSec = 330, Source = "ghmbeldphafepmbegfdlkpapadhbakde", Pages = new[] { "https://account.proton.me/", Example }, Checks = new[] { "pass-installed" }, Known = new KnownError[] {
             // settings.js : sans compte connecté, la page n'affiche qu'un symbole d'attente au centre (« authorized ? réglages : icône »)
             new() { Ctx = "options", Pattern = "^page vide$", Why = "réglages de Proton Pass : seulement un symbole d'attente tant qu'aucun compte n'est connecté, identique dans Chrome" } } },
         new() { Key = "proton-vpn", Name = "Proton VPN", Source = "jplgfhpmjnbigmhklmmbgecoobifkmpa", Checks = new[] { "proxy" } },
@@ -110,7 +113,8 @@ public static partial class SelfTest
         new() { Key = "grammarly", Name = "Grammarly", Source = "kbfnbcaeplbcioakkpcpgfkobkghlhen", Pages = new[] { Example }, Checks = new[] { "grammarly-session" },
                 KnownErrors = new[] { "failed to read a CSRFToken cookie", "Failed to get Iterable client access token 401", "SideEffect getting Iterable client access token failed: bgFirstStart 401", "Manage storage timeout to get" } },
         new() { Key = "adblock-plus-opera", Name = "Adblock Plus (Opera)", Source = "opera:adblock-plus", Pages = new[] { Example }, Checks = new[] { "block-ads-easylist" }, Last = true, TimeoutSec = 300 },
-        new() { Key = BrowserKey, Name = "Le navigateur lui-même", Source = "", TimeoutSec = 420, Last = true },
+        new() { Key = BrowserKey, Name = "Le navigateur lui-même", Source = "", TimeoutSec = 520, Last = true },
+        new() { Key = PageKey, Name = "Défilement et vidéos, comparés à Chrome et Edge", Source = "", TimeoutSec = 300, Last = true },
         new() { Key = MemoryKey, Name = "Mémoire, comparée à Chrome et Edge", Source = "", TimeoutSec = 380, Last = true },
         // Les 9 extensions de l'utilisateur ensemble, Plume fermé puis relancé avec ses données (SelfTest.Combined.cs)
         CombinedSpec(),
@@ -475,7 +479,7 @@ public static partial class SelfTest
         s.HardwareAcceleration = false;
         s.ForceDarkAllSites = false;
         s.DarkSites = false;
-        if (_spec.Key == BrowserKey) BrowserSettings(s); // le navigateur lui-même (SelfTest.Browser.cs)
+        if (_spec.Key is BrowserKey or PageKey) BrowserSettings(s); // le navigateur lui-même (SelfTest.Browser.cs)
         if (_spec.Key == MemoryKey) MemorySettings(s); // SelfTest.Memory.cs
         if (_spec.Sources.Length > 0) CombinedSettings(s); // réglages proches de ceux de l'utilisateur (SelfTest.Combined.cs)
         s.Save();
@@ -534,7 +538,7 @@ public static partial class SelfTest
         Application.Current.Dispatcher.BeginInvoke(new Action(async () =>
         {
             if (_spec.Sources.Length > 0) { await RunCombinedChildAsync(); return; } // ferme Plume lui-même (SelfTest.Combined.cs)
-            try { if (_spec.Key == BrowserKey) await RunBrowserAsync(); else if (_spec.Key == MemoryKey) await RunMemoryAsync(); else await RunChildAsync(); }
+            try { if (_spec.Key == BrowserKey) await RunBrowserAsync(); else if (_spec.Key == PageKey) await RunPageOnlyAsync(); else if (_spec.Key == MemoryKey) await RunMemoryAsync(); else await RunChildAsync(); }
             catch (Exception ex) { AddProblem("erreur du banc : " + ex); }
             Finish(null);
         }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
@@ -673,6 +677,12 @@ public static partial class SelfTest
             catch { }
         }
         Set("popup", ext.Popup == null ? new JsonObject { ["status"] = "aucune" } : await TestPageAsync(ext, ext.Popup, "popup", 400, 600));
+        // La vraie fenêtre, ouverte par le bouton, et le panneau du puzzle
+        var windowChecks = new List<JsonObject>();
+        { Step("fenêtre d'action"); windowChecks.Add(await PopupWindowTestAsync(main, ext, "fenetre-" + spec.Key)); }
+        Step("panneau des extensions");
+        windowChecks.Add(await PanelTestAsync(main));
+        Set("captures", Shots.DeepClone());
         if (under != null) { try { if (main.ExtTabs().Count() > 1) main.ExtClose(under); } catch { } }
         Step("options");
         // Plume ouvre toujours la page d'options dans un onglet (ExtensionHost.OpenOptions) : elle est testée là, avec son
@@ -685,6 +695,17 @@ public static partial class SelfTest
         foreach (var c in checks) if (c.Check is { World: "main", Url: { } u } && !pages.Contains(u)) pages.Add(u);
         if (pages.Count == 0 && ext.Scripts.Count > 0) pages.Add(CandidatePages.FirstOrDefault(u => ExpectsIsolated(ext, u)) ?? Example);
         var checkResults = new JsonArray();
+        foreach (var c in windowChecks) checkResults.Add(c);
+        if (spec.Key == "premid") { Step("connexion à Discord"); checkResults.Add(await PremidLoginTestAsync(main, ext)); }
+        if (spec.Key == "proton-pass")
+        {
+            Step("remplissage automatique");
+            checkResults.Add(await PassFillTestAsync(main, ext, "https://the-internet.herokuapp.com/login", "#username", "#password")); // sans CSP
+            checkResults.Add(await PassFillTestAsync(main, ext, "https://en.wikipedia.org/w/index.php?title=Special:UserLogin", "#wpName1", "#wpPassword1"));
+            // CSP stricte ; trois fois : l'ordre des messages (remplir, puis fermer la liste) se perdait une fois sur deux environ
+            for (int i = 0; i < 3; i++) checkResults.Add(await PassFillTestAsync(main, ext, "https://github.com/login", "#login_field", "#password"));
+            Set("captures", Shots.DeepClone());
+        }
         foreach (var c in checks.Where(c => c.Check == null)) { checkResults.Add(new JsonObject { ["name"] = c.Name, ["ok"] = false, ["msg"] = "vérification inconnue" }); }
         var pageReports = new JsonArray();
         int pageIndex = 0;
@@ -1047,6 +1068,7 @@ public static partial class SelfTest
         public bool Redirected;
         public string? Failed;
         public string? ResponseUrl;
+        public int Status;
     }
 
     static readonly string[] AdHostsAll = { "pagead2.googlesyndication.com", "www.google-analytics.com", "securepubads.g.doubleclick.net" };
@@ -1072,7 +1094,7 @@ public static partial class SelfTest
                         break;
                     }
                     case "Network.responseReceived":
-                        foreach (var ev in log.Where(x => x.Id == id)) ev.ResponseUrl = p.GetProperty("response").GetProperty("url").GetString();
+                        foreach (var ev in log.Where(x => x.Id == id)) { ev.ResponseUrl = p.GetProperty("response").GetProperty("url").GetString(); ev.Status = p.GetProperty("response").GetProperty("status").GetInt32(); }
                         break;
                     case "Network.loadingFailed":
                         foreach (var ev in log.Where(x => x.Id == id))
@@ -1116,6 +1138,8 @@ public static partial class SelfTest
             var local = chains.SelectMany(c => c.Skip(1).Select(e => e.Url).Append(c[^1].ResponseUrl)).FirstOrDefault(IsLocal);
             parts.Add($"{host} : fetch {fetch}, script {script} → {verdict}" + (verdict == "neutralisé" && local != null ? $" (vers {Trunc(local, 120)})" : "") + $" [{chains.Count} requête(s) vues]");
             if (required.Contains(host) && verdict == "chargé") all = false;
+            // Redirigée vers une ressource de l'extension que Plume refuse ensuite de servir : le site casse, au lieu d'être neutralisé
+            if (chains.SelectMany(c => c).FirstOrDefault(e => IsLocal(e.ResponseUrl) && e.Status >= 400) is { } lost) { all = false; parts.Add($"ressource introuvable ({lost.Status}) : {Trunc(lost.ResponseUrl!, 120)}"); }
         }
         var msg = string.Join(" ; ", parts) + " ; exigé : " + string.Join(", ", required);
         if (ctl != "chargé") { res["ok"] = false; res["msg"] = $"contrôle réseau en échec ({ctl}) : test non concluant. " + msg; }

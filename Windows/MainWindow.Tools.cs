@@ -98,6 +98,7 @@ public partial class MainWindow
         var card = new Border { Child = stackAll, Width = 560, CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1), Padding = new Thickness(4) };
         card.SetResourceReference(Border.BackgroundProperty, "BgPanel");
         card.SetResourceReference(Border.BorderBrushProperty, "Accent");
+        Ui.PopupFont(card);
 
         _tabSearch = new Popup
         {

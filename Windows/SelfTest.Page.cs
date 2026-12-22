@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Interop;
 using CefSharp;
+using Microsoft.Web.WebView2.Core;
 
 namespace Plume;
 

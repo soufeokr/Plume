@@ -7,6 +7,47 @@ namespace Plume;
 /// <summary>Appels à Windows : dossier Téléchargements, coins arrondis, plafond de processeur.</summary>
 static class Native
 {
+    // ───────── Processus du moteur (mesure de la mémoire) ─────────
+
+    [DllImport("ntdll.dll")]
+    static extern int NtQueryInformationProcess(IntPtr process, int infoClass, IntPtr info, int length, out int returned);
+
+    /// <summary>Processus parent (0 si Windows ne le dit pas).</summary>
+    public static int ParentPid(int pid)
+    {
+        var process = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+        if (process == IntPtr.Zero) return 0;
+        int size = IntPtr.Size * 6; // PROCESS_BASIC_INFORMATION : le parent est le dernier champ
+        var buffer = Marshal.AllocHGlobal(size);
+        try { return NtQueryInformationProcess(process, 0, buffer, size, out _) == 0 ? (int)Marshal.ReadIntPtr(buffer, IntPtr.Size * 5) : 0; }
+        finally { Marshal.FreeHGlobal(buffer); CloseHandle(process); }
+    }
+
+    /// <summary>Ligne de commande d'un processus ("" si illisible).</summary>
+    public static string CommandLine(int pid)
+    {
+        var process = OpenProcess(0x1000, false, pid);
+        if (process == IntPtr.Zero) return "";
+        try { return CommandLineOf(process); }
+        finally { CloseHandle(process); }
+    }
+
+    static string CommandLineOf(IntPtr process)
+    {
+        const int commandLine = 60; // ProcessCommandLineInformation : UNICODE_STRING suivie du texte
+        NtQueryInformationProcess(process, commandLine, IntPtr.Zero, 0, out var size);
+        if (size <= 0 || size > 1 << 20) return "";
+        var buffer = Marshal.AllocHGlobal(size);
+        try
+        {
+            if (NtQueryInformationProcess(process, commandLine, buffer, size, out _) != 0) return "";
+            int bytes = (ushort)Marshal.ReadInt16(buffer);
+            var text = Marshal.ReadIntPtr(buffer, IntPtr.Size);
+            return text == IntPtr.Zero ? "" : Marshal.PtrToStringUni(text, bytes / 2) ?? "";
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+
     // ───────── Dossier Téléchargements ─────────
 
     [DllImport("shell32.dll")]

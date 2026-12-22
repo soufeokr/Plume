@@ -1087,20 +1087,19 @@ public partial class BrowserTab
     double _lastTask; DateTime _lastTaskAt;
 
     /// <summary>Mémoire JavaScript de la page (octets) et processeur utilisé depuis la dernière mesure (%).</summary>
-    public async Task<(long Memory, double Cpu, double ProcessTime)> MetricsAsync()
+    public async Task<(long Memory, double Cpu)> MetricsAsync()
     {
-        if (Browser?.IsBrowserInitialized != true) return (0, 0, 0);
+        if (Browser?.IsBrowserInitialized != true) return (0, 0);
         if (!_perfEnabled) { await DevToolsAsync("Performance.enable"); _perfEnabled = true; }
         using var doc = await DevToolsAsync("Performance.getMetrics");
-        if (doc == null || !doc.RootElement.TryGetProperty("metrics", out var metrics)) return (0, 0, 0);
-        double heap = 0, task = 0, process = 0;
+        if (doc == null || !doc.RootElement.TryGetProperty("metrics", out var metrics)) return (0, 0);
+        double heap = 0, task = 0;
         foreach (var m in metrics.EnumerateArray())
         {
             var name = m.GetProperty("name").GetString();
             var value = m.GetProperty("value").GetDouble();
             if (name == "JSHeapTotalSize") heap = value;
             else if (name == "TaskDuration") task = value;
-            else if (name == "ProcessTime") process = value;
         }
         double cpu = 0;
         var now = DateTime.UtcNow;
@@ -1111,7 +1110,7 @@ public partial class BrowserTab
         }
         _lastTask = task;
         _lastTaskAt = now;
-        return ((long)heap, cpu, process);
+        return ((long)heap, cpu);
     }
 
     /// <summary>Menu du clic droit dans la page (fourni par la fenêtre).</summary>

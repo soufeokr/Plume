@@ -135,7 +135,7 @@ public static partial class SelfTest
         var steps = new List<(double T, double V)>();
         double before = start;
         for (int i = from; i < s.Count; i++) { var v = At(i, axis); if (v != before) { steps.Add((At(i, 0), v)); before = v; } }
-        o["px"] = Math.Round(before - start, 1);
+        o["px"] = Math.Round(before - start, 2);
         o["positions"] = steps.Count;
         o["ms"] = steps.Count > 0 ? Math.Round(steps[^1].T - steps[0].T) : 0;
         var w = (JsonArray)r["W"]!;

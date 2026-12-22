@@ -77,7 +77,7 @@ public static partial class SelfTest
         {
             case "/defilement": bytes = Encoding.UTF8.GetBytes(ScrollPage); break;
             case "/video":
-                if (c.Request.QueryString.ToString()!.Contains("cadre")) lock (Referers) Referers.Add(c.Request.Headers["Referer"] ?? "aucun");
+                if (c.Request.Url!.Query.Contains("cadre")) lock (Referers) Referers.Add(c.Request.Headers["Referer"] ?? "aucun");
                 bytes = Encoding.UTF8.GetBytes(VideoPage); break;
             case "/clip.mp4": bytes = Convert.FromBase64String(ClipMp4); type = "video/mp4"; break;
             case "/clip.webm": bytes = Convert.FromBase64String(ClipWebm); type = "video/webm"; break;
@@ -233,7 +233,7 @@ public static partial class SelfTest
         Set("defilement", plume);
 
         // Attendu : ce que fait Chrome sur la même page (mesures « reference-chrome »)
-        double Px(string name, string field = "px") => plume[name]?[field] is JsonNode v ? v.GetValue<double>() : 0;
+        double Px(string name, string field = "px") => plume[name]?[field] is JsonNode v ? double.Parse(v.ToString(), System.Globalization.CultureInfo.InvariantCulture) : 0;
         void Expect(string name, double px, double margin = 1.01) { if (Math.Abs(Px(name) - px) > margin) AddProblem($"défilement, {name} : {Px(name)} au lieu de {px}"); }
         if (!plume["premierPlan"]!.GetValue<bool>()) AddProblem("défilement : Plume n'était pas au premier plan, mesures sans valeur");
         Expect("cran", 100); Expect("cranHaut", -100); Expect("cinqCrans", 500); Expect("paveTactile", 100);

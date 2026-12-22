@@ -67,6 +67,17 @@ public static partial class SelfTest
         </script>
         """;
 
+    /// <summary>Lecteur dans un cadre d'un autre site : un clic demande le plein écran.</summary>
+    const string FullPage = """
+        <!doctype html><meta charset=utf-8><title>plein écran</title><body style="margin:0;background:#101820"><script>
+        var q=new URLSearchParams(location.search);
+        function dit(o){fetch('/rapport?k=plein',{method:'POST',body:JSON.stringify(o)})}
+        if(q.has('cadre')){document.body.innerHTML='<div id=v style="height:100vh;background:#24405c"></div>';
+          onclick=function(){v.requestFullscreen().then(function(){setTimeout(function(){dit({etat:!!document.fullscreenElement,largeur:innerWidth,ecran:screen.width})},600)},function(e){dit({etat:false,erreur:e.message})})}}
+        else document.body.innerHTML='<iframe allowfullscreen style="border:0;width:600px;height:400px" src="http://127.0.0.1:'+location.port+'/plein?cadre"></iframe>';
+        </script>
+        """;
+
     /// <summary>Pages et fichiers de ce banc ; faux si l'adresse n'est pas à lui.</summary>
     static bool ServePage(HttpListenerContext c)
     {
@@ -76,6 +87,7 @@ public static partial class SelfTest
         switch (path)
         {
             case "/defilement": bytes = Encoding.UTF8.GetBytes(ScrollPage); break;
+            case "/plein": bytes = Encoding.UTF8.GetBytes(FullPage); break;
             case "/video":
                 if (c.Request.Url!.Query.Contains("cadre")) lock (Referers) Referers.Add(c.Request.Headers["Referer"] ?? "aucun");
                 bytes = Encoding.UTF8.GetBytes(VideoPage); break;
@@ -241,8 +253,34 @@ public static partial class SelfTest
         Expect("ctrl", -0.1, 0.02); Expect("ctrlRetour", 0.1, 0.02);
         if (Px("barre") < 1000) AddProblem($"défilement : la barre tirée de 100 px n'a déplacé la page que de {Px("barre")} px");
         if (Px("cran", "positions") < 7 || Px("cran", "ms") is < 110 or > 300) AddProblem($"défilement : cran pas animé comme Chrome ({plume["cran"]})");
+        await FullscreenTestAsync(main, tab);
+        // Hébergeurs vidéo courants, en cadre sur un autre site : la liste de Plume ne doit pas les bloquer
+        var blocked = new[] { "video.sibnet.ru", "vidmoly.net", "sendvid.com", "vk.com", "ok.ru", "www.dailymotion.com", "player.vimeo.com", "www.youtube.com" }
+            .Where(h => AdBlocker.ShouldBlock($"https://{h}/embed/1", h, "example.com", CoreWebView2WebResourceContext.Document)
+                || AdBlocker.ShouldBlock($"https://{h}/v/master.m3u8", h, h, CoreWebView2WebResourceContext.XmlHttpRequest)
+                || AdBlocker.ShouldBlock($"https://{h}/v/1.mp4", h, h, CoreWebView2WebResourceContext.Media)).ToList();
+        Set("lecteursBloques", string.Join(", ", blocked));
+        if (blocked.Count > 0) AddProblem("lecteurs vidéo bloqués par la liste de Plume : " + string.Join(", ", blocked));
         if (!tab.ZoomTouched) AddProblem("Ctrl + molette : le zoom du moteur n'est pas repris par Plume");
         main.ExtClose(tab);
+    }
+
+    static async Task FullscreenTestAsync(MainWindow main, BrowserTab tab)
+    {
+        tab.Navigate(Page("/plein"));
+        await Loaded(tab, Page("/plein"));
+        await Task.Delay(1200);
+        main.Topmost = true;
+        var at = tab.Browser!.PointToScreen(new Point(300, 200));
+        SetCursorPos((int)at.X, (int)at.Y); await Task.Delay(150);
+        mouse_event(2, 0, 0, 0, IntPtr.Zero); await Task.Delay(40); mouse_event(4, 0, 0, 0, IntPtr.Zero);
+        await WaitUntil(() => Report("plein") != null, 5000, 50);
+        var o = Report("plein")?.DeepClone() as JsonObject;
+        Set("pleinEcran", o);
+        if (o?["etat"]?.GetValue<bool>() != true || o["largeur"]?.ToString() != o["ecran"]?.ToString()) AddProblem($"plein écran d'un lecteur en cadre : {o?.ToJsonString() ?? "aucune réponse"}");
+        await Js(tab, "document.exitFullscreen(),1");
+        await Task.Delay(600);
+        main.Topmost = false;
     }
 
     /// <summary>Liste de Plume sans réglage particulier : un cran la fait glisser jusqu'au bout, puis plus rien ne tourne.</summary>

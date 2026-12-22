@@ -79,15 +79,6 @@ jobs:
           dotnet publish Windows/Plume.csproj -c Release -r win-x64 --self-contained true
           -p:DebugType=none -p:Version=${{ steps.version.outputs.value }} -o publish
 
-      - name: ESSAI TEMPORAIRE (paquet officiel de CEF, même moteur, pour essayer pose.ps1)
-        shell: pwsh
-        run: |
-          $u = 'https://cef-builds.spotifycdn.com/cef_binary_154.0.34%2Bg14c5a08%2Bchromium-154.0.8037.98_windows64_minimal.tar.bz2'
-          Invoke-WebRequest $u -OutFile essai.tar.bz2
-          $sha = (Get-FileHash essai.tar.bz2 -Algorithm SHA256).Hash
-          @{ version = '154.0.34'; url = $u; sha256 = $sha } | ConvertTo-Json | Set-Content Windows/Moteur/moteur.json
-          Get-Content Windows/Moteur/moteur.json
-
       # Moteur avec les codecs H.264 et AAC, compilé par .github/workflows/moteur.yml ; moteur officiel s'il n'y en a pas
       - name: Moteur
         shell: pwsh

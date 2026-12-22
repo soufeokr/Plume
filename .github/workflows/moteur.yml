@@ -1,0 +1,405 @@
+# Moteur de Plume (CEF) compilé par nous depuis les sources officielles, avec les codecs H.264 et AAC (vidéos MP4 et HLS).
+# Le travail est dans Windows/Moteur/moteur.sh.
+#
+# Chromium demande une vingtaine d'heures sur les machines de GitHub, et un job n'en a que six : chaque job compile 5 h,
+# emballe tout l'arbre dans un artefact, et le suivant reprend où il s'est arrêté. Un job raté se relance seul
+# (« Re-run failed jobs ») : l'arbre du précédent reste 7 jours.
+#
+# Le résultat est l'artefact « moteur-codecs » (gardé 90 jours) : paquet « minimal » de CEF, SHA-256 et options.
+# Pour que Plume l'utilise : onglet Actions → « Moteur » → Run workflow, avec le numéro de cette exécution dans « publier ».
+# Le paquet est alors posé dans une pré-version « cef-… » (jamais prise pour une mise à jour de Plume, voir Updater.cs),
+# et il reste à recopier son SHA-256 dans Windows/Moteur/moteur.json.
+
+name: Moteur
+
+on:
+  # Un lancement à la main n'est possible que depuis la branche par défaut : en attendant, un push qui touche ce fichier
+  push:
+    branches: [agent-moteur]
+    paths: ['.github/workflows/moteur.yml']
+  workflow_dispatch:
+    inputs:
+      publier:
+        description: "Numéro d'une exécution terminée à publier (vide = compiler)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: moteur
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  MINUTES: "300" # la compilation s'arrête 5 h après le début du job : il reste de quoi emballer et envoyer l'arbre
+  DERNIER: "16"
+
+jobs:
+  publie:
+    name: Publication
+    if: github.event_name == 'workflow_dispatch' && inputs.publier != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: moteur-codecs
+          path: paquet
+          run-id: ${{ inputs.publier }}
+          github-token: ${{ github.token }}
+      - name: Pré-version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ inputs.publier }}
+        run: |
+          cd paquet
+          sha256sum -c ./*.sha256
+          version="$(basename ./*.tar.bz2)"; version="${version#cef_binary_}"; version="${version%%+*}"
+          # « + » est remplacé par GitHub dans les noms de fichiers : nom simple
+          cp ./*.tar.bz2 "cef-$version-codecs-windows64.tar.bz2"; cp ./*.args.gn "cef-$version-codecs-args.txt"
+          sha256sum "cef-$version-codecs-windows64.tar.bz2" | tee -a "$GITHUB_STEP_SUMMARY"
+          gh release create "cef-$version-codecs" "cef-$version-codecs-windows64.tar.bz2" "cef-$version-codecs-args.txt" --prerelease --latest=false --target "$GITHUB_SHA" \
+            --title "Moteur CEF $version avec codecs" \
+            --notes "Moteur de Plume compilé depuis les sources officielles de CEF (exécution $RUN). Ce n'est pas une version de Plume. CEF et Chromium : licence BSD ; FFmpeg : LGPL ; H.264 et AAC sont couverts par des brevets dans certains pays."
+
+  m01:
+    name: Compilation 01
+    if: github.event_name == 'push' || inputs.publier == ''
+    runs-on: windows-2025
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write # suppression de l'arbre du job précédent
+    env:
+      PART: "01"
+      AVANT: ""
+    outputs:
+      etat: ${{ steps.compile.outputs.etat }}
+    steps:
+      - &debut
+        name: Heure de début
+        run: echo "DEBUT=$(date +%s)" >> "$GITHUB_ENV"
+      - &depot
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Python de l'image parfois trop récent pour les outils de Chromium
+      - &python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - &prepare
+        name: Machine
+        run: Windows/Moteur/moteur.sh prepare
+      - name: Sources
+        run: Windows/Moteur/moteur.sh sources
+      - &compile
+        name: Compilation
+        id: compile
+        run: Windows/Moteur/moteur.sh compile
+      - &paquet
+        name: Vérification et paquet
+        if: steps.compile.outputs.etat == 'fini'
+        run: Windows/Moteur/moteur.sh verifie && Windows/Moteur/moteur.sh paquet
+      - &envoi
+        name: Envoi du moteur
+        if: steps.compile.outputs.etat == 'fini'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: moteur-codecs
+          path: ${{ runner.temp }}/cef-paquet/
+          if-no-files-found: error
+          retention-days: 90
+      - &emballe
+        name: Arbre pour le job suivant
+        if: steps.compile.outputs.etat == 'en-cours'
+        run: Windows/Moteur/moteur.sh emballe
+      - &etat
+        name: Envoi de l'arbre
+        if: steps.compile.outputs.etat == 'en-cours'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cef-etat-${{ env.PART }}
+          path: ${{ runner.temp }}/cef-etat/
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 7
+      - &menage
+        name: Suppression de l'arbre précédent
+        if: steps.compile.outputs.etat != '' && env.AVANT != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: Windows/Moteur/moteur.sh menage "cef-etat-$AVANT"
+      - &trop
+        name: Plus de job disponible
+        if: steps.compile.outputs.etat == 'en-cours' && env.PART == env.DERNIER
+        run: |
+          echo "::error::Pas fini après $DERNIER jobs : en ajouter"
+          exit 1
+
+  m02:
+    name: Compilation 02
+    needs: m01
+    if: needs.m01.outputs.etat == 'en-cours'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write # suppression de l'arbre du job précédent
+    env:
+      PART: "02"
+      AVANT: "01"
+    outputs:
+      etat: ${{ steps.compile.outputs.etat }}
+    steps: &suite
+      - *debut
+      - *depot
+      - *python
+      - *prepare
+      - name: Arbre du job précédent
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cef-etat-${{ env.AVANT }}
+          path: ${{ runner.temp }}/cef-etat
+      - name: Reprise
+        run: Windows/Moteur/moteur.sh reprise
+      - *compile
+      - *paquet
+      - *envoi
+      - *emballe
+      - *etat
+      - *menage
+      - *trop
+
+  m03:
+    name: Compilation 03
+    needs: m02
+    if: needs.m02.outputs.etat == 'en-cours'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write # suppression de l'arbre du job précédent
+    env:
+      PART: "03"
+      AVANT: "02"
+    outputs:
+      etat: ${{ steps.compile.outputs.etat }}
+    steps: *suite
+
+  m04:
+    name: Compilation 04
+    needs: m03
+    if: needs.m03.outputs.etat == 'en-cours'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write # suppression de l'arbre du job précédent
+    env:
+      PART: "04"
+      AVANT: "03"
+    outputs:
+      etat: ${{ steps.compile.outputs.etat }}
+    steps: *suite
+
+  m05:
+    name: Compilation 05
+    needs: m04
+    if: needs.m04.outputs.etat == 'en-cours'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write # suppression de l'arbre du job précédent
+    env:
+      PART: "05"
+      AVANT: "04"
+    outputs:
+      etat: ${{ steps.compile.outputs.etat }}
+    steps: *suite
+
+  m06:
+    name: Compilation 06
+    needs: m05
+    if: needs.m05.outputs.etat == 'en-cours'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write # suppression de l'arbre du job précédent
+    env:
+      PART: "06"
+      AVANT: "05"
+    outputs:
+      etat: ${{ steps.compile.outputs.etat }}
+    steps: *suite
+
+  m07:
+    name: Compilation 07
+    needs: m06
+    if: needs.m06.outputs.etat == 'en-cours'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write # suppression de l'arbre du job précédent
+    env:
+      PART: "07"
+      AVANT: "06"
+    outputs:
+      etat: ${{ steps.compile.outputs.etat }}
+    steps: *suite
+
+  m08:
+    name: Compilation 08
+    needs: m07
+    if: needs.m07.outputs.etat == 'en-cours'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write # suppression de l'arbre du job précédent
+    env:
+      PART: "08"
+      AVANT: "07"
+    outputs:
+      etat: ${{ steps.compile.outputs.etat }}
+    steps: *suite
+
+  m09:
+    name: Compilation 09
+    needs: m08
+    if: needs.m08.outputs.etat == 'en-cours'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write # suppression de l'arbre du job précédent
+    env:
+      PART: "09"
+      AVANT: "08"
+    outputs:
+      etat: ${{ steps.compile.outputs.etat }}
+    steps: *suite
+
+  m10:
+    name: Compilation 10
+    needs: m09
+    if: needs.m09.outputs.etat == 'en-cours'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write # suppression de l'arbre du job précédent
+    env:
+      PART: "10"
+      AVANT: "09"
+    outputs:
+      etat: ${{ steps.compile.outputs.etat }}
+    steps: *suite
+
+  m11:
+    name: Compilation 11
+    needs: m10
+    if: needs.m10.outputs.etat == 'en-cours'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write # suppression de l'arbre du job précédent
+    env:
+      PART: "11"
+      AVANT: "10"
+    outputs:
+      etat: ${{ steps.compile.outputs.etat }}
+    steps: *suite
+
+  m12:
+    name: Compilation 12
+    needs: m11
+    if: needs.m11.outputs.etat == 'en-cours'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write # suppression de l'arbre du job précédent
+    env:
+      PART: "12"
+      AVANT: "11"
+    outputs:
+      etat: ${{ steps.compile.outputs.etat }}
+    steps: *suite
+
+  m13:
+    name: Compilation 13
+    needs: m12
+    if: needs.m12.outputs.etat == 'en-cours'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write # suppression de l'arbre du job précédent
+    env:
+      PART: "13"
+      AVANT: "12"
+    outputs:
+      etat: ${{ steps.compile.outputs.etat }}
+    steps: *suite
+
+  m14:
+    name: Compilation 14
+    needs: m13
+    if: needs.m13.outputs.etat == 'en-cours'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write # suppression de l'arbre du job précédent
+    env:
+      PART: "14"
+      AVANT: "13"
+    outputs:
+      etat: ${{ steps.compile.outputs.etat }}
+    steps: *suite
+
+  m15:
+    name: Compilation 15
+    needs: m14
+    if: needs.m14.outputs.etat == 'en-cours'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write # suppression de l'arbre du job précédent
+    env:
+      PART: "15"
+      AVANT: "14"
+    outputs:
+      etat: ${{ steps.compile.outputs.etat }}
+    steps: *suite
+
+  m16:
+    name: Compilation 16
+    needs: m15
+    if: needs.m15.outputs.etat == 'en-cours'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write # suppression de l'arbre du job précédent
+    env:
+      PART: "16"
+      AVANT: "15"
+    outputs:
+      etat: ${{ steps.compile.outputs.etat }}
+    steps: *suite

@@ -706,6 +706,13 @@ public static partial class SelfTest
             }
             checkResults.Add(await RunCheckAsync(bg, name, check.Js, null));
         }
+        if (ext.Background != null)
+        {
+            Step("veille");
+            var (sleepOk, sleepMsg) = await ExtensionHost.SelfTestSleepAsync(ext);
+            checkResults.Add(new JsonObject { ["name"] = "veille", ["ok"] = sleepOk, ["msg"] = sleepMsg });
+            Set("memoire", await GxEngine.SelfTestAsync(main.ExtTabs().ToList()));
+        }
         Set("checks", checkResults.DeepClone());
         Set("checksSummary", checkResults.Count == 0 ? "" : $"{checkResults.Count(c => c?["ok"]?.GetValue<bool>() == true)}/{checkResults.Count}");
         foreach (var c in checkResults.OfType<JsonObject>().Where(c => c["ok"]?.GetValue<bool>() != true))

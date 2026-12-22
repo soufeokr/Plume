@@ -38,6 +38,7 @@ public static class ExtensionFrames
     /// <summary>Évènement webNavigation pour les extensions qui en ont la permission.</summary>
     static void Fire(string name, object details, bool now)
     {
+        if (ExtensionHost.AnyAsleep) ExtensionHost.FireAsleep("webNavigation." + name, details);
         if (Backgrounds.IsEmpty) return;
         string? json = null;
         foreach (var (id, (ext, b)) in Backgrounds)
@@ -103,7 +104,7 @@ public static class ExtensionFrames
     /// <summary>Une navigation va commencer dans un cadre de l'onglet (fil du moteur, voir PlumeRequestHandler).</summary>
     public static void BeforeNavigate(int tabId, IFrame frame, IRequest request)
     {
-        if (Backgrounds.IsEmpty) return;
+        if (Backgrounds.IsEmpty && !ExtensionHost.AnyAsleep) return;
         try
         {
             int fid = FrameIds.Of(tabId, frame);

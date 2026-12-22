@@ -31,6 +31,8 @@ public class ControlPanel : DockPanel
     readonly Action<BrowserTab> _free;
     readonly Action<BrowserTab> _close;
 
+    /// <summary>Répartition de la mémoire : onglets, extensions, Plume et son moteur.</summary>
+    readonly TextBlock _ramSplit = Ui.Text("", 12, "TextDim");
     readonly GxGauge _gauge = new() { Width = 250, Height = 250, HorizontalAlignment = HorizontalAlignment.Center };
     readonly TextBlock _down = Ui.Text("0.0 KB/s", 12, "TextDim", head: true);
     readonly TextBlock _up = Ui.Text("0.0 KB/s", 12, "TextDim", head: true);
@@ -86,7 +88,7 @@ public class ControlPanel : DockPanel
         var toggle = Gx.Toggle(s.RamLimiter, on => { s.RamLimiter = on; Apply(); RefreshGauge(_gx.Last?.Memory ?? 0); },
             "Activer le limiteur de RAM");
         var header = Gx.Header("Limiteur de RAM", "I_Ram",
-            "Au-delà de la limite, Plume décharge les onglets cachés les plus anciens (ils se rechargent quand tu les rouvres).", toggle);
+            "Au-delà de la limite (hors extensions), Plume met les extensions inactives en veille, puis décharge les onglets cachés les plus lourds (ils se rechargent quand tu les rouvres).", toggle);
 
         _gauge.Margin = new Thickness(0, 18, 0, 10);
 
@@ -106,12 +108,15 @@ public class ControlPanel : DockPanel
         hardRow.Children.Add(hardTitle);
         Grid.SetColumn(hard, 1);
         hardRow.Children.Add(hard);
-        var hardHint = Ui.Text("La limite de mémoire ne sera pas dépassée.", 12, "TextDim");
+        var hardHint = Ui.Text("Décharge aussi les onglets épinglés ou qui jouent du son, s'ils sont cachés depuis au moins 3 minutes.", 12, "TextDim");
         hardHint.TextWrapping = TextWrapping.Wrap;
         hardHint.TextTrimming = TextTrimming.None;
         hardHint.Margin = new Thickness(0, 4, 0, 0);
 
-        return Gx.Card(header, _gauge, title, slider, hardRow, hardHint);
+        _ramSplit.TextWrapping = TextWrapping.Wrap;
+        _ramSplit.TextTrimming = TextTrimming.None;
+        _ramSplit.TextAlignment = TextAlignment.Center;
+        return Gx.Card(header, _gauge, _ramSplit, title, slider, hardRow, hardHint);
     }
 
     void RefreshGauge(long bytes)
@@ -352,6 +357,7 @@ public class ControlPanel : DockPanel
     {
         if (!IsVisible) return;
         RefreshGauge(snap.Memory);
+        _ramSplit.Text = $"Onglets {Ui.Size(snap.TabsMemory)} · Extensions {Ui.Size(snap.ExtensionsMemory)} · Plume et moteur {Ui.Size(Math.Max(0, snap.Memory - snap.TabsMemory - snap.ExtensionsMemory))}";
         _down.Text = Rate(snap.NetDown);
         _up.Text = Rate(snap.NetUp);
         var s = App.Settings;

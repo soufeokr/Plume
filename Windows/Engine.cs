@@ -80,7 +80,8 @@ public static class Engine
             cef.CefCommandLineArgs["disable-gpu-compositing"] = "1";
         }
         // Retour / suivant instantanés (page gardée en mémoire), défilement doux comme Chrome
-        var features = "ParallelDownloading,BackForwardCache";
+        // Une seule page gardée par onglet (6 par défaut) : la page précédente revient aussitôt, sans garder tout l'historique en RAM
+        var features = "ParallelDownloading,BackForwardCache,BackForwardCacheSize:cache_size/1";
         cef.CefCommandLineArgs["enable-smooth-scrolling"] = "1";
         // Mode sombre forcé : fait par Dark Reader dans les pages (NightMode), plus fidèle que l'inversion du moteur
         cef.CefCommandLineArgs["enable-features"] = features;

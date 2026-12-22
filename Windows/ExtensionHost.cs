@@ -230,6 +230,8 @@ public static partial class ExtensionHost
         {
             var json = JsonSerializer.Serialize(payload);
             var script = $"window.__pxd_{DispatchName}&&window.__pxd_{DispatchName}({JsonSerializer.Serialize(json)})";
+            // Arrière-plan en cours de réveil : le message attend qu'il soit chargé (ExtensionHost.Sleep)
+            if (Hold(this, json, script)) return;
             // Script de contenu dans son monde isolé : on lui répond dans ce monde-là, jamais dans la page
             if (Context != 0 && Tab != null)
             {
@@ -307,17 +309,33 @@ public static partial class ExtensionHost
             _layer.Children.Remove(b);
             try { b.Dispose(); } catch { }
             Backgrounds.Remove(id);
+            Waking.TryRemove(b, out _);
             ExtensionFrames.Unregister(id);
             ExtensionMenus.Forget(id);
         }
+        // Endormies puis coupées, retirées ou mises à jour : plus rien à réveiller (mise à jour : démarrage normal)
+        foreach (var (id, s) in Asleep.ToList())
+        {
+            if (Backgrounds.ContainsKey(id)) continue;
+            if (!wanted.TryGetValue(id, out var w)) { Asleep.TryRemove(id, out _); ExtensionMenus.Forget(id); }
+            else if (w.Version != s.Version) Asleep.TryRemove(id, out _);
+        }
         foreach (var ext in wanted.Values)
         {
-            if (Backgrounds.ContainsKey(ext.Id)) continue;
+            if (Backgrounds.ContainsKey(ext.Id) || Asleep.ContainsKey(ext.Id)) continue;
+            StartBackground(ext, false);
+        }
+        EnsureSleepTimer();
+    }
+
+    /// <summary>Crée la page d'arrière-plan. Réveil (resume) : ni onInstalled ni onStartup, les messages en attente à la place.</summary>
+    static ChromiumWebBrowser? StartBackground(ChromeExtension ext, bool resume)
+    {
             try
             {
                 var url = PrepareBackground(ext);
-                ChromeExtensions.Log($"Arrière-plan {ext.Id} ({ext.Name}) : {url ?? "aucun"}");
-                if (url == null) continue;
+                if (!resume || url == null) ChromeExtensions.Log($"Arrière-plan {ext.Id} ({ext.Name}) : {url ?? "aucun"}");
+                if (url == null || _layer == null) return null;
                 var b = CreateExtensionBrowser(ext, "bg", url);
                 b.Width = b.Height = 4;
                 b.IsHitTestVisible = false;
@@ -330,14 +348,16 @@ public static partial class ExtensionHost
                 {
                     if (!e.Frame.IsMain) return;
                     // onInstalled (installation, mise à jour) ou onStartup, puis les alarmes en retard (voir ExtensionHost.More)
-                    Engine.OnUi(() => FireStartupEvents(ext, b));
+                    Engine.OnUi(() => { if (Waking.ContainsKey(b)) Ready(ext, b); else FireStartupEvents(ext, b); });
                 };
+                if (resume) Waking[b] = new List<string>();
+                Touch(id);
+                Backgrounds[id] = b;
                 _layer.Children.Add(b);
-                Backgrounds[ext.Id] = b;
-                ExtensionFrames.Register(ext, b);
+                if (!resume) ExtensionFrames.Register(ext, b);
+                return b;
             }
-            catch (Exception ex) { ChromeExtensions.Log($"Arrière-plan {ext.Id} en échec : {ex.Message}"); }
-        }
+            catch (Exception ex) { ChromeExtensions.Log($"Arrière-plan {ext.Id} en échec : {ex.Message}"); return null; }
     }
 
     /// <summary>Extensions rechargées par runtime.reload : leur nouvel arrière-plan reçoit onInstalled « update », comme Chrome.</summary>
@@ -357,8 +377,10 @@ public static partial class ExtensionHost
         app.Dispatcher.BeginInvoke(() =>
         {
             ChromeExtensions.Log($"[{id}] runtime.reload : arrière-plan recréé");
+            Asleep.TryRemove(id, out _);
             if (Backgrounds.Remove(id, out var old))
             {
+                Waking.TryRemove(old, out _);
                 WebRequest.Drop(old);
                 ExtensionNet.BackgroundReset(id);
                 StopCapturesOf(old);
@@ -383,7 +405,7 @@ public static partial class ExtensionHost
     public static bool Emit(string extId, string name, object[] args, bool backgroundOnly = false)
     {
         var any = false;
-        foreach (var page in ExtensionPages(extId).ToList())
+        foreach (var page in ExtensionPages(extId, name).ToList())
         {
             if (backgroundOnly && page.Ctx != "bg") continue;
             page.Send(new { k = "event", ext = extId, name, args });
@@ -408,7 +430,7 @@ public static partial class ExtensionHost
     /// </summary>
     public static string ApiScript(ChromeExtension ext, string ctx)
     {
-        var opt = ctx == "bg" && ext.Background?.ServiceWorker is { } sw ? "{sw:" + J(sw.TrimStart('/')) + "}" : "null";
+        var opt = ctx == "bg" && ext.Background?.ServiceWorker is { } sw ? "{sw:" + J(sw.TrimStart('/')) + (Asleep.ContainsKey(ext.Id) ? ",wake:1" : "") + "}" : "null";
         var guard = ctx == "bg" ? "location.href.indexOf(" + J($"https://{BrowserTab.StartHost}/_generated_background_page.html") + ")!==0&&"
                   : RootPath(ext) ? "location.origin!==" + J($"https://{BrowserTab.StartHost}") + "&&" : "";
         // Page d'une extension « RootPath » : elle prend son adresse à la racine (voir RootPath)
@@ -594,13 +616,15 @@ public static partial class ExtensionHost
         if (!panel && !ActionEnabled(ext.Id)) return; // action.disable() pour cet onglet
         if (popupPage == null)
         {
-            if (Backgrounds.TryGetValue(ext.Id, out var b) && _main?.ExtActiveTab() is { } tab)
+            if (BackgroundFor(ext.Id, "action.onClicked") is { } b && _main?.ExtActiveTab() is { } tab)
                 Fire(ext.Id, "action.onClicked", new object[] { TabInfo(tab) }, b);
             return;
         }
         var url = PageUrl(ext, popupPage);
         if (url == null) return;
         _popup?.SetValue(Popup.IsOpenProperty, false);
+        // Arrière-plan endormi : réveillé tout de suite, la fenêtre va lui parler
+        if (!Backgrounds.ContainsKey(ext.Id) && Asleep.ContainsKey(ext.Id)) Wake(ext.Id, "fenêtre ouverte");
         _popupIsPanel = isPanel;
         var view = CreateExtensionBrowser(ext, "popup", url);
         view.Width = isPanel ? 400 : 360;
@@ -740,7 +764,7 @@ public static partial class ExtensionHost
                 {
                     case "msg":
                     {
-                        var targets = allowed ? ExtensionPages(extId).ToArray() : Array.Empty<Endpoint>();
+                        var targets = allowed ? ExtensionPages(extId, "runtime.onMessageExternal").ToArray() : Array.Empty<Endpoint>();
                         if (targets.Length == 0) { me.Send(new { k = "res", cb, error = NoConnection }); return; }
                         Ask(me, cb, targets, m.TryGetProperty("msg", out var msg) ? msg.Clone() : default, sender, external: true);
                         return;
@@ -751,7 +775,7 @@ public static partial class ExtensionHost
                         var key = "x" + Interlocked.Increment(ref _seq) + "-" + local;
                         ExternalPortIds[key] = local;
                         var name = m.TryGetProperty("name", out var ne) && ne.ValueKind == JsonValueKind.String ? ne.GetString() ?? "" : "";
-                        var candidates = allowed ? new Queue<Endpoint>(ExtensionPages(extId)) : new Queue<Endpoint>();
+                        var candidates = allowed ? new Queue<Endpoint>(ExtensionPages(extId, "runtime.onConnectExternal")) : new Queue<Endpoint>();
                         if (candidates.Count == 0) { ClosePort(key, me, NoConnection); return; }
                         var first = candidates.Dequeue();
                         Ports[key] = (me, first);
@@ -997,6 +1021,7 @@ public static partial class ExtensionHost
 
         // Jamais le contenu des messages (mots de passe saisis, clés…) : seulement l'opération
         if (TraceOn) ChromeExtensions.Log($"op [{extId} {ctx}{(isoContext != 0 ? " iso" + isoContext : "")}] {op}");
+        if (ctx == "bg" && op is not ("bg.sleep" or "idle.query")) Touch(extId);
         void Ok(object? value) => me.Send(new { k = "res", cb, value });
         void Err(string error) => me.Send(new { k = "res", cb, error });
         JsonElement Arg(int i) => i < args.Length ? args[i] : default;
@@ -1022,6 +1047,10 @@ public static partial class ExtensionHost
                 // Cadre du script de contenu (page ou iframe) : sert à l'expéditeur des messages (sender.frameId, sender.url)
                 if (tab != null && isoContext != 0) ContentFrames[(tab.ExtId, isoContext)] = (Arg(0).ValueKind != JsonValueKind.False, Arg(1).ValueKind == JsonValueKind.String ? Arg(1).GetString() ?? "" : "");
                 Ok(null);
+                break;
+            // Veille de l'arrière-plan : ce qu'il écoute, et ce qui l'occupe (ExtensionHost.Sleep)
+            case "bg.sleep":
+                if (ctx == "bg") SleepAnswer(ext, source, Arg(0), Arg(1).ValueKind == JsonValueKind.String ? Arg(1).GetString() ?? "" : "");
                 break;
             case "storage.watch": Storage.Watch(me, frame); Ok(null); break;
             case "storage.bytes": Ok(Storage.Bytes(extId, Arg(0).GetString() ?? "local", Arg(1))); break;
@@ -1102,7 +1131,7 @@ public static partial class ExtensionHost
                     string? toDoc = Arg(4).ValueKind == JsonValueKind.String ? Arg(4).GetString() : null;
                     if (t?.Browser != null) foreach (var e in ContentEndpoints(t, extId, toFrame, toDoc)) candidates.Enqueue(e);
                 }
-                else foreach (var e in ExtensionPages(extId).Where(p => !p.Same(me))) candidates.Enqueue(e);
+                else foreach (var e in ExtensionPages(extId, Arg(5).ValueKind == JsonValueKind.True ? "runtime.onUserScriptConnect" : "runtime.onConnect").Where(p => !p.Same(me))) candidates.Enqueue(e);
                 if (candidates.Count == 0) { me.Send(new { k = "port.close", ext = extId, port = portId, error = NoConnection }); break; }
                 var other = candidates.Dequeue();
                 var portSender = SenderOf(me, ext);
@@ -1318,7 +1347,7 @@ public static partial class ExtensionHost
     /// <summary>Évènement pour l'arrière-plan d'une extension, avec l'onglet concerné en second argument (contextMenus.onClicked…).</summary>
     public static void FireToBackground(string extId, string name, BrowserTab? tab, object info)
     {
-        if (Backgrounds.TryGetValue(extId, out var b)) Fire(extId, name, tab != null ? new object[] { info, TabInfo(tab) } : new object[] { info }, b);
+        if (BackgroundFor(extId, name) is { } b) Fire(extId, name, tab != null ? new object[] { info, TabInfo(tab) } : new object[] { info }, b);
     }
 
     /// <summary>Code injecté par l'extension dans l'onglet (tabs.executeScript) : ses messages y sont acceptés.</summary>
@@ -1333,7 +1362,7 @@ public static partial class ExtensionHost
     /// <summary>Onglet créé : tabs.onCreated, et webNavigation.onCreatedNavigationTarget s'il a été ouvert par une page.</summary>
     public static void TabCreated(BrowserTab tab, BrowserTab? opener, string? url)
     {
-        foreach (var (id, b) in Backgrounds) Fire(id, "tabs.onCreated", new object[] { TabInfo(tab) }, b);
+        foreach (var (id, b) in Listening("tabs.onCreated")) Fire(id, "tabs.onCreated", new object[] { TabInfo(tab) }, b);
         if (opener != null && url != null) ExtensionFrames.CreatedNavigationTarget(opener.ExtId, tab.ExtId, url);
     }
 
@@ -1357,10 +1386,11 @@ public static partial class ExtensionHost
     /// <summary>
     /// Toutes les pages ouvertes de l'extension : arrière-plan, popup, documents hors écran, puis ses pages ouvertes dans
     /// un onglet (options, onboarding…), qui reçoivent aussi runtime.sendMessage dans Chrome.
+    /// Un arrière-plan endormi qui écoute cet évènement est réveillé.
     /// </summary>
-    static IEnumerable<Endpoint> ExtensionPages(string extId)
+    static IEnumerable<Endpoint> ExtensionPages(string extId, string name)
     {
-        if (Backgrounds.TryGetValue(extId, out var bg)) yield return new Endpoint(bg, null, extId, "bg", null);
+        if (BackgroundFor(extId, name) is { } bg) yield return new Endpoint(bg, null, extId, "bg", null);
         foreach (var (view, owner) in PageOwners) if (owner == extId) yield return new Endpoint(view, null, extId, "popup", null);
         if (_main == null || ChromeExtensions.Installed.FirstOrDefault(e => e.Id == extId) is not { } info) yield break;
         var baseUrl = BaseUrl(info);
@@ -1447,13 +1477,13 @@ public static partial class ExtensionHost
         if (toExt != null && toExt != ext.Id)
         {
             var other = ChromeExtensions.Installed.FirstOrDefault(e => e.Enabled && e.Id == toExt);
-            var otherTargets = other != null && AcceptsExtension(other, ext.Id) ? ExtensionPages(other.Id).ToArray() : Array.Empty<Endpoint>();
+            var otherTargets = other != null && AcceptsExtension(other, ext.Id) ? ExtensionPages(other.Id, "runtime.onMessageExternal").ToArray() : Array.Empty<Endpoint>();
             if (otherTargets.Length == 0) { me.Send(new { k = "res", cb, error = NoConnection }); return; }
             Ask(me, cb, otherTargets, msg, SenderOf(me, ext), external: true);
             return;
         }
         // Comme Chrome : un message arrive aux pages de l'extension (arrière-plan, popup, pages en onglet), pas aux scripts de contenu
-        var targets = ExtensionPages(ext.Id).Where(p => !p.Same(me)).ToArray();
+        var targets = ExtensionPages(ext.Id, userScript ? "runtime.onUserScriptMessage" : "runtime.onMessage").Where(p => !p.Same(me)).ToArray();
         if (targets.Length == 0) { me.Send(new { k = "res", cb, error = NoConnection }); return; }
         Ask(me, cb, targets, msg, SenderOf(me, ext), userScript: userScript);
     }
@@ -1663,16 +1693,16 @@ public static partial class ExtensionHost
 
     public static void TabUpdated(BrowserTab tab, bool complete)
     {
-        if (Backgrounds.Count == 0) return;
+        if (Backgrounds.Count == 0 && !AnyAsleep) return;
         var info = TabInfo(tab);
-        foreach (var (id, b) in Backgrounds)
+        foreach (var (id, b) in Listening("tabs.onUpdated"))
             Fire(id, "tabs.onUpdated", new object[] { tab.ExtId, new { status = complete ? "complete" : "loading", url = tab.Url }, info }, b);
     }
 
     public static void TabActivated(BrowserTab tab)
     {
         ActionChanged?.Invoke(); // badge propre à l'onglet
-        foreach (var (id, b) in Backgrounds) Fire(id, "tabs.onActivated", new object[] { new { tabId = tab.ExtId, windowId = 1 } }, b);
+        foreach (var (id, b) in Listening("tabs.onActivated")) Fire(id, "tabs.onActivated", new object[] { new { tabId = tab.ExtId, windowId = 1 } }, b);
     }
 
     public static void TabRemoved(BrowserTab tab)
@@ -1683,7 +1713,7 @@ public static partial class ExtensionHost
         foreach (var st in ActionState.Values) foreach (var k in st.Keys.Where(k => k.EndsWith("@" + tab.ExtId, StringComparison.Ordinal)).ToList()) st.Remove(k);
         ExtensionFrames.TabClosed(tab.ExtId);
         foreach (var capKey in Captures.Where(cap => cap.Value.Tab == tab).Select(cap => cap.Key).ToList()) Captures.Remove(capKey);
-        foreach (var (id, b) in Backgrounds) Fire(id, "tabs.onRemoved", new object[] { tab.ExtId, new { windowId = 1, isWindowClosing = false } }, b);
+        foreach (var (id, b) in Listening("tabs.onRemoved")) Fire(id, "tabs.onRemoved", new object[] { tab.ExtId, new { windowId = 1, isWindowClosing = false } }, b);
         TabGone(tab);
     }
 
@@ -1980,7 +2010,7 @@ public static partial class ExtensionHost
             var a = Area(ext, area);
             var changes = new JsonObject();
             // Personne n'écoute : pas de copie des anciennes et nouvelles valeurs
-            bool track = Watchers.Values.Any(w => w.Ext == ext);
+            bool track = Watchers.Values.Any(w => w.Ext == ext) || Sleeper(ext, area);
             foreach (var p in items.EnumerateObject())
             {
                 if (!track) { a[p.Name] = JsonNode.Parse(p.Value.GetRawText()); continue; }
@@ -2017,6 +2047,9 @@ public static partial class ExtensionHost
             Done(ext, area, changes);
         }
 
+        /// <summary>L'arrière-plan endormi (ou en cours de réveil) écoute les changements de cette zone.</summary>
+        static bool Sleeper(string ext, string area) => Listens(ext, "storage.onChanged") || Listens(ext, "storage." + area + ".onChanged");
+
         static void Done(string ext, string area, JsonObject changes)
         {
             if (area != "session") Save(ext);
@@ -2025,6 +2058,11 @@ public static partial class ExtensionHost
             // les changements peuvent peser plusieurs Mo (listes de filtres de uBlock Origin)
             Prune();
             var targets = Watchers.Values.Where(w => w.Ext == ext).ToList();
+            if (Sleeper(ext, area) && (BackgroundFor(ext, "storage.onChanged") ?? BackgroundFor(ext, "storage." + area + ".onChanged")) is { } woken)
+            {
+                targets.RemoveAll(t => t.Browser == woken);
+                targets.Add(new Endpoint(woken, null, ext, "bg", null));
+            }
             if (targets.Count == 0) return;
             var json = changes.ToJsonString();
             var payloadArgs = new object[] { JsonSerializer.Deserialize<JsonElement>(json), area };

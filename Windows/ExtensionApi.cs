@@ -35,6 +35,8 @@ var __plx = (function(){
    // Enveloppe écrite à la main : aucun objet portant le jeton ne passe par JSON.stringify (qu'une page pourrait détourner)
    try { post('{"p":"plx","t":"' + TOKEN + '","ext":' + stringify(String(ext)) + ',"ctx":' + stringify(String(ctx)) + ',"op":' + stringify(String(op)) + ',"a":' + stringify(args) + ',"cb":' + id + '}'); }
    catch (e) { delete pending[id]; ko(e); }
+   // Envois auxquels Plume ne répond jamais : ne pas garder leur promesse (elles s'accumulaient en mémoire, une par message)
+   if (op === 'reply' || op === 'port.post' || op === 'port.close' || op === 'port.accept') { delete pending[id]; ok(); }
   });
  }
  // Envoi sans réponse attendue (réponses de webRequest bloquant : traitées par Plume sans passer par l'interface)
@@ -130,6 +132,12 @@ var __plx = (function(){
     if (o.error && r.le) r.le(o.error, function () { fire(o.ext, 'port.' + o.port + '.close', [pc]); }); else fire(o.ext, 'port.' + o.port + '.close', [pc]); } return; }
    if (o.k === 'event') { fire(o.ext, o.name, o.args || []); return; }
    if (o.k === 'wr') { wrDeliver(o); return; }
+   // Mise en veille de l'arrière-plan : évènements écoutés et occupation (requêtes filtrées, WebSocket ouvert)
+   if (o.k === 'sleepq') {
+    var on = Object.keys(r.ev).filter(function (n) { return r.ev[n].length && n.indexOf('port.') !== 0; });
+    var busy = Object.keys(r.wr).length ? 'filtrage du réseau (webRequest)' : (r.ws || []).some(function (s) { return s.readyState < 2; }) ? 'connexion ouverte (WebSocket)' : '';
+    raw(o.ext, r.ctx, 'bg.sleep', [on, busy]); return;
+   }
   } catch (e) { console.error('[Plume extension]', e); }
  }
  // Un seul répartiteur par page (nom secret, sans le jeton) ; un second exemplaire de l'API (scripting.executeScript)
@@ -568,7 +576,18 @@ var __plx = (function(){
    window.skipWaiting = function () { return P.resolve(); };
    window.clients = { claim: function () { return P.resolve(); }, matchAll: function () { return P.resolve([]); }, openWindow: function (u) { return full.tabs.create({ url: u }); } };
    window.registration = { scope: BASE, showNotification: function (t, o) { return full.notifications.create({ title: t, message: (o && o.body) || '' }); }, unregister: function () { return P.resolve(true); } };
-   addEventListener('load', function () { try { dispatchEvent(new Event('install')); dispatchEvent(new Event('activate')); } catch (e) {} });
+   // Réveil après une veille : comme Chrome, ni « install » ni « activate »
+   if (!(OPT && OPT.wake)) addEventListener('load', function () { try { dispatchEvent(new Event('install')); dispatchEvent(new Event('activate')); } catch (e) {} });
+   // Connexions ouvertes par l'arrière-plan : il ne dort pas tant qu'il y en a une
+   try {
+    r.ws = [];
+    var trackConn = function (n) {
+     var C0 = window[n]; if (typeof C0 !== 'function') return;
+     var C = new Proxy(C0, { construct: function (t, a, nt) { var s = Reflect.construct(t, a, nt === C ? t : nt); r.ws = r.ws.filter(function (x) { return x.readyState < 2; }); r.ws.push(s); return s; } });
+     window[n] = C;
+    };
+    trackConn('WebSocket'); trackConn('EventSource');
+   } catch (e) {}
   }
   // Popup : sa taille suit son contenu, comme dans Chrome
   if (CTX === 'popup') {

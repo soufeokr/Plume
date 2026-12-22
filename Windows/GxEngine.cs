@@ -1,6 +1,10 @@
 using System.Diagnostics;
 using System.Net.NetworkInformation;
+using System.Runtime.CompilerServices;
+using System.Text.Json.Nodes;
 using System.Windows.Threading;
+using CefSharp;
+using CefSharp.Wpf;
 
 namespace Plume;
 
@@ -16,6 +20,9 @@ public class GxSnapshot
 {
     /// <summary>Mémoire de tous les processus du moteur web (octets).</summary>
     public long Memory { get; init; }
+    /// <summary>Part des onglets et part des extensions (arrière-plans, fenêtres) ; le reste est Plume et son moteur.</summary>
+    public long TabsMemory { get; init; }
+    public long ExtensionsMemory { get; init; }
     /// <summary>Processeur utilisé par Plume et son moteur web, en % de l'ensemble du processeur.</summary>
     public double Cpu { get; init; }
     public double NetDown { get; init; }
@@ -70,6 +77,7 @@ public class GxEngine
             // Processus du moteur : Plume.exe relancé pour les pages, le GPU, le réseau…
             var pids = new HashSet<int>();
             var memByPid = new Dictionary<int, long>();
+            var cpuBefore = new Dictionary<int, double>();
             double cpuSeconds = 0;
             string name;
             using (var self = Process.GetCurrentProcess()) name = self.ProcessName;
@@ -80,7 +88,9 @@ public class GxEngine
                     try
                     {
                         pids.Add(p.Id);
-                        memByPid[p.Id] = p.WorkingSet64;
+                        // Mémoire propre au processus : le code du moteur, partagé entre tous, était compté une fois par processus
+                        memByPid[p.Id] = Math.Min(p.WorkingSet64, p.PrivateMemorySize64);
+                        cpuBefore[p.Id] = p.TotalProcessorTime.TotalSeconds;
                         cpuSeconds += CpuDelta(p.Id, p.TotalProcessorTime);
                     }
                     catch { /* le processus vient de se terminer */ }
@@ -109,11 +119,25 @@ public class GxEngine
                 if (!tab.IsReady) continue;
                 try
                 {
-                    var (memory, tabCpu) = await tab.MetricsAsync();
+                    var (memory, tabCpu, time) = await tab.MetricsAsync();
+                    if (tab.Browser is { } page) Locate(page, time, cpuBefore);
                     if (memory > 0) usages.Add(new TabUsage { Tab = tab, Memory = memory, Cpu = tabCpu });
                 }
                 catch { }
             }
+            // Extensions : même mesure, moins souvent (leurs processus ne changent presque jamais)
+            var own = ExtensionHost.OwnBrowsers();
+            if (_ticks++ % 5 == 0 || own.Any(b => PidOf(b) == 0))
+                foreach (var b in own)
+                    try { var (heap, time) = await PageMetricsAsync(b); Locate(b, time, cpuBefore); _ownHeaps.AddOrUpdate(b, heap); } catch { }
+
+            // Mémoire réelle de chaque page : celle de son processus, partagée entre les pages qu'il porte ; sinon son tas JavaScript
+            var pages = usages.Where(u => u.Tab.Browser != null).Select(u => u.Tab.Browser!).Concat(own).ToList();
+            var perPid = pages.Select(PidOf).Where(pid => pid != 0).GroupBy(pid => pid).ToDictionary(g => g.Key, g => g.Count());
+            long Real(ChromiumWebBrowser b, long heap) => PidOf(b) is var pid and not 0 && memByPid.TryGetValue(pid, out var m) ? m / perPid[pid] : heap;
+            usages = usages.Select(u => u.Tab.Browser is { } b ? new TabUsage { Tab = u.Tab, Memory = Real(b, u.Memory), Cpu = u.Cpu } : u).ToList();
+            long tabsMemory = usages.Sum(u => u.Memory);
+            long extMemory = own.Where(b => !b.IsDisposed).Sum(b => Real(b, _ownHeaps.TryGetValue(b, out var h) ? (long)h : 0));
             usages.Sort((a, b) => b.Memory.CompareTo(a.Memory));
 
             // ── Limiteurs ──
@@ -131,9 +155,18 @@ public class GxEngine
 
             long total = memByPid.Values.Sum();
             long limit = App.Settings.RamLimitMb * 1024L * 1024L;
-            if (App.Settings.RamLimiter && total > limit)
+            if (App.Settings.RamLimiter && total > limit && DateTime.UtcNow - _lastRelief > TimeSpan.FromMinutes(1))
             {
-                // On décharge l'onglet caché le moins récemment utilisé (jamais celui qui joue du son).
+                // D'abord ce qui ne se voit pas : arrière-plans d'extensions inactifs en veille, caches du moteur réduits
+                _lastRelief = DateTime.UtcNow;
+                ExtensionHost.SleepIdle(TimeSpan.FromMinutes(1));
+                if (_tabs().FirstOrDefault(t => t.IsReady && t.Browser?.IsBrowserInitialized == true) is { } any)
+                    (await any.DevToolsAsync("Memory.simulatePressureNotification", new() { ["level"] = "moderate" }))?.Dispose();
+            }
+            // Les extensions ne comptent pas dans la limite : décharger des onglets ne ferait jamais baisser leur part
+            if (App.Settings.RamLimiter && total - extMemory > limit)
+            {
+                // On décharge l'onglet caché qui prend le plus de mémoire (jamais celui qui joue du son).
                 // Limite matérielle : autant d'onglets que nécessaire, y compris ceux qui jouent du son ou épinglés.
                 bool hard = App.Settings.RamHardLimit;
                 var victims = _tabs()
@@ -141,23 +174,20 @@ public class GxEngine
                         // Jamais un onglet quitté il y a peu : sinon, avec les extensions (leurs pages d'arrière-plan comptent
                         // dans la mémoire du moteur), chaque onglet caché était déchargé en 2 s et rechargeait à chaque retour
                         && DateTime.UtcNow - t.LastActive > TimeSpan.FromMinutes(hard ? 3 : 10))
-                    .OrderBy(t => t.IsPlayingAudio).ThenBy(t => t.LastActive)
+                    .OrderBy(t => t.IsPlayingAudio).ThenByDescending(t => usages.FirstOrDefault(u => u.Tab == t)?.Memory ?? 0).ThenBy(t => t.LastActive)
                     .ToList();
-                long excess = total - limit;
-                foreach (var victim in victims)
+                // Un onglet par mesure : la suivante dira s'il en faut un autre
+                if (victims.FirstOrDefault() is { } victim)
                 {
                     long freed = usages.FirstOrDefault(u => u.Tab == victim)?.Memory ?? 0;
-                    ChromeExtensions.Log($"Limiteur de RAM : onglet caché déchargé ({total / 1048576} Mo utilisés > {limit / 1048576} Mo)");
+                    ChromeExtensions.Log($"Limiteur de RAM : onglet caché déchargé (~{freed / 1048576} Mo ; {(total - extMemory) / 1048576} Mo utilisés hors extensions > {limit / 1048576} Mo ; extensions {extMemory / 1048576} Mo)");
                     _free(victim);
-                    excess -= freed;
-                    // Un onglet par mesure : la mémoire des pages n'est qu'estimée, la suivante dira s'il en faut un autre
-                    break;
                 }
             }
 
             var snap = new GxSnapshot
             {
-                Memory = total, Cpu = cpu, NetDown = down, NetUp = up, CappedProcesses = capped, Tabs = usages,
+                Memory = total, TabsMemory = tabsMemory, ExtensionsMemory = extMemory, Cpu = cpu, NetDown = down, NetUp = up, CappedProcesses = capped, Tabs = usages,
             };
             Last = snap;
             Updated?.Invoke(snap);
@@ -168,6 +198,67 @@ public class GxEngine
             _busy = false;
             if (!PanelVisible && !AnyLimiter && !_cpuCapActive) _timer.Stop();
         }
+    }
+
+    // ───────── Processus de chaque page ─────────
+    // Le moteur ne dit pas quel processus porte une page, mais il donne le temps de processeur de ce processus
+    // (« ProcessTime ») : celui dont Windows donne le même temps au même moment est le bon. À chaque mesure, les
+    // candidats sont recoupés avec les précédents ; une page n'est attribuée que lorsqu'il n'en reste qu'un.
+
+    int _ticks;
+    DateTime _lastRelief;
+    static readonly ConditionalWeakTable<ChromiumWebBrowser, HashSet<int>> _candidates = new();
+    static readonly ConditionalWeakTable<ChromiumWebBrowser, object> _ownHeaps = new();
+    static readonly ConditionalWeakTable<ChromiumWebBrowser, CefSharp.DevTools.DevToolsClient> _clients = new();
+
+    static int PidOf(ChromiumWebBrowser b) => _candidates.TryGetValue(b, out var c) && c.Count == 1 ? c.First() : 0;
+
+    static void Locate(ChromiumWebBrowser b, double processTime, Dictionary<int, double> before)
+    {
+        if (processTime <= 0) return;
+        const double slack = 0.04; // pas de l'horloge de Windows (15,6 ms), arrondis
+        var now = new HashSet<int>();
+        foreach (var (pid, start) in before)
+        {
+            if (pid == Environment.ProcessId || processTime < start - slack) continue;
+            try { using var p = Process.GetProcessById(pid); if (processTime <= p.TotalProcessorTime.TotalSeconds + slack) now.Add(pid); } catch { }
+        }
+        if (now.Count == 0) return;
+        var known = _candidates.GetOrCreateValue(b);
+        known.IntersectWith(now);
+        // Première mesure, ou la page a changé de processus (navigation vers un autre site)
+        if (known.Count == 0) known.UnionWith(now);
+    }
+
+    /// <summary>Tas JavaScript et temps de processeur d'une page d'extension.</summary>
+    static async Task<(long Heap, double ProcessTime)> PageMetricsAsync(ChromiumWebBrowser b)
+    {
+        if (b.IsDisposed || !b.IsBrowserInitialized) return (0, 0);
+        if (!_clients.TryGetValue(b, out var client))
+        {
+            client = b.GetDevToolsClient();
+            _clients.Add(b, client);
+            await Engine.DevToolsCall(client, "Performance.enable", null);
+        }
+        var r = await Engine.DevToolsCall(client, "Performance.getMetrics", null);
+        if (!r.Success || JsonNode.Parse(r.ResponseAsJsonString)?["metrics"] is not JsonArray list) return (0, 0);
+        double Of(string name) => list.FirstOrDefault(m => (string?)m?["name"] == name)?["value"]?.GetValue<double>() ?? 0;
+        return ((long)Of("JSHeapTotalSize"), Of("ProcessTime"));
+    }
+
+    /// <summary>Banc de test : la mesure par catégorie, après quelques passages (pages attribuées à leur processus).</summary>
+    internal static async Task<JsonObject> SelfTestAsync(IReadOnlyList<BrowserTab> tabs)
+    {
+        var gx = new GxEngine(() => tabs, _ => { });
+        for (int i = 0; i < 4; i++) { await gx.TickAsync(); await Task.Delay(700); }
+        gx._timer.Stop();
+        var own = ExtensionHost.OwnBrowsers();
+        var pages = tabs.Select(t => t.Browser).OfType<ChromiumWebBrowser>().Concat(own).ToList();
+        return new JsonObject
+        {
+            ["totalMo"] = (gx.Last?.Memory ?? 0) / 1048576, ["ongletsMo"] = (gx.Last?.TabsMemory ?? 0) / 1048576, ["extensionsMo"] = (gx.Last?.ExtensionsMemory ?? 0) / 1048576,
+            ["pages"] = pages.Count, ["pagesAttribuees"] = pages.Count(b => PidOf(b) != 0),
+        };
     }
 
     double CpuDelta(int pid, TimeSpan total)

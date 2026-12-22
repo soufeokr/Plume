@@ -182,6 +182,8 @@ public partial class BrowserTab
     bool _compact;
     readonly DispatcherTimer _suspendTimer = new();
     readonly DispatcherTimer _unloadTimer = new();
+    /// <summary>Onglet caché depuis peu : sa mémoire inutile est rendue sans décharger la page (mode économe).</summary>
+    readonly DispatcherTimer _purgeTimer = new() { Interval = TimeSpan.FromSeconds(30) };
     bool _active;
     string? _pageHost;
     string? _youTubeScriptId;
@@ -276,6 +278,16 @@ public partial class BrowserTab
                 }
             }
             catch { }
+        };
+        _purgeTimer.Tick += (_, _) =>
+        {
+            _purgeTimer.Stop();
+            if (_active || !IsReady) return;
+            // Page en cours de chargement ou qui joue du son : plus tard
+            if (IsLoading || _playing) { _purgeTimer.Start(); return; }
+            // Ramasse-miettes complet de la page (JavaScript et DOM) : rien n'est perdu ni rechargé. Onglet caché : la courte
+            // pause du ramassage ne se voit pas.
+            _ = DevToolsAsync("HeapProfiler.collectGarbage").ContinueWith(t => { try { t.Result?.Dispose(); } catch { } }, TaskScheduler.Default);
         };
         _unloadTimer.Tick += (_, _) =>
         {
@@ -506,6 +518,7 @@ public partial class BrowserTab
 
         _suspendTimer.Stop();
         _unloadTimer.Stop();
+        _purgeTimer.Stop();
         if (active)
         {
             if (!IsReady) { _ = EnsureLoadedAsync(); return; }
@@ -515,6 +528,7 @@ public partial class BrowserTab
             return;
         }
         if (!IsReady) return;
+        if (App.Settings.LowMemoryBackgroundTabs) _purgeTimer.Start();
         if (App.Settings.SuspendTabsAfterMinutes > 0 || BatterySaver.Active)
         {
             // Économiseur de batterie : les onglets cachés s'endorment au bout d'une minute
@@ -556,6 +570,7 @@ public partial class BrowserTab
 
         _suspendTimer.Stop();
         _unloadTimer.Stop();
+        _purgeTimer.Stop();
         _savedZoom = Math.Abs(ZoomFactor - 1) > 0.001 ? ZoomFactor : null;
 
         // La page part avec son moteur ; le conteneur reste à sa place dans la fenêtre
@@ -567,6 +582,7 @@ public partial class BrowserTab
 
         _loadTask = null;
         _netLimited = false;
+        _perfEnabled = false; // le prochain moteur de l'onglet devra réactiver ses mesures
         _youTubeScriptId = null;
         _upgradedFrom = _upgradedTo = null;
         _playing = false;
@@ -1071,19 +1087,20 @@ public partial class BrowserTab
     double _lastTask; DateTime _lastTaskAt;
 
     /// <summary>Mémoire JavaScript de la page (octets) et processeur utilisé depuis la dernière mesure (%).</summary>
-    public async Task<(long Memory, double Cpu)> MetricsAsync()
+    public async Task<(long Memory, double Cpu, double ProcessTime)> MetricsAsync()
     {
-        if (Browser?.IsBrowserInitialized != true) return (0, 0);
+        if (Browser?.IsBrowserInitialized != true) return (0, 0, 0);
         if (!_perfEnabled) { await DevToolsAsync("Performance.enable"); _perfEnabled = true; }
         using var doc = await DevToolsAsync("Performance.getMetrics");
-        if (doc == null || !doc.RootElement.TryGetProperty("metrics", out var metrics)) return (0, 0);
-        double heap = 0, task = 0;
+        if (doc == null || !doc.RootElement.TryGetProperty("metrics", out var metrics)) return (0, 0, 0);
+        double heap = 0, task = 0, process = 0;
         foreach (var m in metrics.EnumerateArray())
         {
             var name = m.GetProperty("name").GetString();
             var value = m.GetProperty("value").GetDouble();
             if (name == "JSHeapTotalSize") heap = value;
             else if (name == "TaskDuration") task = value;
+            else if (name == "ProcessTime") process = value;
         }
         double cpu = 0;
         var now = DateTime.UtcNow;
@@ -1094,7 +1111,7 @@ public partial class BrowserTab
         }
         _lastTask = task;
         _lastTaskAt = now;
-        return ((long)heap, cpu);
+        return ((long)heap, cpu, process);
     }
 
     /// <summary>Menu du clic droit dans la page (fourni par la fenêtre).</summary>
@@ -1220,6 +1237,7 @@ public partial class BrowserTab
     {
         _suspendTimer.Stop();
         _unloadTimer.Stop();
+        _purgeTimer.Stop();
         _spin.BeginAnimation(RotateTransform.AngleProperty, null);
         _devTools?.Dispose();
         _devTools = null;

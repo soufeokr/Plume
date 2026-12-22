@@ -359,7 +359,14 @@ public static partial class ExtensionHost
         foreach (var ext in ChromeExtensions.Installed.Where(e => e.Enabled))
         {
             // L'alarme attend que l'arrière-plan soit là (comme Chrome, qui réveille le service worker)
-            if (!Backgrounds.TryGetValue(ext.Id, out var bg) || !bg.IsBrowserInitialized) continue;
+            if (!Backgrounds.TryGetValue(ext.Id, out var bg))
+            {
+                bool any;
+                lock (AlarmLock) any = AlarmsOf(ext.Id).Any(a => a.When <= now);
+                if (any) BackgroundFor(ext.Id, "alarms.onAlarm");
+                continue;
+            }
+            if (!bg.IsBrowserInitialized || Waking.ContainsKey(bg)) continue;
             List<object> due = new();
             bool changed = false;
             lock (AlarmLock)
@@ -435,7 +442,7 @@ public static partial class ExtensionHost
         Engine.OnUi(() =>
         {
             foreach (var ext in ChromeExtensions.Installed.Where(e => e.Enabled))
-                foreach (var ep in ExtensionPages(ext.Id))
+                foreach (var ep in ExtensionPages(ext.Id, "cookies.onChanged"))
                     ep.Send(new { k = "event", ext = ext.Id, name = "cookies.onChanged", args = new object[] { new { removed, cookie, cause } } });
         });
     }
@@ -507,7 +514,7 @@ public static partial class ExtensionHost
     static void BroadcastDownload(string name, object arg)
     {
         foreach (var ext in ChromeExtensions.Installed.Where(e => e.Enabled))
-            foreach (var ep in ExtensionPages(ext.Id))
+            foreach (var ep in ExtensionPages(ext.Id, name))
                 ep.Send(new { k = "event", ext = ext.Id, name, args = new[] { arg } });
     }
 
@@ -857,7 +864,7 @@ public static partial class ExtensionHost
                 {
                     if (_main?.ExtToolbarButton is { } anchor) OpenAction(ext, anchor, panel: true);
                 }
-                else if (Backgrounds.TryGetValue(ext.Id, out var bg))
+                else if (BackgroundFor(ext.Id, "commands.onCommand") is { } bg)
                 {
                     var t = _main?.ExtActiveTab();
                     Fire(ext.Id, "commands.onCommand", t != null ? new object[] { c.Name, TabInfo(t) } : new object[] { c.Name }, bg);
@@ -908,7 +915,7 @@ public static partial class ExtensionHost
         // Une seule page, demandée comme une fenêtre à part (popup) : l'extension la verra comme sa fenêtre et pourra la fermer
         PseudoWindows.Add(first.ExtId);
         ok(WindowInfo(true, first));
-        foreach (var (id, b) in Backgrounds) Fire(id, "windows.onCreated", new[] { WindowInfo(false, first) }, b);
+        foreach (var (id, b) in Listening("windows.onCreated")) Fire(id, "windows.onCreated", new[] { WindowInfo(false, first) }, b);
     }
 
     static object[] QueryTabs2(JsonElement q, BrowserTab? from)
@@ -988,7 +995,7 @@ public static partial class ExtensionHost
             _main.ExtMoveTab(t, to);
             if (index >= 0) index++;
             moved.Add(TabInfo(t));
-            foreach (var (id, b) in Backgrounds) Fire(id, "tabs.onMoved", new object[] { t.ExtId, new { windowId = 1, fromIndex = from, toIndex = _main.ExtIndex(t) } }, b);
+            foreach (var (id, b) in Listening("tabs.onMoved")) Fire(id, "tabs.onMoved", new object[] { t.ExtId, new { windowId = 1, fromIndex = from, toIndex = _main.ExtIndex(t) } }, b);
         }
         return ids.ValueKind == JsonValueKind.Array ? moved.ToArray() : moved.FirstOrDefault();
     }
@@ -1030,7 +1037,7 @@ public static partial class ExtensionHost
         LastExtNav.Remove(tab.ExtId);
         CaptureTabGone(tab);
         if (PseudoWindows.Remove(tab.ExtId))
-            foreach (var (id, b) in Backgrounds) Fire(id, "windows.onRemoved", new object[] { PseudoWindowBase + tab.ExtId }, b);
+            foreach (var (id, b) in Listening("windows.onRemoved")) Fire(id, "windows.onRemoved", new object[] { PseudoWindowBase + tab.ExtId }, b);
     }
 
     // ───────── Cadres : une seule numérotation (FrameIds, voir BrowserTab.Frames.cs) ─────────
@@ -1047,7 +1054,7 @@ public static partial class ExtensionHost
         {
             client.Page.NavigatedWithinDocument += (_, e) =>
             {
-                if (Backgrounds.Count == 0 || tab.IsPrivate || e.FrameId == null) return;
+                if ((Backgrounds.Count == 0 && !AnyAsleep) || tab.IsPrivate || e.FrameId == null) return;
                 var fragment = e.NavigationType.ToString().Contains("ragment", StringComparison.Ordinal);
                 Engine.OnUi(() =>
                 {
@@ -1059,7 +1066,7 @@ public static partial class ExtensionHost
                         ["transitionType"] = "link", ["transitionQualifiers"] = Array.Empty<string>(),
                     };
                     var name = fragment ? "webNavigation.onReferenceFragmentUpdated" : "webNavigation.onHistoryStateUpdated";
-                    foreach (var (id, b) in Backgrounds)
+                    foreach (var (id, b) in Listening(name))
                         if (ChromeExtensions.Installed.FirstOrDefault(x => x.Id == id) is { } ext && HasPermission(ext, "webNavigation"))
                             Fire(id, name, new object[] { d }, b);
                 });

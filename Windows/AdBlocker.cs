@@ -350,7 +350,7 @@ sealed class FilterSet
                 rule.Pattern = line[end..];
                 rule.HostAnchor = false;
                 // Domaine bloqué sans condition : empreinte seulement
-                if (!exception && rule.Pattern is "" or "^" && rule.Types == RType.Any && rule.Party == 0 &&
+                if (!exception && rule.Pattern is "" or "^" && rule.Types == RType.Any && rule.Party == 0 && !rule.Important &&
                     rule.Domains == null && rule.NotDomains == null && !rule.EndAnchor)
                 {
                     if (_hosts.Add(AdBlocker.Fnv(host))) Count++;

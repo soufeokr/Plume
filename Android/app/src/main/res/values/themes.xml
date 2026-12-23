@@ -37,6 +37,20 @@
         <item name="android:textColorPrimary">?attr/plumeTextMain</item>
     </style>
 
+    <!-- Panneaux qui montent du bas de l'écran (Ui.sheet) : les couleurs viennent de Ui -->
+    <style name="Theme.Plume.Sheet" parent="android:Theme.Material.Dialog">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.6</item>
+        <item name="android:windowAnimationStyle">@style/Animation.Plume.Sheet</item>
+    </style>
+    <style name="Animation.Plume.Sheet" parent="android:Animation">
+        <item name="android:windowEnterAnimation">@anim/monte</item>
+        <item name="android:windowExitAnimation">@anim/descend</item>
+    </style>
+
     <style name="Theme.Plume.Amethyste">
         <item name="plumeBgDeep">#0F0B18</item>
         <item name="plumeBgPanel">#191326</item>

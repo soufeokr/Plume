@@ -19,3 +19,6 @@ val THEMES = listOf(
 )
 
 fun findTheme(key: String) = THEMES.firstOrNull { it.key == key } ?: THEMES[0]
+
+/** Fonds de la page d'accueil, repris de la version ordinateur. */
+val WALLPAPERS = listOf("aurore" to "Aurore", "nebuleuse" to "Nébuleuse", "synthwave" to "Synthwave", "uni" to "Uni")

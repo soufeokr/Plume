@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Plume</title>
+<style>
+  :root { --accent: #FA1E4E; --bg: #0E0C15; --input: #0A0910; --border: #2A2537; --text: #EDEAF5; --dim: #8D869E; }
+  @font-face { font-family: Chakra; src: url(file:///android_res/font/chakra.ttf); }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; padding: 12vh 24px 32px; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 560px; margin: auto; }
+  svg { width: 52px; height: 52px; stroke: var(--accent); fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  h1 { font: 600 24px/1.25 Chakra, system-ui; margin: 16px 0 12px; }
+  p { color: var(--dim); margin: 0 0 16px; }
+  code { display: block; padding: 12px 14px; background: var(--input); border-left: 3px solid var(--accent); overflow-wrap: anywhere; font-size: 14px; }
+  a { display: block; margin-top: 12px; padding: 14px; text-align: center; text-decoration: none; font: 600 16px Chakra, system-ui; color: var(--text); border: 1px solid var(--border); }
+  a.main { margin-top: 26px; background: var(--accent); border-color: var(--accent); color: #fff; }
+</style>
+</head>
+<body>
+<main>
+  <svg viewBox="0 0 24 24"><path d="M12 4L21 19.5H3ZM12 10v4.5M12 17v.1"/></svg>
+  <h1 id="t"></h1><p id="m"></p><code id="u"></code>
+  <a class="main" href="plume://retour">Revenir en arrière</a><a id="go"></a>
+</main>
+<script>
+  const p = new URLSearchParams(location.search), $ = id => document.getElementById(id), url = p.get("u") || "";
+  const vars = { a: "--accent", bg: "--bg", in: "--input", bd: "--border", tx: "--text", dm: "--dim" };
+  for (const k in vars) if (/^#[0-9a-f]{6}$/i.test(p.get(k) || "")) document.documentElement.style.setProperty(vars[k], p.get(k));
+  const kind = p.get("k"), error = {
+    adresse: "Son adresse n'existe pas, ou ton téléphone n'est pas connecté à Internet. Vérifie l'adresse et ta connexion.",
+    connexion: "Il ne répond pas. Il est peut-être en panne, ou ta connexion Internet est coupée.",
+    delai: "Il met trop de temps à répondre. Réessaie dans un moment.",
+    securite: "La connexion sécurisée avec lui a échoué.",
+    boucle: "Il renvoie sans fin d'une page à l'autre. Effacer ses cookies peut suffire.",
+  };
+  const [title, text] = {
+    http: ["Ce site n'a pas de connexion sécurisée", "Plume a essayé en HTTPS, sans succès. En HTTP, ce que tu envoies et reçois circule en clair : quelqu'un sur le même réseau peut le lire ou le modifier."],
+    certificat: ["Ce site ne prouve pas son identité", "Son certificat est expiré, invalide ou destiné à un autre site. Quelqu'un essaie peut-être de se faire passer pour lui : Plume n'ouvre pas la page."],
+    erreur: ["Ce site est injoignable", error[p.get("r")] || "La page n'a pas pu s'ouvrir."],
+  }[kind] || ["Page indisponible", ""];
+  const slow = kind === "http" && p.get("r") === "delai";
+  document.title = title; $("t").textContent = slow ? "Ce site ne répond pas en HTTPS" : title; $("m").textContent = slow ? "Il est peut-être lent : tu peux actualiser la page. En HTTP, ce que tu envoies et reçois circule en clair." : text; $("u").textContent = url;
+  if (kind === "http" && /^http:\/\//i.test(url)) { $("go").textContent = "Continuer en HTTP"; $("go").href = "plume://http?u=" + encodeURIComponent(url); }
+  else if (kind === "erreur" && /^https?:\/\//i.test(url)) { $("go").textContent = "Réessayer"; $("go").href = url; }
+  else $("go").remove();
+</script>
+</body>
+</html>

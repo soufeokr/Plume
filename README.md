@@ -8,22 +8,24 @@ Sur Windows, Plume embarque son propre moteur **Chromium** (CEF, via CefSharp), 
 
 | | Windows | Android |
 |---|---|---|
-| Onglets | À gauche sous la barre d'outils, comme Brave : icônes, liste complète au survol (ou toujours ouverte) | Bouton avec le nombre d'onglets |
-| Thèmes | 8 thèmes (Rubis, Améthyste, Néon, Lagon, Ambre, Sakura, Glacier, Nacre), logo assorti | Les mêmes, menu ⋮ → Thème |
-| Onglets privés | Ctrl+Maj+N : rien n'est gardé à la fermeture | – |
-| HTTPS automatique | Sites ouverts en HTTPS, avertissement si impossible | – |
-| Onglets inactifs | Mis en veille après 5 min, déchargés de la mémoire après 15 min | Mis en pause |
+| Onglets | À gauche sous la barre d'outils, comme Brave : icônes, liste complète au survol (ou toujours ouverte) | Grille avec aperçu des pages ; glisser sur une barre pour passer à l'onglet voisin, appui long pour en ouvrir un |
+| Thèmes | 8 thèmes (Rubis, Améthyste, Néon, Lagon, Ambre, Sakura, Glacier, Nacre), logo assorti | Les mêmes, plus 4 fonds d'accueil (Aurore, Nébuleuse, Synthwave, Uni) |
+| Onglets privés | Ctrl+Maj+N : rien n'est gardé à la fermeture | Cookies et données à part, effacés à la fermeture du dernier ; captures d'écran bloquées |
+| HTTPS automatique | Sites ouverts en HTTPS, avertissement si impossible | Pareil |
+| Onglets inactifs | Mis en veille après 5 min, déchargés de la mémoire après 15 min | Mis en pause, déchargés après 15 min ou si le téléphone manque de mémoire ; historique de l'onglet gardé |
 | Session | Onglets rouverts au démarrage, sans moteur web tant qu'on ne les ouvre pas | Pareil |
-| Bloqueur de pubs | Listes EasyList, EasyPrivacy et Liste FR (filtres d'adresse et d'apparence, comme uBlock Origin), désactivable par site | Par domaine, désactivable par site |
-| Favoris | Barre des favoris sous la barre d'adresse : logos des sites | Panneau qui glisse depuis la gauche |
+| Bloqueur de pubs | Listes EasyList, EasyPrivacy et Liste FR (filtres d'adresse et d'apparence, comme uBlock Origin), désactivable par site | Le même : mêmes listes, mêmes filtres, pubs YouTube comprises |
+| Favoris | Barre des favoris sous la barre d'adresse : logos des sites | Tuiles de la page d'accueil et écran Favoris |
 | Mode sombre | Thème sombre des sites, avec option pour tout assombrir | Option « Assombrir tous les sites » |
-| Pop-ups | Bloquées sauf si tu as cliqué ; pop-ups publicitaires bloquées même après un clic | Bloquées sauf si tu as cliqué |
+| Pop-ups | Bloquées sauf si tu as cliqué ; pop-ups publicitaires bloquées même après un clic | Pareil |
 | Sites dangereux | – | Navigation sécurisée de Google |
 | Plein écran vidéo | ✓ | ✓ |
 | Téléchargements | ✓ | ✓ (dossier Téléchargements) |
 | Plume Music | Bibliothèque YouTube Music / Spotify / Deezer importée (playlists, likes, artistes), lecteur léger, fenêtre agrandissable ; ancien lecteur web en option | – |
-| Moteur de recherche | Brave Search par défaut, choix dans les Paramètres | Choix dans le menu ⋮ |
-| Paramètres | Fenêtre Paramètres (menu ≡ ou Ctrl+,) | Menu ⋮ |
+| Moteur de recherche | Brave Search par défaut, choix dans les Paramètres | Pareil |
+| Paramètres | Fenêtre Paramètres (menu ≡ ou Ctrl+,) | Menu ≡ → Paramètres, avec export et import des favoris et réglages |
+| Mise à jour | Paramètres → Mises à jour | Paramètres → Mettre à jour |
+| Mots de passe | Extension Proton Pass | Remplissage automatique d'Android (appli Proton Pass) |
 | Installer sur le téléphone | Menu ≡ → Plume sur Android : copie l'appli sur le téléphone branché en USB | – |
 
 ---
@@ -201,7 +203,7 @@ Redémarre Plume après une modification.
 ## Android
 
 ### Installer Plume sur ton téléphone, depuis le PC
-Le dépôt GitHub est privé : le téléphone ne peut pas y télécharger l'APK. C'est Plume Windows qui le copie sur le téléphone, par **câble USB** (aucun réseau utilisé) :
+Le plus simple : télécharge `Plume-…-android.apk` depuis la page **Releases** du dépôt, sur le téléphone. Plume Windows peut aussi le copier par **câble USB** :
 1. Branche le téléphone au PC avec un câble USB, déverrouille-le et choisis **Transfert de fichiers** dans la notification USB.
 2. Dans Plume sur le PC, ouvre le **menu ≡** → **Plume sur Android**, puis sur **Copier sur** *ton téléphone*. L'appli arrive dans son dossier **Téléchargements**, sous le nom `Plume.apk`.
 3. Sur le téléphone, ouvre l'appli **Fichiers** → **Téléchargements** → `Plume.apk`, puis appuie sur **Installer**. Si Android le demande, autorise l'installation depuis l'appli Fichiers (une seule fois).
@@ -222,11 +224,13 @@ Pour **mettre à jour** l'appli de la même façon, le nouvel APK doit être sig
 **Build → Generate App Bundles or APKs → Generate APKs**. Pour la version optimisée et la plus légère, passe la variante en `release` dans **Build → Select Build Variant**. Elle est signée avec la clé de debug, ce qui suffit pour l'installer sur ton propre téléphone.
 
 ### Utilisation
-- **☰** : favoris, bloqueur et mode sombre
+- **Barre du bas** : page précédente et suivante, accueil, onglets, menu ≡. Glisse dessus pour changer d'onglet.
 - **Bouclier** : nombre de pubs bloquées. Appuie dessus pour désactiver le bloqueur sur le site.
-- **Carré avec un chiffre** : liste des onglets. Un appui long ouvre un nouvel onglet.
-- **⋮** : nouvel onglet, page suivante, partager, moteur de recherche, thème
-- **Appui long sur un favori** : déplacer ou supprimer
+- **Carré avec un chiffre** : grille des onglets, normaux et privés. Un appui long ouvre un nouvel onglet.
+- **Appui long sur un lien ou une image** : nouvel onglet, onglet privé, copier, partager, télécharger
+- **Appui long sur une tuile de l'accueil** : modifier, déplacer, supprimer
+- **Bouton d'accueil du téléphone pendant une vidéo en plein écran** : elle continue dans une petite fenêtre
+- Les extensions Chrome n'existent pas sur Android : la WebView ne sait pas les charger. Bloqueur, mode sombre et mots de passe sont donc intégrés ou confiés à Android.
 - Plume peut être choisi comme navigateur par défaut dans les réglages Android.
 - Les autres applis ne peuvent lui faire ouvrir que des adresses web, et un lien « ouvrir dans l'appli » (YouTube, Maps, téléphone…) ne lance une appli qu'après un vrai appui sur la page. Les données de Plume ne sont pas incluses dans les sauvegardes Android.
 
@@ -270,9 +274,9 @@ Pour rester léger, les domaines bloqués sont gardés sous forme d'empreintes :
 
 Les filtres à script (`+js(…)`), les redirections (`$redirect`) et les syntaxes étendues (`#?#`, `:has-text`) d'uBlock Origin ne sont pas pris en charge : ces filtres-là sont ignorés.
 
-**Android.** Le blocage se fait par domaine (liste de base et liste de Peter Lowe).
+**Android.** Même bloqueur (`FilterSet.kt`), mêmes listes, mises à jour chaque semaine.
 
-### Pubs YouTube (Windows)
+### Pubs YouTube (Windows et Android)
 YouTube sert ses pubs depuis ses propres serveurs : le blocage par domaine ne les voit pas. Plume injecte donc un petit script (`Windows/youtube-adblock.js`) dans les pages YouTube, YouTube Music et les vidéos intégrées à d'autres sites :
 1. il retire les pubs des données envoyées au lecteur, qui n'en lance donc aucune ;
 2. il masque les emplacements publicitaires (accueil, recherche, à côté des vidéos) ;
@@ -323,10 +327,14 @@ Windows/
   start/start.html       page de nouvel onglet
   start/https-warning.html  avertissement « site sans HTTPS »
 Android/app/src/main/
-  java/.../MainActivity.kt   interface, onglets, favoris
-  java/.../AdBlocker.kt      listes de blocage
-  java/.../Storage.kt        réglages, favoris, session
+  java/.../MainActivity.kt   interface, onglets, menus, réglages
+  java/.../Tab.kt            un onglet
+  java/.../Ui.kt             éléments d'interface façon GX
+  java/.../FilterSet.kt      bloqueur (portage de Windows/AdBlocker.cs) ; AdBlocker.kt : listes et mises à jour
+  java/.../Privacy.kt        liens nettoyés, HTTPS automatique
+  java/.../Updater.kt        mise à jour depuis GitHub
+  java/.../Storage.kt        réglages, favoris, session, historique
   java/.../Themes.kt         les 8 thèmes
-  res/                       mise en page, thèmes (values/themes.xml), icônes
-  assets/                    page de nouvel onglet et liste de base
+  assets/                    page d'accueil, avertissements, liste de base
+Android/banc.sh              banc de test sur émulateur (workflow Build, only=android)
 ```

@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: "Banc de test : clés des extensions à tester (séparées par des virgules ; vide = toutes)"
+        description: "Banc de test : clés des extensions à tester (séparées par des virgules ; vide = toutes ; « android » = appli Android seule)"
         required: false
         default: ""
       dump:
@@ -40,8 +40,9 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.value }}
     # Attend l'APK Android : il est livré avec Plume Windows, qui le copie sur le téléphone par câble
-    # USB (bouton « Plume sur Android »), le dépôt privé n'étant pas accessible depuis le téléphone
+    # USB (bouton « Plume sur Android »)
     needs: android
+    if: inputs.only != 'android'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -250,6 +251,16 @@ jobs:
             echo "::warning::Secret ANDROID_KEYSTORE_BASE64 manquant : APK signé avec une clé de debug (test uniquement)."
           fi
 
+      - name: Vérification du bloqueur et des liens
+        working-directory: Android
+        run: |
+          mkdir -p "$RUNNER_TEMP/listes"
+          i=0; for u in https://easylist.to/easylist/easylist.txt https://easylist.to/easylist/easyprivacy.txt https://easylist-downloads.adblockplus.org/liste_fr.txt; do
+            i=$((i+1)); curl -fsSL --retry 3 -o "$RUNNER_TEMP/listes/$i.txt" "$u" || { echo "::warning::$u indisponible"; vide=1; }
+          done
+          if [ -z "$vide" ]; then export PLUME_LISTES="$RUNNER_TEMP/listes"; fi
+          ./gradlew testDebugUnitTest --no-daemon -i | grep -vE "^(Caching|Build cache|file or dir|Resolve|Skipping)" | grep -E "FiltresTest|LISTES|FAILED|Assertion|^e: |error:|BUILD|What went" ; exit "${PIPESTATUS[0]}"
+
       - name: Compilation
         working-directory: Android
         env:
@@ -270,6 +281,31 @@ jobs:
           name: Plume-android
           path: Plume-*-android.apk
           if-no-files-found: error
+
+  # Appli Android sur un émulateur, avec captures d'écran dans le journal : à la demande (« only » = android)
+  emulateur:
+    name: Test Android
+    if: github.event_name == 'workflow_dispatch' && contains(inputs.only, 'android')
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: Plume-android
+          path: apk
+
+      - name: Banc de test
+        run: bash Android/banc.sh apk/*.apk
 
   release:
     name: Publication

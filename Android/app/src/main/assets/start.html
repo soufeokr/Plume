@@ -4,72 +4,117 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
-<title>Nouvel onglet</title>
+<title>Accueil</title>
 <style>
   :root { --accent: #FA1E4E; --bg: #0E0C15; --input: #0A0910; --border: #2A2537; --text: #EDEAF5; --dim: #8D869E; }
-  * { box-sizing: border-box; }
+  @font-face { font-family: Chakra; src: url(file:///android_res/font/chakra.ttf); }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { height: 100%; margin: 0; }
-  body {
-    background: radial-gradient(ellipse at 50% -10%, color-mix(in srgb, var(--accent) 22%, var(--bg)) 0%, var(--bg) 55%);
-    color: var(--text);
-    font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    padding: 24px;
-  }
-  #clock { font-size: clamp(48px, 12vw, 96px); font-weight: 200; letter-spacing: 2px; }
-  #date { color: var(--dim); margin-bottom: 32px; text-transform: capitalize; }
-  form { width: min(620px, 100%); }
-  input {
-    width: 100%; padding: 16px 20px; font-size: 17px;
-    background: var(--input); color: var(--text);
-    border: 1px solid var(--border); border-radius: 12px; outline: none;
-    transition: border-color .15s, box-shadow .15s;
-  }
-  #private {
-    display: none; align-items: center; gap: 8px; margin-bottom: 18px; padding: 8px 14px;
-    border: 1px solid var(--border); border-radius: 999px; color: var(--dim); font-size: 13px;
-  }
-  #private b { font: 15px "Segoe Fluent Icons", "Segoe MDL2 Assets"; color: var(--accent); font-weight: normal; }
-  body.private #private { display: flex; }
-  input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, sans-serif; overflow-x: hidden; }
+  #wall { position: fixed; inset: 0; z-index: -1; overflow: hidden; background: var(--bg); }
+  /* Fonds de la version ordinateur, sans flou ni calcul continu : la page d'accueil ne vide pas la batterie */
+  .aurore i { position: absolute; width: 130vmin; height: 130vmin; border-radius: 50%; opacity: .5; }
+  .aurore i:nth-child(1) { background: radial-gradient(closest-side, var(--accent), transparent); left: -45vmin; top: -40vmin; animation: d1 24s ease-in-out infinite alternate; }
+  .aurore i:nth-child(2) { background: radial-gradient(closest-side, color-mix(in oklch, var(--accent), #00c8ff 75%), transparent); right: -60vmin; top: 30vmin; animation: d2 30s ease-in-out infinite alternate; }
+  .aurore i:nth-child(3) { background: radial-gradient(closest-side, color-mix(in oklch, var(--accent), #8a2bff 70%), transparent); left: 0; bottom: -60vmin; animation: d3 27s ease-in-out infinite alternate; }
+  @keyframes d1 { to { transform: translate(30vmin, 25vmin); } }
+  @keyframes d2 { to { transform: translate(-30vmin, 20vmin); } }
+  @keyframes d3 { to { transform: translate(20vmin, -30vmin); } }
+  .nebuleuse { background:
+      radial-gradient(circle at 20% 25%, color-mix(in srgb, var(--accent) 45%, transparent) 0, transparent 40%),
+      radial-gradient(circle at 80% 62%, color-mix(in oklch, var(--accent), #2b6cff 70%) 0, transparent 45%),
+      radial-gradient(ellipse at 50% 120%, color-mix(in srgb, var(--accent) 30%, var(--bg)) 0, var(--bg) 60%) !important; }
+  .nebuleuse::after { content: ""; position: absolute; inset: 0; opacity: .55; background-size: 340px 280px; background-image:
+      radial-gradient(1px 1px at 10% 20%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 30% 70%, #fff 50%, transparent 51%),
+      radial-gradient(1.5px 1.5px at 70% 30%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 85% 80%, #fff 50%, transparent 51%); }
+  .synthwave { background: linear-gradient(#07030f 0%, color-mix(in srgb, var(--accent) 35%, #12051f) 62%, #07030f 62.2%) !important; }
+  .synthwave .sun { position: absolute; left: 50%; top: 34%; width: 44vmin; height: 44vmin; transform: translateX(-50%); border-radius: 50%;
+      background: linear-gradient(#ffd36b, var(--accent) 70%); -webkit-mask: repeating-linear-gradient(#000 0 13px, transparent 13px 17px); }
+  .synthwave .floor { position: absolute; left: -60%; right: -60%; top: 62%; bottom: -60%; transform: perspective(260px) rotateX(62deg); transform-origin: top;
+      background-image: linear-gradient(var(--accent) 2px, transparent 2px), linear-gradient(90deg, var(--accent) 2px, transparent 2px); background-size: 54px 54px; opacity: .8; }
+  .uni { background: radial-gradient(ellipse at 50% -10%, color-mix(in srgb, var(--accent) 24%, var(--bg)) 0%, var(--bg) 60%) !important; }
+  body.light #wall { opacity: .55; }
+  @media (prefers-reduced-motion: reduce) { .aurore i { animation: none; } }
+
+  main { min-height: 100%; padding: 9vh 18px 28px; display: flex; flex-direction: column; align-items: center; }
+  #clock { font: 600 64px/1 Chakra, system-ui; letter-spacing: 2px; }
+  #date { margin: 8px 0 26px; font-size: 14px; opacity: .8; }
+  #date::first-letter { text-transform: uppercase; }
+  #private { display: none; margin: 0 0 22px; padding: 12px 16px; max-width: 560px; font-size: 14px; line-height: 1.45; background: color-mix(in srgb, var(--input) 82%, transparent); border-left: 3px solid var(--accent); }
+  .cut { clip-path: polygon(0 0, 100% 0, 100% calc(100% - 13px), calc(100% - 13px) 100%, 0 100%); }
+  form { width: min(620px, 100%); height: 54px; display: flex; align-items: center; background: color-mix(in srgb, var(--input) 88%, transparent); border-left: 3px solid var(--accent); }
+  form svg { width: 20px; height: 20px; margin: 0 4px 0 16px; stroke: var(--dim); fill: none; stroke-width: 1.8; stroke-linecap: round; flex: none; }
+  #q { flex: 1; min-width: 0; height: 100%; padding: 0 12px; font: inherit; font-size: 16px; background: none; border: 0; outline: none; color: var(--text); }
+  #q::placeholder { color: var(--dim); }
+  h2 { width: min(620px, 100%); margin: 28px 0 12px; font: 600 14px Chakra, system-ui; letter-spacing: 1px; text-transform: uppercase; opacity: .85; }
+  #tiles { width: min(620px, 100%); display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 10px; }
+  .tile { height: 92px; padding: 0 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; color: var(--text); text-decoration: none; user-select: none; -webkit-user-select: none;
+          background: color-mix(in srgb, var(--input) 78%, transparent); transition: transform .1s; }
+  .tile:active { transform: scale(.96); }
+  .ico { width: 38px; height: 38px; border-radius: 8px; display: grid; place-items: center; font: 600 19px Chakra, system-ui; color: #222; background: rgba(255,255,255,.94); }
+  .ico img { width: 26px; height: 26px; }
+  .add .ico { background: none; color: var(--accent); font-size: 32px; font-weight: 400; }
+  .name { max-width: 100%; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 </style>
 </head>
 <body>
-  <div id="private"><b>&#xE727;</b>Onglet privé : historique, cookies et cache effacés à la fermeture</div>
-  <div id="clock">--:--</div>
+<div id="wall"></div>
+<main>
+  <div id="clock"></div>
   <div id="date"></div>
-  <form id="f" autocomplete="off">
-    <input id="q" placeholder="Rechercher ou saisir une adresse" autofocus>
+  <div id="private">Onglet privé : historique, cookies et cache sont effacés quand tu fermes le dernier.</div>
+  <form id="f" class="cut" autocomplete="off">
+    <svg viewBox="0 0 24 24"><path d="M11 4.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13M16 16l4.5 4.5"/></svg>
+    <input id="q" placeholder="Rechercher ou saisir une adresse" enterkeyhint="go" autocapitalize="none">
   </form>
+  <h2>Accès rapide</h2>
+  <div id="tiles"></div>
+</main>
 <script>
-  const p = new URLSearchParams(location.search);
-  // Seul un moteur de recherche web est accepté (jamais javascript:, data:…)
-  const search = /^https?:\/\//i.test(p.get("s") || "") ? p.get("s") : "https://search.brave.com/search?q=";
-  // Couleurs du thème choisi dans Plume
+  const p = new URLSearchParams(location.search), $ = id => document.getElementById(id);
+  // Seulement un moteur web et des couleurs #RRGGBB
+  const search = /^https:\/\//i.test(p.get("s") || "") ? p.get("s") : "https://search.brave.com/search?q=";
   const vars = { a: "--accent", bg: "--bg", in: "--input", bd: "--border", tx: "--text", dm: "--dim" };
-  for (const [k, v] of Object.entries(vars))
-    if (/^#[0-9a-f]{6}$/i.test(p.get(k) || "")) document.documentElement.style.setProperty(v, p.get(k));
-  if (p.get("l") === "1") document.querySelector('meta[name="color-scheme"]').content = "light";
-  if (p.get("p") === "1") { document.body.classList.add("private"); document.title = "Onglet privé"; }
+  for (const k in vars) if (/^#[0-9a-f]{6}$/i.test(p.get(k) || "")) document.documentElement.style.setProperty(vars[k], p.get(k));
+  if (p.get("l") === "1") { document.querySelector('meta[name="color-scheme"]').content = "light"; document.body.classList.add("light"); }
+  if (p.get("p") === "1") { $("private").style.display = "block"; document.title = "Onglet privé"; }
+  const w = { aurore: "<i></i><i></i><i></i>", nebuleuse: "", synthwave: '<div class="sun"></div><div class="floor"></div>', uni: "" };
+  const wall = p.get("w") in w ? p.get("w") : "aurore";
+  $("wall").className = wall; $("wall").innerHTML = w[wall];
 
   function tick() {
     const d = new Date();
-    document.getElementById("clock").textContent =
-      d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
-    document.getElementById("date").textContent =
-      d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+    $("clock").textContent = d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    $("date").textContent = d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
   }
   tick(); setInterval(tick, 10000);
 
-  document.getElementById("f").addEventListener("submit", e => {
+  $("f").onsubmit = e => {
     e.preventDefault();
-    const q = document.getElementById("q").value.trim();
+    const q = $("q").value.trim();
     if (!q) return;
-    // Adresse web (http/https) ou nom de domaine ; tout le reste est recherché
-    const web = /^https?:\/\//i.test(q);
-    const domain = !/^[a-z][a-z0-9+.-]*:/i.test(q) && /^[^\s]+\.[a-z]{2,}(\/.*)?$/i.test(q);
+    const web = /^https?:\/\/./i.test(q), domain = !/^[a-z][a-z0-9+.-]*:/i.test(q) && /^[^\s/]+\.[a-z]{2,}([/?#].*)?$/i.test(q);
     location.href = web ? q : domain ? "https://" + q : search + encodeURIComponent(q);
-  });
+  };
+
+  // Appelé par Plume : les favoris, sous forme de tuiles
+  function plumeTiles(list) {
+    const box = $("tiles");
+    box.textContent = "";
+    const tile = (cls, name, href) => {
+      const a = document.createElement("a"), i = document.createElement("span"), n = document.createElement("span");
+      a.className = "tile cut " + cls; a.href = href; i.className = "ico"; n.className = "name"; n.textContent = name;
+      a.append(i, n); box.append(a);
+      return [a, i];
+    };
+    list.forEach((f, k) => {
+      if (!/^https?:\/\//i.test(f.u)) return;
+      const [a, i] = tile("", f.t, f.u);
+      if (/^data:image\/png;base64,/.test(f.i)) { const m = new Image(); m.src = f.i; i.append(m); } else i.textContent = (f.t || "?").trim().charAt(0).toUpperCase();
+      a.oncontextmenu = e => { e.preventDefault(); location.href = "plume://modifier?i=" + k; };
+    });
+    tile("add", "Ajouter", "plume://ajouter")[1].textContent = "+";
+  }
 </script>
 </body>
 </html>

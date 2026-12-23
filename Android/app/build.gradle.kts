@@ -14,6 +14,7 @@ android {
         // Fournis par la compilation automatique sur GitHub (numéro du build et tag de version)
         versionCode = System.getenv("PLUME_VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = System.getenv("PLUME_VERSION_NAME") ?: "1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // Clé de signature des versions publiées. Elle n'est jamais dans le dépôt : sur GitHub,
@@ -48,11 +49,23 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("partage"))
 }
+
+// Script contre les pubs YouTube : le même fichier que la version ordinateur
+val partage by tasks.registering(Copy::class) {
+    from("../../Windows/youtube-adblock.js")
+    into(layout.buildDirectory.dir("partage"))
+}
+tasks.named("preBuild") { dependsOn(partage) }
 
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-ktx:1.9.3")
-    implementation("androidx.drawerlayout:drawerlayout:1.2.0")
     implementation("androidx.webkit:webkit:1.12.1")
+
+    testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

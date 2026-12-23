@@ -12,6 +12,21 @@ public static partial class ExtensionApi
     const string More = """
   // ───── Suite de l'API (ExtensionApi.More.cs) ─────
   var a0 = function (x) { return [x[0] || {}]; };
+  // Corps d'une requête copiée (Request.clone(), fait par les bibliothèques qui réessaient), d'un Blob ou d'un flux : le moteur
+  // ne le donne pas à Plume, qui refait la requête (ExtensionCors). Le site recevait une demande vide, et la refusait :
+  // connexion de PreMiD à Discord. Ces corps sont donc lus ici, puis envoyés en octets.
+  if (location.href.indexOf(BASE) === 0 && typeof self.fetch === 'function' && !self.fetch.__plume) {
+   var nativeFetch = self.fetch, bytesFetch = function fetch(q, o) {
+    var me = this === undefined ? self : this, args = arguments, body = o && o.body, r;
+    var plain = body != null && (typeof body === 'string' || body instanceof URLSearchParams || body instanceof ArrayBuffer || ArrayBuffer.isView(body));
+    if (plain || (body == null && !(q instanceof Request && q.body && !q.bodyUsed))) return nativeFetch.apply(me, args);
+    try { r = new Request(q, o); } catch (e) { return Promise.reject(e); }
+    if (!/^https?:/.test(r.url) || r.url.indexOf(location.origin + '/') === 0) return nativeFetch.call(me, r);
+    return r.arrayBuffer().then(function (b) { return nativeFetch.call(me, new Request(r, { body: b })); });
+   };
+   bytesFetch.__plume = 1;
+   self.fetch = bytesFetch;
+  }
   // Espaces de noms inconnus : présents seulement si le manifeste les demande (comme Chrome, où ils sont alors undefined).
   // Sinon `if (chrome.mimeHandler)` serait vrai (Acrobat croyait que Chrome affichait lui-même les PDF).
   var PERMS = [].concat(MAN.permissions || [], MAN.optional_permissions || []).filter(function (x) { return typeof x === 'string' && x.indexOf('://') < 0; })

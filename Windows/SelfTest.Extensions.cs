@@ -153,17 +153,50 @@ public static partial class SelfTest
         }
         async Task Arm() => await EvalAsync(bg, $"{Api}.storage.local.set({{discordOAuth2:{{accounts:{{}},codeVerifier:'plume-banc-plume-banc-plume-banc-plume-banc',state:'banc'}},'discordOAuth2$':{{v:2}}}})", 5000);
 
+        // Témoin dans l'arrière-plan : évènements reçus pour l'adresse de retour, et réponses de Discord (corps compris)
+        await EvalAsync(bg, """
+            (function(){ if(self.__bancVu)return; var v=self.__bancVu=[], t0=Date.now(), c=window.__plumeSelfTestApi||chrome;
+              c.tabs.onUpdated.addListener(function(id,i,t){ var u=t&&t.url||''; if(u.indexOf('login.premid.app')>=0||u.indexOf('oauth2.html')>=0||u.indexOf('discord.com')>=0) v.push((Date.now()-t0)+' onglet '+id+' '+i.status+' '+u.split('?')[0]); });
+              var f=self.fetch; self.fetch=function(q,o){ var u=String(q&&q.url||q), p=f.apply(self,arguments); if(u.indexOf('discord.com')<0)return p;
+                var n=(Date.now()-t0)+' '+(q&&q.method||o&&o.method||'GET')+' '+u.split('?')[0]; v.push(n+' …');
+                return p.then(function(r){ r.clone().text().then(function(x){ v.push((Date.now()-t0)+' → '+r.status+' '+x.slice(0,200)); }); return r; }, function(e){ v.push((Date.now()-t0)+' → '+e); throw e; }); };
+              })()
+            """, 5000);
+        async Task<string> Seen(string label) => label + " : " + (await EvalAsync(bg, "(function(){var x=self.__bancVu.splice(0).join(' | ');return x})()", 5000)).Value;
+        async Task<string> Stored() => (await EvalAsync(bg, $"{Api}.storage.local.get('discordOAuth2').then(function(x){{var a=x.discordOAuth2||{{}};return Object.keys(a).join(',')+' '+(a.state||'')}})", 5000)).Value?.ToString() ?? "";
+
         var t1 = await Return("error=access_denied&error_description=Banc");
         bool refused = await WaitUntil(() => t1.RawUrl.Contains("/oauth2.html?error=access_denied"), 15_000);
         if (!refused) defects.Add("refus : PreMiD n'a pas repris la main (" + t1.RawUrl + ")");
         await Task.Delay(1500);
         if (t1.Browser != null && await ScreenshotAsync(t1.Browser) is { } png) notes.Add("page du refus " + AnalyzeImage(png).Info);
-        main.ExtClose(t1);
+        notes.Add(await Seen("refus"));
+
+        // Comme l'utilisateur : bouton « Réessayer » de la page de PreMiD, vraie page de Discord, puis retour avec un code
+        await Js(t1, "document.querySelectorAll('button')[1].click();1");
+        BrowserTab? t0 = null;
+        if (await WaitUntil(() => (t0 = main.ExtTabs().FirstOrDefault(t => t.RawUrl.Contains("discord.com/"))) is { IsLoading: false }, 30_000))
+        {
+            await Task.Delay(3000);
+            var stored = await Stored();
+            notes.Add("page de Discord : " + Trunc(t0!.RawUrl, 90) + " ; gardé : " + stored.Split(' ')[0]);
+            await Js(t0, "location.href='https://login.premid.app/?code=plume-banc-vrai&state=" + stored.Split(' ').Last() + "';1");
+            await Task.Delay(9000);
+            var real = await Seen("vrai parcours");
+            notes.Add(real);
+            // Demande bien reçue par Discord : il refuse le code (« invalid_… »), pas la demande elle-même
+            if (!real.Contains("invalid")) defects.Add("Discord n'a pas compris la demande");
+            notes.Add("adresse finale : " + Trunc(t0.RawUrl, 120) + " ; gardé : " + (await Stored()).Split(' ')[0]);
+            main.ExtClose(t0);
+        }
+        else defects.Add("page de connexion de Discord jamais ouverte (" + string.Join(" ", main.ExtTabs().Select(t => Trunc(t.RawUrl, 60))) + ")");
+        if (main.ExtTabs().Contains(t1)) main.ExtClose(t1);
 
         await Arm();
         var t2 = await Return("code=plume-banc&state=banc");
         if (!await WaitUntil(() => t2.RawUrl.Contains("/oauth2.html?code=plume-banc"), 15_000)) defects.Add("code : PreMiD n'a pas repris la main (" + t2.RawUrl + ")");
         await Task.Delay(4000);
+        notes.Add(await Seen("code faux"));
         var asked = File.ReadLines(Path.Combine(Settings.Folder, "ext-install.log")).LastOrDefault(l => l.Contains("oauth2/token")) ?? "aucune demande à Discord";
         notes.Add("code faux : " + Trunc(asked, 160));
         if (!asked.Contains("→ 400")) defects.Add("échange du code : " + Trunc(asked, 160));
@@ -177,6 +210,7 @@ public static partial class SelfTest
             """, 5000);
         var t3 = await Return("code=plume-banc2&state=banc");
         bool closed = await WaitUntil(() => !main.ExtTabs().Contains(t3), 15_000);
+        notes.Add(await Seen("connexion simulée"));
         var account = (await EvalAsync(bg, $"{Api}.storage.local.get('discordOAuth2').then(function(x){{var a=x.discordOAuth2;return a&&a.accounts&&a.accounts['1']?a.accounts['1'].user.username+'/'+a.currentAccountId+'/'+('codeVerifier' in a):'aucun'}})", 5000)).Value?.ToString();
         if (!closed) { defects.Add("connexion simulée : onglet pas refermé (" + t3.RawUrl + ")"); main.ExtClose(t3); }
         if (account != "banc/1/false") defects.Add("connexion simulée : compte pas enregistré (" + account + ")");

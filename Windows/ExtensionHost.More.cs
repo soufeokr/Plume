@@ -634,7 +634,7 @@ public static partial class ExtensionHost
         var redirect = $"https://{ext.Id}.chromiumapp.org/";
         bool done = false;
         Window? win = null;
-        var view = new ChromiumWebBrowser();
+        var view = new PlumeBrowser();
         void Finish(string? result, string? error)
         {
             Engine.OnUi(() =>

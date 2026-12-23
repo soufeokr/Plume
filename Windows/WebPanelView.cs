@@ -48,7 +48,7 @@ public sealed class WebPanelView : Grid
         Func<string, Task> openTab, string? documentScript = null, bool youTubeAdBlock = false)
     {
         if (_view != null) return Task.FromResult(true);
-        var view = new ChromiumWebBrowser();
+        var view = new PlumeBrowser();
         var bg = Theme.Parse(ThemeManager.Current.BgDeep);
         view.BrowserSettings = new BrowserSettings { WindowlessFrameRate = Wheel.FrameRate, BackgroundColor = Cef.ColorSetARGB(255, bg.R, bg.G, bg.B) };
         view.RequestHandler = new PlumeRequestHandler { ShouldBlock = shouldBlock };

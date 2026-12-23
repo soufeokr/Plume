@@ -540,8 +540,8 @@ public sealed class PlumeBrowser : ChromiumWebBrowser, CefSharp.Internals.IWebBr
     /// <summary>(cadre qui parle, message, adresse de ce cadre au moment de l'envoi) — hors du fil du moteur et de celui de l'interface.</summary>
     public event Action<IFrame?, object?, (string Url, bool IsMain)>? Message;
 
-    public PlumeBrowser() { }
-    public PlumeBrowser(string address) : base(address) { }
+    public PlumeBrowser() => PageFocus.Attach(this);
+    public PlumeBrowser(string address) : base(address) => PageFocus.Attach(this);
 
     void CefSharp.Internals.IWebBrowserInternal.SetJavascriptMessageReceived(JavascriptMessageReceivedEventArgs args)
     {
@@ -563,6 +563,31 @@ public sealed class PlumeBrowser : ChromiumWebBrowser, CefSharp.Internals.IWebBr
     }
     readonly object _order = new();
     Task _last = Task.CompletedTask;
+}
+
+/// <summary>
+/// Garde le moteur au courant qu'une page a le clavier. Quand une page est remplacée par celle d'un autre site, le moteur
+/// change de processus et oublie le focus, alors que pour Windows rien n'a changé : personne ne le lui redonne. On tape encore,
+/// mais la page se croit inactive : pas de barre clignotante, champ jamais entouré, listes de suggestions muettes.
+/// </summary>
+public static class PageFocus
+{
+    /// <summary>Banc de test : comportement d'avant, pour comparer.</summary>
+    internal static bool Off;
+
+    public static void Attach(ChromiumWebBrowser b)
+    {
+        b.PreviewMouseDown += (_, _) => Again(b);
+        b.FrameLoadStart += (_, e) => { if (e.Frame.IsMain) Engine.OnUi(() => Again(b)); };
+        b.LoadingStateChanged += (_, e) => { if (!e.IsLoading) Engine.OnUi(() => Again(b)); };
+    }
+
+    /// <summary>Seulement si la page a vraiment le clavier : la barre d'adresse et les panneaux gardent le leur.</summary>
+    static void Again(ChromiumWebBrowser b)
+    {
+        if (Off || b.IsDisposed || !b.IsBrowserInitialized || !b.IsKeyboardFocused) return;
+        try { b.GetBrowserHost()?.SetFocus(true); } catch { }
+    }
 }
 
 /// <summary>Plein écran, icône du site et lien survolé.</summary>

@@ -4,6 +4,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -69,6 +70,9 @@ public static partial class SelfTest
             const string text = "<h1 id=t>Titre</h1><p id=p>Texte de la page</p>";
             switch (path)
             {
+                case "/champ":
+                    body = "<!doctype html><title>champ</title><input id=c style='position:fixed;left:40px;top:80px;width:320px;height:80px;font-size:40px;outline:0'>";
+                    break;
                 case "/anim":
                     // Dessin sur un canevas (jamais recoloré par le mode sombre) : on sait quel onglet est à l'écran, et s'il bouge
                     var color = "#" + new string((c.Request.QueryString["c"] ?? "ff0000").Where(char.IsAsciiHexDigit).ToArray());
@@ -207,6 +211,61 @@ public static partial class SelfTest
     static Task<bool> Loaded(BrowserTab tab, string url, int ms = 20_000) =>
         WaitUntil(() => tab.Browser is { IsBrowserInitialized: true } && !tab.IsLoading && (tab.Browser.Address ?? "").StartsWith(url, StringComparison.OrdinalIgnoreCase), ms, 50);
 
+    /// <summary>Clic dans un champ après un changement de site : la page doit se savoir active et montrer la barre clignotante.</summary>
+    static async Task<JsonObject> FocusTestAsync(MainWindow main)
+    {
+        var o = new JsonObject();
+        var hwnd = new WindowInteropHelper(main).Handle;
+        main.Topmost = true; main.Activate(); SetForegroundWindow(hwnd);
+        try
+        {
+            foreach (var before in new[] { true, false })
+            {
+                PageFocus.Off = before;
+                var tab = await main.SelfTestNewTab(Page("/champ"), false);
+                await Loaded(tab, Page("/champ"));
+                tab.FocusPage();
+                await Task.Delay(500);
+                // Autre site (localhost → 127.0.0.1), donc autre processus de page
+                var other = $"http://127.0.0.1:{_webPort}/champ";
+                tab.Navigate(other);
+                await Loaded(tab, other);
+                await Task.Delay(700);
+                var r = new JsonObject { ["fenetreActive"] = main.IsActive, ["clavierWpf"] = tab.Browser!.IsKeyboardFocused, ["pageActive"] = await Js(tab, "String(document.hasFocus())") };
+                // Vraie souris de Windows, au milieu du champ
+                var at = tab.Browser!.PointToScreen(new Point(200, 120));
+                SetCursorPos((int)at.X, (int)at.Y);
+                await Task.Delay(100);
+                mouse_event(0x0002, 0, 0, 0, IntPtr.Zero); mouse_event(0x0004, 0, 0, 0, IntPtr.Zero);
+                await Task.Delay(500);
+                r["pageActiveApresClic"] = await Js(tab, "String(document.hasFocus())");
+                r["champ"] = await Js(tab, "document.activeElement.id+' '+document.activeElement.matches(':focus')");
+                Key(0x41, true); Key(0x41, false);
+                await Task.Delay(300);
+                r["texte"] = await Js(tab, "document.getElementById('c').value");
+                // Barre clignotante : l'image du champ change toute seule
+                var images = new HashSet<string>();
+                for (int i = 0; i < 14; i++)
+                {
+                    var bmp = new RenderTargetBitmap(400, 200, 96, 96, PixelFormats.Pbgra32);
+                    bmp.Render(tab.Browser);
+                    var px = new byte[400 * 200 * 4];
+                    bmp.CopyPixels(px, 1600, 0);
+                    images.Add(Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(px)));
+                    await Task.Delay(130);
+                }
+                r["images"] = images.Count;
+                Shot(main, before ? "focus-avant" : "focus");
+                o[before ? "avant" : "maintenant"] = r;
+                if (!before && (r["pageActiveApresClic"]!.ToString() != "true" || images.Count < 2)) AddProblem("champ de texte sans barre clignotante : " + r.ToJsonString());
+                main.ExtClose(tab);
+            }
+        }
+        catch (Exception ex) { AddProblem("focus : " + ex.Message); }
+        finally { PageFocus.Off = false; main.Topmost = false; }
+        return o;
+    }
+
     // ───────── Déroulé ─────────
 
     static async Task RunBrowserAsync()
@@ -238,6 +297,9 @@ public static partial class SelfTest
             tabs.Add((tab, paints, color));
         }
         Set("ouvertureOngletMs", opening);
+
+        Step("focus du clavier");
+        Set("focus", await FocusTestAsync(main));
 
         Set("changementOnglet", await SwitchTestAsync(main, tabs, 16));
         Step("onglets cachés 40 s (nettoyage mémoire)");

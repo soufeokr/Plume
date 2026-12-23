@@ -184,6 +184,9 @@ static class ExtensionCors
                     .SelectMany(h => h.Item2).Select(v => v.Split('=', 2)[0].Trim());
                 ChromeExtensions.Log($"Réseau d'extension : {method} {(q < 0 ? url : url[..q])} → {resp.StatusCode}, {data.Length} o, cookies reçus : {string.Join(" ", names)}");
             }
+            // Refus d'un site (connexion d'une extension…) : toujours noté, sans les paramètres de l'adresse
+            else if (resp.StatusCode is >= 400 and not 404)
+                ChromeExtensions.Log($"Réseau d'extension : {method} {url.Split('?')[0]} → {resp.StatusCode}");
             StatusCode = resp.StatusCode;
             StatusText = resp.StatusText ?? "";
             MimeType = string.IsNullOrEmpty(resp.MimeType) ? "application/octet-stream" : resp.MimeType;

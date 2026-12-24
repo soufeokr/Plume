@@ -28,7 +28,7 @@ static class Wheel
         EventManager.RegisterClassHandler(typeof(ChromiumWebBrowser), UIElement.MouseWheelEvent, new MouseWheelEventHandler(OnPage));
         EventManager.RegisterClassHandler(typeof(ScrollViewer), UIElement.MouseWheelEvent, new MouseWheelEventHandler(OnList));
         EventManager.RegisterClassHandler(typeof(TextBoxBase), UIElement.MouseWheelEvent, new MouseWheelEventHandler(OnText));
-        EventManager.RegisterClassHandler(typeof(ComboBox), UIElement.MouseWheelEvent, new MouseWheelEventHandler(OnCombo));
+        EventManager.RegisterClassHandler(typeof(ComboBox), UIElement.PreviewMouseWheelEvent, new MouseWheelEventHandler(OnCombo));
         // Glissement de côté : WPF l'ignore. Pris ici pour toutes les fenêtres (panneaux, menus, fenêtres d'extension), pas seulement la principale
         System.Windows.Interop.ComponentDispatcher.ThreadFilterMessage += (ref System.Windows.Interop.MSG m, ref bool handled) =>
         {
@@ -75,9 +75,12 @@ static class Wheel
         int d = Whole(delta, lines, zoom, ref (horizontal ? ref _restX : ref _restY));
         if (d == 0) return;
         // Pavé tactile : la page suit les doigts. Sans ce drapeau, le moteur anime chaque petit pas comme un cran de molette et traîne derrière
-        if (!zoom && Touchpad.Fine(delta)) modifiers |= PrecisePixels;
+        if (!zoom && !SelfTestAnimated && Touchpad.Fine(delta)) modifiers |= PrecisePixels;
         b.GetBrowserHost()?.SendMouseWheelEvent((int)at.X, (int)at.Y, horizontal ? d : 0, horizontal ? 0 : d, modifiers);
     }
+
+    /// <summary>Banc de test : ancien réglage, pour comparer.</summary>
+    internal static bool SelfTestAnimated;
 
     /// <summary>EVENTFLAG_PRECISION_SCROLLING_DELTA du moteur (absent de la liste de CefSharp).</summary>
     const CefEventFlags PrecisePixels = (CefEventFlags)(1 << 14);
@@ -162,7 +165,8 @@ static class Wheel
         e.Handled = true;
     }
 
-    /// <summary>Liste de choix fermée : WPF changeait le réglage à chaque évènement quand on défilait par-dessus.</summary>
+    /// <summary>Liste de choix fermée : WPF changeait le réglage à chaque évènement quand on défilait par-dessus. Arrêté dès
+    /// l'aperçu : sur l'évènement lui-même, la liste agit même s'il est déjà traité.</summary>
     static void OnCombo(object sender, MouseWheelEventArgs e)
     {
         if (!e.Handled && sender is ComboBox { IsDropDownOpen: false } c) Pass(c, e);

@@ -49,16 +49,18 @@ static class Touchpad
 
     /// <summary>
     /// Un défilement continue sur son élan ; <paramref name="elsewhere"/> : il avait commencé dans une autre page. Les temps sont ceux
-    /// de Windows : ouvrir un onglet occupe Plume un moment, et les pas de l'élan attendent. Un élan ne fait que ralentir : un pas
-    /// plus grand est un nouveau geste.
+    /// de Windows : ouvrir un onglet occupe Plume un moment, et les pas de l'élan attendent. Un élan ne fait que ralentir : un
+    /// mouvement plus rapide est un nouveau geste (Windows réunit parfois en un seul les pas en attente).
     /// </summary>
     public static bool Coasting(ChromiumWebBrowser b, int delta, int time, out bool elsewhere)
     {
         elsewhere = _scrolled != b;
-        if (_scrolled == null || time - _lastTime > (elsewhere && !_leaving ? 250 : 80)) { _leaving = false; return false; }
+        int gap = time - _lastTime;
+        if (elsewhere) Trace?.Add($"élan : {delta} après {gap} ms (avant : {_lastDelta})");
+        if (_scrolled == null || gap > (elsewhere && !_leaving ? 250 : 80)) { _leaving = false; return false; }
         if (!elsewhere) return true;
-        if (Math.Abs(delta) > Math.Abs(_lastDelta) + 3) { _scrolled = null; _leaving = false; return false; }
-        _leaving = true; _lastTime = time; _lastDelta = delta;
+        if (Math.Abs(delta) > (Math.Abs(_lastDelta) + 3) * Math.Max(1, gap / 8.0)) { _scrolled = null; _leaving = false; return false; }
+        _leaving = true; _lastTime = time; _lastDelta = Math.Sign(delta) * Math.Min(Math.Abs(delta), Math.Abs(_lastDelta));
         return true;
     }
 

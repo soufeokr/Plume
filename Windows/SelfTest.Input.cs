@@ -334,7 +334,7 @@ public static partial class SelfTest
             var glide = Task.Run(() => { for (int i = 0; i < 60; i++) { Notch(-9); System.Threading.Thread.Sleep(8); } });
             await Task.Delay(200); main.ExtSelect(other); await glide;
             await Task.Delay(500);
-            Check("élan et changement d'onglet", await Js(other, "String(scrollY)") == "0", "l'autre page a défilé de " + await Js(other, "String(scrollY)"));
+            Check("élan et changement d'onglet", await Js(other, "String(scrollY)") == "0", "l'autre page a défilé de " + await Js(other, "String(scrollY)") + " ; " + string.Join(", ", Touchpad.Trace!.Where(x => x.StartsWith("élan")).Take(8)));
             // Nouveau geste aussitôt après : pris en compte
             for (int i = 0; i < 5; i++) { Notch(-4); await Task.Delay(8); }
             main.ExtSelect(tab); main.ExtSelect(other);

@@ -17,7 +17,6 @@ class Update(val version: String, val url: String, val size: Long, val sha256: S
 
 /** Mise à jour de Plume depuis les versions publiées, comme sur ordinateur. Android demande toujours l'accord avant d'installer. */
 object Updater {
-    private const val RELEASES = "https://api.github.com/repos/soufeokr/Plume/releases?per_page=20"
     const val ACTION = "com.plume.browser.INSTALLATION"
 
     fun currentVersion(context: Context): String = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0"
@@ -38,7 +37,7 @@ object Updater {
 
     /** La version la plus récente si elle dépasse celle-ci, sinon null. À appeler hors du fil de l'interface. */
     fun check(context: Context): Update? {
-        val conn = open(RELEASES).apply { setRequestProperty("Accept", "application/vnd.github+json") }
+        val conn = open(BuildConfig.RELEASES).apply { setRequestProperty("Accept", "application/vnd.github+json") }
         if (conn.responseCode != 200) error("GitHub a répondu ${conn.responseCode}. Réessaie plus tard.")
         val list = JSONArray(conn.inputStream.bufferedReader().use { it.readText() })
         var best: Update? = null
@@ -79,6 +78,9 @@ object Updater {
         if (sha != update.sha256) { file.delete(); error("Le fichier reçu ne correspond pas à la version publiée.") }
         return file
     }
+
+    /** Au démarrage : l'APK d'une mise à jour déjà faite ne sert plus. */
+    fun clean(context: Context) { context.cacheDir.listFiles { f -> f.name.startsWith("plume-") && f.name.endsWith(".apk") }?.forEach { it.delete() } }
 
     /** L'APK a la même signature que Plume : sinon Android refuse de l'installer par-dessus. */
     fun sameSignature(context: Context, apk: File): Boolean = runCatching {

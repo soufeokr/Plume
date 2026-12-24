@@ -230,7 +230,7 @@ class MainActivity : ComponentActivity() {
             tabs.getOrNull(storage.activeTab)?.let { current = null; if (!isLink(start)) selectTab(it) }
         }
         if (!handleIntent(start) && current == null) { if (tabs.isEmpty()) newTab() else selectTab(tabs.last()) }
-        thread { runCatching { history.trim() } }
+        thread { runCatching { history.trim() }; if (!again) runCatching { Updater.clean(applicationContext) } }
         if (storage.autoUpdateCheck && System.currentTimeMillis() - storage.lastUpdateCheck > DateUtils.DAY_IN_MILLIS) handler.postDelayed({ checkUpdate(silent = true) }, 8000)
         handler.postDelayed(idleTask, DateUtils.MINUTE_IN_MILLIS)
     }
@@ -1388,6 +1388,13 @@ class MainActivity : ComponentActivity() {
 
     // ───────────────────────── Mise à jour ─────────────────────────
 
+    private var waitingUpdate: Update? = null
+    private val installPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val update = waitingUpdate
+        waitingUpdate = null
+        if (update != null) if (packageManager.canRequestPackageInstalls()) getUpdate(update) else toast("Sans cet accord, Plume ne peut pas se mettre à jour")
+    }
+
     private fun checkUpdate(silent: Boolean) {
         if (!silent) toast("Recherche d'une mise à jour…")
         thread {
@@ -1408,8 +1415,11 @@ class MainActivity : ComponentActivity() {
 
     private fun getUpdate(update: Update) {
         if (!packageManager.canRequestPackageInstalls()) {
-            toast("Autorise Plume à installer des applis, puis relance la mise à jour")
-            runCatching { startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))) }
+            // Demandé une seule fois par Android ; la mise à jour continue toute seule au retour
+            sheet = ui.ask("Autoriser les mises à jour", "Android demande ton accord pour que Plume s'installe lui-même. Active « Autoriser cette source », puis reviens en arrière.", "Ouvrir le réglage") {
+                waitingUpdate = update
+                runCatching { installPermission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))) }
+            }
             return
         }
         val state = ui.label("0 %", 15f, ui.dim).apply { setPadding(ui.dp(18), 0, ui.dp(18), ui.dp(20)) }

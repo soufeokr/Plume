@@ -253,7 +253,7 @@ Ce que l'on obtient :
 - `Plume-1.0.0-windows-x64.zip` : à décompresser, puis lancer `Plume.exe`. Rien d'autre à installer. Il contient aussi l'appli Android, que Plume copie sur le téléphone (voir « Installer Plume sur ton téléphone »).
 - `Plume-1.0.0-android.apk` : à ouvrir sur le téléphone (autoriser l'installation depuis cette source).
 
-**Signature Android.** Les versions publiées sont signées avec la clé de release, rangée hors du dépôt. GitHub la lit dans deux secrets du dépôt (**Settings → Secrets and variables → Actions**) : `ANDROID_KEYSTORE_BASE64` et `ANDROID_KEYSTORE_PASSWORD`. Sans eux, la publication d'un tag échoue volontairement : une version signée avec une clé jetable ne pourrait jamais être mise à jour.
+**Signature Android.** Pour que l'appli se mette à jour toute seule, toutes les versions doivent être signées avec la même clé. Elle n'est jamais dans le dépôt : `Android/cle-signature.ps1`, lancé une fois sur le PC, la crée dans `Documents\Plume-cle` et aide à la ranger dans deux secrets du dépôt (**Settings → Secrets and variables → Actions**) : `ANDROID_KEYSTORE_BASE64` et `ANDROID_KEYSTORE_PASSWORD`. Garde une copie du dossier : si la clé est perdue, il faudra désinstaller Plume une fois.
 
 **Sécurité des compilations.** Les actions GitHub utilisées sont épinglées sur un commit précis (et non sur une étiquette comme `v7`, qui peut être déplacée), et Gradle vérifie l'empreinte SHA-256 de sa distribution avant de l'utiliser. Pour mettre à jour une action, remplacer son commit par celui de la nouvelle version (`git ls-remote https://github.com/<propriétaire>/<action> refs/tags/v…`).
 

@@ -91,7 +91,7 @@ static class Wheel
         try
         {
             var modifiers = e.GetModifiers();
-            if (Touchpad.Fine(e.Delta) && Touchpad.Coasting(b, out bool elsewhere))
+            if (Touchpad.Fine(e.Delta) && Touchpad.Coasting(b, e.Delta, e.Timestamp, out bool elsewhere))
             {
                 // Élan d'un défilement déjà lancé : l'onglet qu'on vient d'ouvrir ne le reçoit pas, et un raccourci (Ctrl+T, Ctrl+C…) n'en fait pas un zoom
                 if (elsewhere) { e.Handled = true; return; }
@@ -100,7 +100,7 @@ static class Wheel
             // Pincement du pavé tactile : zoom continu, comme dans Chrome
             if (modifiers.HasFlag(CefEventFlags.ControlDown) && Touchpad.Pinch(b, e.GetPosition(b), e.Delta)) { e.Handled = true; return; }
             if (Touchpad.IsRest(b, e.Delta)) { e.Handled = true; return; }
-            Touchpad.Vertical(b, e.Delta);
+            Touchpad.Vertical(b, e.Delta, e.Timestamp);
             // Maj + molette : Chromium fait lui-même défiler de côté, et la page reçoit le même évènement que dans Chrome
             Send(b, e.GetPosition(b), e.Delta, false, modifiers);
             e.Handled = true;

@@ -335,6 +335,12 @@ public static partial class SelfTest
             for (int i = 0; i < 30; i++) { Notch(-9); await Task.Delay(8); }
             await Task.Delay(500);
             Check("élan et changement d'onglet", await Js(other, "String(scrollY)") == "0", "l'autre page a défilé de " + await Js(other, "String(scrollY)"));
+            // Nouveau geste aussitôt après : pris en compte
+            for (int i = 0; i < 5; i++) { Notch(-4); await Task.Delay(8); }
+            main.ExtSelect(tab); main.ExtSelect(other);
+            for (int i = 0; i < 20; i++) { Notch(-15); await Task.Delay(8); }
+            await Task.Delay(500);
+            Check("nouveau geste après le changement", await Js(other, "scrollY>150?'oui':'non'") == "oui", await Js(other, "String(scrollY)"));
             main.ExtClose(other); main.ExtSelect(tab); await Task.Delay(700);
 
             // Pincer sur une zone qui bloque les doigts, puis Ctrl+0

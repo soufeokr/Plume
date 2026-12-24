@@ -27,7 +27,7 @@ static class Touchpad
 
     // ───────── Reconnaître le pavé ─────────
 
-    static double _lastFine = -1e9, _lastScroll = -1e9;
+    static double _lastFine = -1e9;
     static ChromiumWebBrowser? _scrolled;
 
     /// <summary>
@@ -44,12 +44,21 @@ static class Touchpad
     /// <summary>Windows annonce un pincement comme Ctrl + molette, en petits pas.</summary>
     public static bool IsPinch(int delta) => System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Control) && Fine(delta);
 
-    /// <summary>Un défilement continue sur son élan ; <paramref name="elsewhere"/> : il avait commencé dans une autre page.</summary>
-    public static bool Coasting(ChromiumWebBrowser b, out bool elsewhere)
+    static int _lastTime, _lastDelta;
+    static bool _leaving;
+
+    /// <summary>
+    /// Un défilement continue sur son élan ; <paramref name="elsewhere"/> : il avait commencé dans une autre page. Les temps sont ceux
+    /// de Windows : ouvrir un onglet occupe Plume un moment, et les pas de l'élan attendent. Un élan ne fait que ralentir : un pas
+    /// plus grand est un nouveau geste.
+    /// </summary>
+    public static bool Coasting(ChromiumWebBrowser b, int delta, int time, out bool elsewhere)
     {
         elsewhere = _scrolled != b;
-        if (_scrolled == null || Now - _lastScroll > 80) return false;
-        if (elsewhere) _lastScroll = Now;
+        if (_scrolled == null || time - _lastTime > (elsewhere && !_leaving ? 250 : 80)) { _leaving = false; return false; }
+        if (!elsewhere) return true;
+        if (Math.Abs(delta) > Math.Abs(_lastDelta) + 3) { _scrolled = null; _leaving = false; return false; }
+        _leaving = true; _lastTime = time; _lastDelta = delta;
         return true;
     }
 
@@ -270,10 +279,10 @@ static class Touchpad
     }
 
     /// <summary>Défilement vertical pendant le geste : c'est lui que l'utilisateur voulait.</summary>
-    public static void Vertical(ChromiumWebBrowser b, int delta)
+    public static void Vertical(ChromiumWebBrowser b, int delta, int time)
     {
         _up += Math.Abs(delta);
-        if (Fine(delta)) { _scrolled = b; _lastScroll = Now; }
+        if (Fine(delta)) { _scrolled = b; _lastTime = time; _lastDelta = delta; _leaving = false; }
     }
 
     /// <summary>Mouvement de côté (positif : vers la droite de la page). Vrai s'il ne doit pas faire défiler la page.</summary>

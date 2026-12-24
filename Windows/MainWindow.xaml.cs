@@ -49,16 +49,9 @@ public partial class MainWindow : Window
     /// </summary>
     IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        const int WM_GETMINMAXINFO = 0x0024, WM_MOUSEHWHEEL = 0x020E, WM_DISPLAYCHANGE = 0x007E, WM_EXITSIZEMOVE = 0x0232;
+        const int WM_GETMINMAXINFO = 0x0024, WM_DISPLAYCHANGE = 0x007E, WM_EXITSIZEMOVE = 0x0232;
         // Autre écran ou autre fréquence : les pages suivent
         if (msg is WM_DISPLAYCHANGE or WM_EXITSIZEMOVE) FollowScreen();
-        if (msg == WM_MOUSEHWHEEL)
-        {
-            // Glissement de côté sur le pavé tactile : WPF ne le transmet pas, on le donne à la rangée sous la souris
-            int delta = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
-            if (Wheel.Horizontal(delta) || GxShell.HorizontalWheel(Mouse.DirectlyOver as DependencyObject, delta * 0.9)) handled = true;
-            return IntPtr.Zero;
-        }
         if (msg != WM_GETMINMAXINFO || _fullscreen) return IntPtr.Zero;
 
         var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
@@ -446,8 +439,9 @@ public partial class MainWindow : Window
         if (await tab.ReadZoomAsync() && tab == _active) UpdateToolbar();
     }
 
-    void ResetZoom()
+    internal void ResetZoom()
     {
+        if (_active?.Browser is { IsBrowserInitialized: true } page) Touchpad.Reset(page);
         if (_active != null) { _active.ZoomTouched = false; _active.ZoomFactor = App.Settings.DefaultZoom / 100.0; UpdateToolbar(); }
     }
 

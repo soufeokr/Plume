@@ -46,6 +46,7 @@ public partial class MainWindow
         var list = new ListBox { MaxHeight = 380, BorderThickness = new Thickness(0), Background = System.Windows.Media.Brushes.Transparent };
         list.SetResourceReference(ForegroundProperty, "TextMain");
         ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+        ScrollViewer.SetCanContentScroll(list, false); // au pixel : suit les doigts
 
         void Fill()
         {

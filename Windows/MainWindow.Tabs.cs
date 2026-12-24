@@ -333,6 +333,9 @@ public partial class MainWindow
         var header = tab.Header;
         header.PreviewMouseLeftButtonDown += (_, e) =>
         {
+            // Croix, haut-parleur : un clic qui tremble reste un clic
+            for (var d = e.OriginalSource as DependencyObject; d != null && d != header; d = System.Windows.Media.VisualTreeHelper.GetParent(d))
+                if (d is ButtonBase) return;
             _dragTab = tab;
             _dragStart = e.GetPosition(TabPanel);
             _dragging = false;
@@ -343,8 +346,9 @@ public partial class MainWindow
             var p = e.GetPosition(TabPanel);
             if (!_dragging)
             {
-                if (Math.Abs(p.X - _dragStart.X) < SystemParameters.MinimumHorizontalDragDistance &&
-                    Math.Abs(p.Y - _dragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+                // 4 px (réglage de Windows) sont vite dépassés en appuyant sur un pavé tactile
+                if (Math.Abs(p.X - _dragStart.X) < Math.Max(8, SystemParameters.MinimumHorizontalDragDistance) &&
+                    Math.Abs(p.Y - _dragStart.Y) < Math.Max(8, SystemParameters.MinimumVerticalDragDistance)) return;
                 _dragging = true;
                 Select(tab);
                 header.CaptureMouse();

@@ -25,6 +25,34 @@ static class Touchpad
     /// <summary>Banc de test : dernières étapes des gestes.</summary>
     internal static List<string>? Trace;
 
+    // ───────── Reconnaître le pavé ─────────
+
+    static double _lastFine = -1e9, _lastScroll = -1e9;
+    static ChromiumWebBrowser? _scrolled;
+
+    /// <summary>
+    /// Petits pas du pavé tactile, et non crans entiers d'une molette. Un geste rapide passe parfois pile par 120 : c'est
+    /// l'ensemble du geste qui compte.
+    /// </summary>
+    public static bool Fine(int delta)
+    {
+        if (delta % 120 == 0) return Now - _lastFine < 200;
+        _lastFine = Now;
+        return true;
+    }
+
+    /// <summary>Windows annonce un pincement comme Ctrl + molette, en petits pas.</summary>
+    public static bool IsPinch(int delta) => System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Control) && Fine(delta);
+
+    /// <summary>Un défilement continue sur son élan ; <paramref name="elsewhere"/> : il avait commencé dans une autre page.</summary>
+    public static bool Coasting(ChromiumWebBrowser b, out bool elsewhere)
+    {
+        elsewhere = _scrolled != b;
+        if (_scrolled == null || Now - _lastScroll > 80) return false;
+        if (elsewhere) _lastScroll = Now;
+        return true;
+    }
+
     // ───────── Restes de défilement ─────────
 
     static double _lastClick = -1e9, _rest;
@@ -36,7 +64,7 @@ static class Touchpad
     /// </summary>
     public static bool IsRest(ChromiumWebBrowser b, int delta)
     {
-        if (delta % 120 == 0) return false;
+        if (!Fine(delta)) return false;
         bool open = b.Template?.FindName("PART_popupImage", b) is Image { Visibility: Visibility.Visible, Source: not null } menu && !menu.IsMouseOver;
         if (!open && Now - _lastClick > 350) { _rest = 0; return false; }
         _rest += delta;
@@ -63,7 +91,7 @@ static class Touchpad
     public static bool Pinch(ChromiumWebBrowser b, Point at, int delta)
     {
         bool again = Now - _lastPinch < 180 && _pinched == b;
-        if (delta % 120 == 0 && !again) return false;
+        if (!again && !Fine(delta)) return false;
         _lastPinch = Now;
         PinchEnd.Stop(); PinchEnd.Start();
         if (!again)
@@ -87,7 +115,9 @@ static class Touchpad
         bool uses = false;
         try
         {
-            var ask = Evaluate(b, "new Promise(function(ok){function seen(e){if(!e.ctrlKey)return;end();setTimeout(function(){ok(e.defaultPrevented)})}function end(){clearTimeout(t);removeEventListener('wheel',seen,true)}var t=setTimeout(function(){end();ok(false)},90);addEventListener('wheel',seen,{passive:true,capture:true})})");
+            double zoom = Math.Pow(1.2, b.ZoomLevel);
+            FormattableString call = $"({AskZoom})({_pinchAt.X / zoom:0.##},{_pinchAt.Y / zoom:0.##},{1 / zoom:0.####})";
+            var ask = Evaluate(b, call.ToString(System.Globalization.CultureInfo.InvariantCulture));
             _ = TellPageAsync(b);
             uses = await ask == true;
         }
@@ -96,6 +126,45 @@ static class Touchpad
         if (pinch != _pinch || _pinched != b) return;
         _pageZooms = uses;
         if (!uses) Spread(b); else _ = TellPageAsync(b);
+    }
+
+    /// <summary>
+    /// Vrai si la page garde le pincement. Sinon, elle ne doit rien voir des deux doigts simulés (Chrome ne les montre pas) : un
+    /// carrousel les prendrait pour un glissement, et une zone « touch-action: none » empêcherait d'agrandir. Tout est remis à la fin.
+    /// </summary>
+    const string AskZoom = """
+        function(x,y,unit){return new Promise(function(ok){
+          var t=setTimeout(function(){answer(false)},90);
+          function seen(e){if(e.ctrlKey)setTimeout(function(){answer(e.defaultPrevented)})}
+          addEventListener('wheel',seen,{passive:true,capture:true});
+          function answer(uses){
+            if(!t)return;clearTimeout(t);t=0;removeEventListener('wheel',seen,true);
+            if(uses)return ok(true);
+            var names=['touchstart','touchmove','touchend','touchcancel','pointerdown','pointermove','pointerup','pointercancel','pointerover','pointerenter','pointerout','pointerleave'],kept=[],v=window.visualViewport,over;
+            function hide(e){
+              if(e.type[0]==='p'&&e.pointerType!=='touch')return;
+              e.stopImmediatePropagation();clearTimeout(over);
+              over=setTimeout(end,(e.type==='touchend'||e.type==='touchcancel')&&!e.touches.length?0:700);
+            }
+            function end(){names.forEach(function(n){removeEventListener(n,hide,true)});kept.forEach(function(k){k[0].style.setProperty('touch-action',k[1],k[2])})}
+            names.forEach(function(n){addEventListener(n,hide,{passive:true,capture:true})});
+            over=setTimeout(end,1500);
+            [0,-130,130,-310,310].forEach(function(d){
+              var px=Math.max(1,Math.min(innerWidth-2,x+d*unit)),py=y;
+              if(v){px=px/v.scale+v.offsetLeft;py=y/v.scale+v.offsetTop}
+              for(var e=document.elementFromPoint(px,py);e;e=e.parentElement||(e.getRootNode()&&e.getRootNode().host))
+                if(getComputedStyle(e).touchAction!=='auto'){kept.push([e,e.style.getPropertyValue('touch-action'),e.style.getPropertyPriority('touch-action')]);e.style.setProperty('touch-action','auto','important')}
+            });
+            if(!kept.length)return ok(false);
+            setTimeout(function(){ok(false)},80);requestAnimationFrame(function(){requestAnimationFrame(function(){ok(false)})});
+          }
+        })}
+        """;
+
+    /// <summary>Ctrl+0 : comme dans Chrome, la page pincée retrouve aussi sa taille.</summary>
+    public static async void Reset(ChromiumWebBrowser b)
+    {
+        try { await Engine.DevToolsCall(Client(b), "Emulation.setPageScaleFactor", new Dictionary<string, object> { ["pageScaleFactor"] = 1 }); } catch { }
     }
 
     /// <summary>Un pas à la fois : ce qui arrive entre-temps s'ajoute au pas suivant, jamais mis en file.</summary>
@@ -201,7 +270,11 @@ static class Touchpad
     }
 
     /// <summary>Défilement vertical pendant le geste : c'est lui que l'utilisateur voulait.</summary>
-    public static void Vertical(int delta) => _up += Math.Abs(delta);
+    public static void Vertical(ChromiumWebBrowser b, int delta)
+    {
+        _up += Math.Abs(delta);
+        if (Fine(delta)) { _scrolled = b; _lastScroll = Now; }
+    }
 
     /// <summary>Mouvement de côté (positif : vers la droite de la page). Vrai s'il ne doit pas faire défiler la page.</summary>
     public static bool Swipe(ChromiumWebBrowser b, Point at, int delta)
@@ -213,7 +286,7 @@ static class Touchpad
             _tab = TabOf?.Invoke(b);
         }
         _lastSide = Now;
-        if (delta % 120 != 0) _fine = true;
+        if (Fine(delta)) _fine = true;
         if (!_fine || _tab == null || _state == Swiping.Refused) return false;
         if (_state == Swiping.Done) return true; // élan du geste qui vient de changer de page
         _side += delta;

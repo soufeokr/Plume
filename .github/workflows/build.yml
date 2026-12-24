@@ -239,10 +239,15 @@ jobs:
       - name: Clé de signature
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/plume-release.p12"
             echo "PLUME_KEYSTORE_FILE=$RUNNER_TEMP/plume-release.p12" >> "$GITHUB_ENV"
+            # Nom de la clé dans le fichier : Windows en choisit un au hasard (Android/cle-signature.ps1)
+            alias=$(keytool -list -keystore "$RUNNER_TEMP/plume-release.p12" -storetype PKCS12 -storepass:env KEYSTORE_PASSWORD | grep PrivateKeyEntry | head -1 | cut -d, -f1)
+            if [ -z "$alias" ]; then echo "::error::Clé de signature illisible : vérifie les deux secrets."; exit 1; fi
+            echo "PLUME_KEY_ALIAS=$alias" >> "$GITHUB_ENV"
           elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
             # Une version publiée signée avec une clé jetable ne pourrait jamais être mise à jour
             echo "::error::Secret ANDROID_KEYSTORE_BASE64 manquant : impossible de publier une version Android."
@@ -282,13 +287,31 @@ jobs:
           path: Plume-*-android.apk
           if-no-files-found: error
 
+  essaicle:
+    runs-on: windows-latest
+    if: contains(inputs.only, 'android')
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - shell: powershell
+        run: |
+          $d = "$env:RUNNER_TEMP\cle"
+          powershell -ExecutionPolicy Bypass -File Android/cle-signature.ps1 -Dossier $d -SansNavigateur
+          Get-ChildItem $d | Select-Object Name, Length
+          $env:KP = (Get-Content "$d\mot-de-passe.txt" -Raw).Trim()
+          $l = & "$env:JAVA_HOME_17_X64\bin\keytool.exe" -J"-Duser.language=en" -list -keystore "$d\plume-release.p12" -storetype PKCS12 -storepass:env KP
+          $l | Select-String PrivateKeyEntry
+          $alias = (($l | Select-String PrivateKeyEntry)[0].ToString() -split ',')[0]
+          Set-Content x.txt a; & "$env:JAVA_HOME_17_X64\bin\jar.exe" cf x.jar x.txt
+          & "$env:JAVA_HOME_17_X64\bin\jarsigner.exe" -keystore "$d\plume-release.p12" -storetype PKCS12 -storepass:env KP x.jar $alias | Select-Object -First 3
+          "BANC restes dans le magasin Windows : " + @(Get-ChildItem Cert:\CurrentUser\My | Where-Object Subject -eq 'CN=Plume').Count
+
   # Appli Android sur un émulateur, avec captures d'écran dans le journal : à la demande (« only » = android)
   emulateur:
     name: Test Android
     if: github.event_name == 'workflow_dispatch' && contains(inputs.only, 'android')
     needs: android
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

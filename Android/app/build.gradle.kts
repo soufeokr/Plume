@@ -14,8 +14,12 @@ android {
         // Fournis par la compilation automatique sur GitHub (numéro du build et tag de version)
         versionCode = System.getenv("PLUME_VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = System.getenv("PLUME_VERSION_NAME") ?: "1.0"
+        // Où l'appli cherche ses mises à jour ; le banc de test y met un faux serveur
+        buildConfigField("String", "RELEASES", "\"" + (System.getenv("PLUME_RELEASES_URL") ?: "https://api.github.com/repos/soufeokr/Plume/releases?per_page=20") + "\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+
+    buildFeatures { buildConfig = true }
 
     // Clé de signature des versions publiées. Elle n'est jamais dans le dépôt : sur GitHub,
     // elle vient des secrets du dépôt. Sans elle, on signe avec la clé de debug comme avant.

@@ -330,9 +330,9 @@ public static partial class SelfTest
             // Changement d'onglet pendant l'élan : l'autre page ne bouge pas
             var other = await main.SelfTestNewTab(Page("/gestes?4"), false); await Loaded(other, Page("/gestes?4"));
             await Js(other, "v.style.height='6000px';1"); main.ExtSelect(tab); await Task.Delay(700);
-            for (int i = 0; i < 15; i++) { Notch(-9); await Task.Delay(8); }
-            main.ExtSelect(other);
-            for (int i = 0; i < 30; i++) { Notch(-9); await Task.Delay(8); }
+            // D'un autre fil : l'élan envoyé par Windows ne s'arrête pas pendant que Plume change d'onglet
+            var glide = Task.Run(() => { for (int i = 0; i < 60; i++) { Notch(-9); System.Threading.Thread.Sleep(8); } });
+            await Task.Delay(200); main.ExtSelect(other); await glide;
             await Task.Delay(500);
             Check("élan et changement d'onglet", await Js(other, "String(scrollY)") == "0", "l'autre page a défilé de " + await Js(other, "String(scrollY)"));
             // Nouveau geste aussitôt après : pris en compte

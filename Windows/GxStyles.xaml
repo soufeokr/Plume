@@ -414,7 +414,7 @@
                             <Border MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}"
                                     Background="{DynamicResource BgPanel}" BorderBrush="{DynamicResource Border}"
                                     BorderThickness="1" CornerRadius="4" Padding="4" Margin="0,4,0,0">
-                                <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Auto">
+                                <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Auto" CanContentScroll="False">
                                     <ItemsPresenter/>
                                 </ScrollViewer>
                             </Border>

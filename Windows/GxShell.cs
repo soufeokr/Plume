@@ -251,7 +251,10 @@ public static class GxShell
         viewer.PreviewMouseWheel += (_, e) =>
         {
             if (viewer.ScrollableHeight <= 0) return;
-            if (Math.Abs(e.Delta) >= 120 && InsideCarousel(e.OriginalSource as DependencyObject, viewer)) return; // molette : la rangée défile
+            // Liste de choix ouverte par-dessus la page : c'est elle qui défile
+            if (e.OriginalSource is ComboBox { IsDropDownOpen: true } || (e.OriginalSource is Visual from && PresentationSource.FromVisual(from) != PresentationSource.FromVisual(viewer))) return;
+            if (Touchpad.IsPinch(e.Delta)) { e.Handled = true; return; }
+            if (!Touchpad.Fine(e.Delta) && InsideCarousel(e.OriginalSource as DependencyObject, viewer)) return; // molette : la rangée défile
             SmoothWheel(viewer, e.Delta);
             e.Handled = true;
         };
@@ -261,6 +264,11 @@ public static class GxShell
 
     /// <summary>Un mouvement de molette : 64 px par cran, posé (~300 ms).</summary>
     public static void SmoothWheel(ScrollViewer viewer, int delta) => Glides.GetValue(viewer, v => new Glide(v, false, 0.07)).By(-delta / 120.0 * 64);
+
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ScrollViewer, Glide> SideGlides = new();
+
+    /// <summary>De côté. Les pas s'ajoutent : relire la position de la liste perdait ceux arrivés avant l'image suivante.</summary>
+    public static void SmoothSide(ScrollViewer viewer, double pixels) => SideGlides.GetValue(viewer, v => new Glide(v, true, 0.05)).By(pixels);
 
     /// <summary>
     /// Défilement amorti, indépendant de la fréquence d'affichage : la distance restante est divisée par ~2,7 à chaque
@@ -336,7 +344,7 @@ public static class GxShell
         while (d != null)
         {
             if (d is ScrollViewer sv && HorizontalScrollers.TryGetValue(sv, out var scroll)) { scroll(delta); return true; }
-            if (d is ScrollViewer { ScrollableWidth: > 0 } other) { other.ScrollToHorizontalOffset(other.HorizontalOffset + delta); return true; }
+            if (d is ScrollViewer { ScrollableWidth: > 0 } other) { SmoothSide(other, delta); return true; }
             d = d is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
         }
         return false;
@@ -388,7 +396,7 @@ public static class GxShell
         // Molette de souris (crans de 120) : la rangée défile ; pavé tactile vertical (petits pas) : la page défile
         sv.PreviewMouseWheel += (_, e) =>
         {
-            if (sv.ScrollableWidth <= 0 || Math.Abs(e.Delta) < 120) return;
+            if (sv.ScrollableWidth <= 0 || Touchpad.Fine(e.Delta)) return;
             glide.By(-e.Delta / 120.0 * 140);
             e.Handled = true;
         };

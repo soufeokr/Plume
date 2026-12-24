@@ -172,9 +172,64 @@ public static partial class SelfTest
 
     const string GesturePage = """
         <!doctype html><meta charset=utf-8><title>gestes</title><style>body{margin:0;font:20px sans-serif}#r{width:400px;height:120px;overflow-x:auto;background:#cde}#r div{width:1200px;height:80px}#c{width:400px;height:200px;background:#fc8}#v{height:900px}</style>
-        <div id=r><div>défile de côté</div></div><div id=c>carte</div><div id=v><p id=n></p></div><script>
-        n.textContent=location.search;window.W=[];c.addEventListener('wheel',function(e){e.preventDefault();W.push([e.ctrlKey,Math.round(e.deltaX),Math.round(e.deltaY)])},{passive:false})</script>
+        <div id=t style="position:absolute;left:500px;top:0;width:400px;height:200px;background:#cfc;touch-action:none">doigts</div><div id=r><div>défile de côté</div></div><div id=c>carte</div><div id=v><p id=n></p></div><script>
+        n.textContent=location.search;window.F=[];['touchstart','touchmove','touchend'].forEach(function(k){t.addEventListener(k,function(e){e.preventDefault();F.push(k)},{passive:false})});t.addEventListener('pointerdown',function(e){F.push(e.pointerType)});window.W=[];c.addEventListener('wheel',function(e){e.preventDefault();W.push([e.ctrlKey,Math.round(e.deltaX),Math.round(e.deltaY)])},{passive:false})</script>
         """;
+
+    static IEnumerable<DependencyObject> Descendants(DependencyObject d)
+    {
+        for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(d); i++)
+        {
+            var c = System.Windows.Media.VisualTreeHelper.GetChild(d, i);
+            yield return c;
+            foreach (var x in Descendants(c)) yield return x;
+        }
+    }
+
+    /// <summary>Listes, choix et textes de Plume, dans une autre fenêtre que la principale.</summary>
+    static async Task ListsPadAsync(MainWindow main, Action<string, bool, string> check)
+    {
+        ComboBox Combo() { var c = new ComboBox { Width = 200, Height = 34 }; for (int i = 0; i < 30; i++) c.Items.Add("Choix " + i); c.SelectedIndex = 5; c.Style = (Style)main.FindResource("GxCombo"); return c; }
+        var combo = Combo();
+        var lines = new ListBox { Height = 100, Width = 200 }; for (int i = 0; i < 200; i++) lines.Items.Add("Ligne " + i);
+        var text = new TextBox { Height = 100, Width = 200, AcceptsReturn = true, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Text = string.Join("\n", Enumerable.Range(0, 200)) };
+        var side = new ScrollViewer { Width = 200, Height = 60, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = new Border { Width = 2000, Height = 50, Background = System.Windows.Media.Brushes.Gray } };
+        var stack = new StackPanel(); foreach (var e in new UIElement[] { combo, lines, text, side, new Border { Height = 3000 } }) stack.Children.Add(e);
+        var page = new ScrollViewer { Content = stack };
+        GxShell.SmoothScroll(page);
+        var plain = new ScrollViewer { Content = new StackPanel { Children = { Combo(), new Border { Height = 3000 } } } };
+        var grid = new Grid(); grid.ColumnDefinitions.Add(new()); grid.ColumnDefinitions.Add(new()); Grid.SetColumn(plain, 1); grid.Children.Add(page); grid.Children.Add(plain);
+        var w = new Window { Left = 100, Top = 60, Width = 560, Height = 480, Content = grid, Topmost = true };
+        w.Show(); w.Activate(); await Task.Delay(500);
+        async Task Over(FrameworkElement e) { var p = e.PointToScreen(new Point(e.ActualWidth / 2, e.ActualHeight / 2)); SetCursorPos((int)p.X, (int)p.Y); await Task.Delay(350); }
+        async Task Pad(int step, int count) { for (int i = 0; i < count; i++) { Notch(step); await Task.Delay(10); } await Task.Delay(600); }
+        try
+        {
+            var other = ((StackPanel)plain.Content).Children.OfType<ComboBox>().First();
+            other.Focus(); await Over(other); await Pad(-9, 20);
+            check("choix fermé", other.SelectedIndex == 5 && plain.VerticalOffset is > 80 and < 110, $"choix {other.SelectedIndex}, page {plain.VerticalOffset:0}");
+            combo.IsDropDownOpen = true; await Task.Delay(400);
+            var row = (FrameworkElement)combo.ItemContainerGenerator.ContainerFromIndex(2);
+            var list = (ScrollViewer?)null;
+            for (DependencyObject? d = row; d != null && list == null; d = System.Windows.Media.VisualTreeHelper.GetParent(d)) list = d as ScrollViewer;
+            await Over(row); await Pad(-9, 20);
+            check("choix ouvert", page.VerticalOffset == 0 && list?.VerticalOffset > 80 && combo.IsDropDownOpen, $"page {page.VerticalOffset:0}, liste {list?.VerticalOffset:0}, ouvert {combo.IsDropDownOpen}, lignes {list?.CanContentScroll}, hauteur {list?.ScrollableHeight:0}, défile encore {GxShell.SelfTestGliding(list!)}, dernier élément {row.ActualHeight:0}");
+            combo.IsDropDownOpen = false; await Task.Delay(300);
+            await Over(side); for (int i = 0; i < 30; i++) { HorizontalWheel(9); await Task.Delay(6); } await Task.Delay(600);
+            check("glisser de côté, autre fenêtre", side.HorizontalOffset is > 230 and < 250, $"{side.HorizontalOffset:0} sur 243");
+            await Over(page); Key(0x11, true); await Pad(9, 10); await Pad(-9, 20); Key(0x11, false);
+            check("pincer une page de Plume", page.VerticalOffset == 0, $"{page.VerticalOffset:0}");
+            // Listes et textes hors d'une page de Plume : chacun défile seul
+            stack.Children.Remove(lines); stack.Children.Remove(text);
+            grid.Children.Clear(); var alone = new StackPanel { Children = { lines, text } }; grid.Children.Add(alone); await Task.Delay(400);
+            await Over(lines); await Pad(-6, 20);
+            var ls = Descendants(lines).OfType<ScrollViewer>().First();
+            check("liste ligne par ligne", ls.VerticalOffset == 3, $"{ls.VerticalOffset:0} lignes pour un cran");
+            await Over(text); await Pad(-6, 20);
+            check("texte de plusieurs lignes", text.VerticalOffset is > 60 and < 68, $"{text.VerticalOffset:0} px pour un cran");
+        }
+        finally { Key(0x11, false); w.Close(); }
+    }
 
     /// <summary>Pincer et balayer, avec les petits pas qu'envoie un pavé tactile.</summary>
     static async Task<JsonObject> TouchpadTestAsync(MainWindow main)
@@ -249,10 +304,78 @@ public static partial class SelfTest
             for (int i = 0; i < 30; i++) { Notch(-9); HorizontalWheel(-3); await Task.Delay(10); }
             await Task.Delay(900);
             Check("défilement de biais", At() == "2", At());
+
+            // La page suit les doigts : presque tout le chemin est fait dès le dernier pas, sans animation qui traîne
+            await Js(tab, "scrollTo(0,0);v.style.height='6000px';1"); await Task.Delay(400);
+            await Js(tab, "window.P=[];addEventListener('scroll',function(){P.push([performance.now(),scrollY])});window.E=[];addEventListener('wheel',function(e){E.push([performance.now(),e.deltaY])},{passive:true});1");
+            foreach (bool old in new[] { true, false })
+            {
+            Wheel.SelfTestAnimated = old;
+            await Js(tab, "scrollTo(0,0);1"); await Task.Delay(400); await Js(tab, "P=[];E=[];1");
+            for (int i = 0; i < 40; i++) { Notch(-9); await Task.Delay(10); }
+            await Task.Delay(700);
+            // Retard moyen : écart entre ce que les doigts ont demandé et ce que la page a fait, à chaque image
+            var lag = await Js(tab, "(function(){var s=0,n=0;P.forEach(function(p){if(p[0]>E[E.length-1][0])return;var w=0;E.forEach(function(e){if(e[0]<=p[0])w+=e[1]});s+=w-p[1];n++});return Math.round(scrollY)+' '+Math.round(s/Math.max(1,n))+' '+Math.round(P[P.length-1][0]-E[E.length-1][0])})()");
+            var lags = lag.Split(' ').Select(int.Parse).ToArray();
+            if (old) o["page collée aux doigts, avant"] = $"{lags[0]} px, retard moyen {lags[1]} px, fin {lags[2]} ms après le dernier pas";
+            else Check("page collée aux doigts", Math.Abs(lags[0] - 300) <= 2 && lags[1] < 25 && lags[2] < 60, $"{lags[0]} px, retard moyen {lags[1]} px, fin {lags[2]} ms après le dernier pas");
+            }
+
+            // Raccourci pendant l'élan : pas de zoom
+            for (int i = 0; i < 15; i++) { Notch(-9); await Task.Delay(10); }
+            Key(0x11, true); for (int i = 0; i < 15; i++) { Notch(-9); await Task.Delay(10); } Key(0x11, false);
+            await Task.Delay(500);
+            var coast = await Js(tab, "Math.round(scrollY)+' '+visualViewport.scale.toFixed(2)");
+            Check("Ctrl pendant l'élan", coast == "525 1.00" || coast == "524 1.00" || coast == "526 1.00", coast + $", zoom de page {tab.ZoomFactor:0.00}");
+            // Changement d'onglet pendant l'élan : l'autre page ne bouge pas
+            var other = await main.SelfTestNewTab(Page("/gestes?4"), false); await Loaded(other, Page("/gestes?4"));
+            await Js(other, "v.style.height='6000px';1"); main.ExtSelect(tab); await Task.Delay(700);
+            // D'un autre fil : l'élan envoyé par Windows ne s'arrête pas pendant que Plume change d'onglet
+            var glide = Task.Run(() => { for (int i = 0; i < 60; i++) { Notch(-9); System.Threading.Thread.Sleep(8); } });
+            await Task.Delay(200); main.ExtSelect(other); await glide;
+            await Task.Delay(500);
+            Check("élan et changement d'onglet", await Js(other, "String(scrollY)") == "0", "l'autre page a défilé de " + await Js(other, "String(scrollY)") + " ; " + string.Join(", ", Touchpad.Trace!.Where(x => x.StartsWith("élan")).Take(8)));
+            // Nouveau geste aussitôt après : pris en compte
+            for (int i = 0; i < 5; i++) { Notch(-4); await Task.Delay(8); }
+            main.ExtSelect(tab); main.ExtSelect(other);
+            for (int i = 0; i < 20; i++) { Notch(-15); await Task.Delay(8); }
+            await Task.Delay(500);
+            Check("nouveau geste après le changement", await Js(other, "scrollY>150?'oui':'non'") == "oui", await Js(other, "String(scrollY)"));
+            main.ExtClose(other); main.ExtSelect(tab); await Task.Delay(700);
+
+            // Pincer sur une zone qui bloque les doigts, puis Ctrl+0
+            await Js(tab, "scrollTo(0,0);1"); await Task.Delay(300);
+            Cursor(700, 100); await Task.Delay(200);
+            Key(0x11, true); for (int i = 0; i < 40; i++) { Notch(9); await Task.Delay(10); } Key(0x11, false);
+            await Task.Delay(500);
+            var blocked = await Js(tab, "visualViewport.scale.toFixed(2)+' reçu : '+F.join(',')+' style '+t.style.touchAction");
+            Check("pincer sur un carrousel tactile", blocked is ['2' or '1', ..] && !blocked.StartsWith("1.0") && blocked.Contains("reçu :  "), blocked);
+            main.ResetZoom(); await Task.Delay(500);
+            Check("Ctrl+0 après un pincement", await Js(tab, "visualViewport.scale.toFixed(2)") == "1.00", await Js(tab, "visualViewport.scale.toFixed(2)"));
+            await Task.Delay(400);
+            Check("zone tactile remise en état", await Js(tab, "t.style.touchAction") == "none", await Js(tab, "t.style.touchAction"));
+
+            // Croix d'un onglet : la souris tremble de 6 px pendant l'appui
+            var shaky = await main.SelfTestNewTab(Page("/gestes?5"), false); await Loaded(shaky, Page("/gestes?5")); await Task.Delay(500);
+            SetCursorPos((int)shaky.Header.PointToScreen(new Point(20, 15)).X, (int)shaky.Header.PointToScreen(new Point(20, 15)).Y); await Task.Delay(400);
+            var cross = Descendants(shaky.Header).OfType<System.Windows.Controls.Primitives.ButtonBase>().LastOrDefault(x => x.IsVisible && x.ActualWidth > 0);
+            if (cross == null) Check("croix d'un onglet", false, $"bouton introuvable, onglet de {shaky.Header.ActualWidth:0} px");
+            else
+            {
+                var c = cross.PointToScreen(new Point(cross.ActualWidth / 2 - 3, cross.ActualHeight / 2));
+                SetCursorPos((int)c.X, (int)c.Y); await Task.Delay(200);
+                mouse_event(2, 0, 0, 0, IntPtr.Zero); await Task.Delay(40);
+                SetCursorPos((int)c.X + 6, (int)c.Y); await Task.Delay(40);
+                mouse_event(4, 0, 0, 0, IntPtr.Zero); await Task.Delay(700);
+                bool closed = PresentationSource.FromVisual(shaky.Header) == null;
+                Check("croix d'un onglet", closed, closed ? "fermé" : "toujours là");
+                if (!closed) main.ExtClose(shaky);
+            }
             main.ExtClose(tab);
+            await ListsPadAsync(main, Check);
         }
         catch (Exception ex) { AddProblem("pavé tactile : " + ex.Message); }
-        finally { o["trace"] = string.Join("\n", (Touchpad.Trace ?? new()).TakeLast(60)); Touchpad.Trace = null; Key(0x11, false); main.Topmost = false; main.Width = 1280; main.Height = 820; }
+        finally { Wheel.SelfTestAnimated = false; o["trace"] = string.Join("\n", (Touchpad.Trace ?? new()).TakeLast(60)); Touchpad.Trace = null; Key(0x11, false); main.Topmost = false; main.Width = 1280; main.Height = 820; }
         return o;
     }
 }

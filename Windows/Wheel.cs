@@ -27,6 +27,15 @@ static class Wheel
         _installed = true;
         EventManager.RegisterClassHandler(typeof(ChromiumWebBrowser), UIElement.MouseWheelEvent, new MouseWheelEventHandler(OnPage));
         EventManager.RegisterClassHandler(typeof(ScrollViewer), UIElement.MouseWheelEvent, new MouseWheelEventHandler(OnList));
+        EventManager.RegisterClassHandler(typeof(TextBoxBase), UIElement.MouseWheelEvent, new MouseWheelEventHandler(OnText));
+        EventManager.RegisterClassHandler(typeof(ComboBox), UIElement.PreviewMouseWheelEvent, new MouseWheelEventHandler(OnCombo));
+        // Glissement de côté : WPF l'ignore. Pris ici pour toutes les fenêtres (panneaux, menus, fenêtres d'extension), pas seulement la principale
+        System.Windows.Interop.ComponentDispatcher.ThreadFilterMessage += (ref System.Windows.Interop.MSG m, ref bool handled) =>
+        {
+            if (handled || m.message != 0x020E) return; // WM_MOUSEHWHEEL
+            int delta = (short)((m.wParam.ToInt64() >> 16) & 0xFFFF);
+            handled = Horizontal(delta) || GxShell.HorizontalWheel(Mouse.DirectlyOver as DependencyObject, delta * 0.9);
+        };
     }
 
     // ───────── Pages ─────────
@@ -65,8 +74,16 @@ static class Wheel
         GetSystemParameter(horizontal ? 0x006Cu : 0x0068u, 0, out var lines, 0); // SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES
         int d = Whole(delta, lines, zoom, ref (horizontal ? ref _restX : ref _restY));
         if (d == 0) return;
+        // Pavé tactile : la page suit les doigts. Sans ce drapeau, le moteur anime chaque petit pas comme un cran de molette et traîne derrière
+        if (!zoom && !SelfTestAnimated && Touchpad.Fine(delta)) modifiers |= PrecisePixels;
         b.GetBrowserHost()?.SendMouseWheelEvent((int)at.X, (int)at.Y, horizontal ? d : 0, horizontal ? 0 : d, modifiers);
     }
+
+    /// <summary>Banc de test : ancien réglage, pour comparer.</summary>
+    internal static bool SelfTestAnimated;
+
+    /// <summary>EVENTFLAG_PRECISION_SCROLLING_DELTA du moteur (absent de la liste de CefSharp).</summary>
+    const CefEventFlags PrecisePixels = (CefEventFlags)(1 << 14);
 
     static void OnPage(object sender, MouseWheelEventArgs e)
     {
@@ -74,10 +91,16 @@ static class Wheel
         try
         {
             var modifiers = e.GetModifiers();
+            if (Touchpad.Fine(e.Delta) && Touchpad.Coasting(b, e.Delta, e.Timestamp, out bool elsewhere))
+            {
+                // Élan d'un défilement déjà lancé : l'onglet qu'on vient d'ouvrir ne le reçoit pas, et un raccourci (Ctrl+T, Ctrl+C…) n'en fait pas un zoom
+                if (elsewhere) { e.Handled = true; return; }
+                modifiers &= ~(CefEventFlags.ControlDown | CefEventFlags.ShiftDown);
+            }
             // Pincement du pavé tactile : zoom continu, comme dans Chrome
             if (modifiers.HasFlag(CefEventFlags.ControlDown) && Touchpad.Pinch(b, e.GetPosition(b), e.Delta)) { e.Handled = true; return; }
             if (Touchpad.IsRest(b, e.Delta)) { e.Handled = true; return; }
-            Touchpad.Vertical(e.Delta);
+            Touchpad.Vertical(b, e.Delta, e.Timestamp);
             // Maj + molette : Chromium fait lui-même défiler de côté, et la page reçoit le même évènement que dans Chrome
             Send(b, e.GetPosition(b), e.Delta, false, modifiers);
             e.Handled = true;
@@ -92,7 +115,7 @@ static class Wheel
         if (Mouse.DirectlyOver is not DependencyObject d) return false;
         while (d != null && d is not ChromiumWebBrowser) d = d is System.Windows.Media.Visual ? System.Windows.Media.VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
         if (d is not ChromiumWebBrowser { IsBrowserInitialized: true, IsDisposed: false } b) return false;
-        if (Touchpad.IsRest(b, delta)) return true;
+        if (Touchpad.IsRest(b, delta) || Touchpad.IsPinch(delta)) return true;
         if (Touchpad.Swipe(b, Mouse.GetPosition(b), delta)) return true;
         try { Send(b, Mouse.GetPosition(b), -delta, true, WpfExtensions.GetModifierKeys()); return true; } // Windows : + à droite ; Chromium : + à gauche
         catch { return false; }
@@ -103,10 +126,50 @@ static class Wheel
     /// <summary>Les listes sans réglage propre sautaient de 48 px d'un coup : même défilement doux que les Paramètres.</summary>
     static void OnList(object sender, MouseWheelEventArgs e)
     {
-        // Listes qui avancent élément par élément (longues listes) et champs de texte : laissés à WPF
-        if (e.Handled || sender is not ScrollViewer { ScrollableHeight: > 0, CanContentScroll: false } v || v.TemplatedParent is TextBoxBase) return;
+        if (e.Handled || sender is not ScrollViewer v || v.TemplatedParent is TextBoxBase) return; // champs de texte : OnText
+        bool pad = Touchpad.Fine(e.Delta);
+        if (Touchpad.IsPinch(e.Delta)) { e.Handled = true; return; } // pincer une liste ne la fait pas défiler
+        // Rien à faire défiler ici : WPF gardait quand même le geste, et la liste autour restait immobile
+        if (v.ScrollableHeight <= 0) { Pass(v, e); return; }
+        // Listes qui avancent ligne par ligne : WPF avançait de trois lignes à chaque évènement, même pour un pas minuscule du pavé
+        if (v.CanContentScroll && VirtualizingPanel.GetScrollUnit(v.TemplatedParent ?? v) != ScrollUnit.Pixel)
+        {
+            if (!pad) return;
+            if (_lined != v || Math.Sign(_lines) != Math.Sign(e.Delta)) { _lined = v; _lines = 0; }
+            _lines += e.Delta;
+            for (; _lines >= 40; _lines -= 40) v.LineUp();
+            for (; _lines <= -40; _lines += 40) v.LineDown();
+        }
+        else GxShell.SmoothWheel(v, e.Delta);
+        e.Handled = true;
+    }
+
+    static ScrollViewer? _lined;
+    static int _lines;
+
+    /// <summary>Le geste passe à ce qui contient l'élément.</summary>
+    static void Pass(FrameworkElement from, MouseWheelEventArgs e)
+    {
+        e.Handled = true;
+        if ((System.Windows.Media.VisualTreeHelper.GetParent(from) ?? from.Parent) is UIElement parent)
+            parent.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = UIElement.MouseWheelEvent, Source = from });
+    }
+
+    /// <summary>Texte de plusieurs lignes : même défilement que les listes (WPF sautait trois lignes par évènement).</summary>
+    static void OnText(object sender, MouseWheelEventArgs e)
+    {
+        if (e.Handled || sender is not TextBoxBase t) return;
+        if (Touchpad.IsPinch(e.Delta)) { e.Handled = true; return; }
+        if (t.Template?.FindName("PART_ContentHost", t) is not ScrollViewer { ScrollableHeight: > 0 } v) return;
         GxShell.SmoothWheel(v, e.Delta);
         e.Handled = true;
+    }
+
+    /// <summary>Liste de choix fermée : WPF changeait le réglage à chaque évènement quand on défilait par-dessus. Arrêté dès
+    /// l'aperçu : sur l'évènement lui-même, la liste agit même s'il est déjà traité.</summary>
+    static void OnCombo(object sender, MouseWheelEventArgs e)
+    {
+        if (!e.Handled && sender is ComboBox { IsDropDownOpen: false } c) Pass(c, e);
     }
 
     // ───────── Fréquence de l'écran ─────────

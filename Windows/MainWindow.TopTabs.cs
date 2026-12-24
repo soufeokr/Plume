@@ -61,7 +61,7 @@ public partial class MainWindow
         WindowChrome.SetIsHitTestVisibleInChrome(NewTabButton, true);
         TabScroll.PreviewMouseWheel += (_, e) =>
         {
-            TabScroll.ScrollToHorizontalOffset(TabScroll.HorizontalOffset - e.Delta);
+            if (!Touchpad.IsPinch(e.Delta)) GxShell.SmoothSide(TabScroll, -e.Delta);
             e.Handled = true;
         };
 

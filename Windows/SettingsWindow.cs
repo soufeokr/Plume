@@ -685,7 +685,9 @@ public class SettingsWindow : Border
         Section("accessibilite", "Accessibilité",
             Card(Row("Zoom de la page", "Taille par défaut des pages. Ctrl+0 revient à cette valeur.",
                 Combo(new[] { ("75", "75 %"), ("90", "90 %"), ("100", "100 %"), ("110", "110 %"), ("125", "125 %"), ("150", "150 %"), ("175", "175 %") },
-                    s.DefaultZoom.ToString(), key => { s.DefaultZoom = int.Parse(key); s.Save(); _main.UpdateToolbar(); }, 160))));
+                    s.DefaultZoom.ToString(), key => { s.DefaultZoom = int.Parse(key); s.Save(); _main.UpdateToolbar(); }, 160)),
+                Row("Balayer pour changer de page", "Deux doigts de côté sur le pavé tactile : page précédente ou suivante.",
+                    Switch(s.SwipeNavigation, on => { s.SwipeNavigation = on; s.Save(); }))));
 
         // ═════════ SYSTÈME (opera://settings/system) ═════════
         var version = typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "?";

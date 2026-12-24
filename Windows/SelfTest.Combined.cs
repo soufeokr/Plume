@@ -603,6 +603,8 @@ public static partial class SelfTest
         Set("checks", checkResults.DeepClone());
         foreach (var c in checkResults.OfType<JsonObject>().Where(c => c["ok"]?.GetValue<bool>() != true))
             AddProblem($"vérification {c["name"]} : {c["msg"]}");
+        Step("menus de Showdown");
+        Set("menusShowdown", await ShowdownMenuAsync(main));
         // Arrière-plans toujours là après tout ça (aucun n'a planté pendant les tests)
         Set("backgroundsAfter", await BackgroundsReadyAsync(exts, 15));
         Step("fin");

@@ -577,7 +577,7 @@ public static class PageFocus
 
     public static void Attach(ChromiumWebBrowser b)
     {
-        b.PreviewMouseDown += (_, _) => Again(b);
+        b.PreviewMouseDown += (_, _) => { Touchpad.Clicked(); Again(b); };
         b.FrameLoadStart += (_, e) => { if (e.Frame.IsMain) Engine.OnUi(() => Again(b)); };
         b.LoadingStateChanged += (_, e) => { if (!e.IsLoading) Engine.OnUi(() => Again(b)); };
     }

@@ -870,10 +870,13 @@ public partial class BrowserTab
         // Filet de sécurité : scripts du monde de la page relancés si un document leur a échappé (voir BrowserTab.Frames.cs)
         b.RenderProcessMessageHandler = new PageScriptsHandler(IsPrivate);
         // Nouvelle page dans le cadre principal : les ports de l'ancienne (site autorisé, page d'extension) se ferment
+        bool first = true;
         b.FrameLoadStart += (_, e) =>
         {
             if (!e.Frame.IsMain) return;
             var started = _startedUrl = e.Url;
+            // La page vide du départ n'est pas une page précédente : « Précédent » y ramenait
+            if (first && !string.IsNullOrEmpty(started) && started != "about:blank") { first = false; Engine.OnUi(() => _ = DevToolsAsync("Page.resetNavigationHistory")); }
             Engine.OnUi(() =>
             {
                 // Après une page d'erreur : l'adresse du moteur n'a peut-être pas changé (AddressChanged se tait alors)

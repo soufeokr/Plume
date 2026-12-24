@@ -88,6 +88,8 @@ public static partial class SelfTest
         switch (path)
         {
             case "/defilement": bytes = Encoding.UTF8.GetBytes(ScrollPage); break;
+            case "/menus": bytes = Encoding.UTF8.GetBytes(MenusPage); break;
+            case "/gestes": bytes = Encoding.UTF8.GetBytes(GesturePage); break;
             case "/plein": bytes = Encoding.UTF8.GetBytes(FullPage); break;
             case "/video":
                 if (c.Request.Url!.Query.Contains("cadre")) lock (Referers) Referers.Add(c.Request.Headers["Referer"] ?? "aucun");

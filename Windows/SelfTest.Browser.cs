@@ -300,6 +300,10 @@ public static partial class SelfTest
 
         Step("focus du clavier");
         Set("focus", await FocusTestAsync(main));
+        Step("menus déroulants");
+        Set("menus", await MenusTestAsync(main));
+        Step("pavé tactile");
+        Set("paveTactile", await TouchpadTestAsync(main));
 
         Set("changementOnglet", await SwitchTestAsync(main, tabs, 16));
         Step("onglets cachés 40 s (nettoyage mémoire)");

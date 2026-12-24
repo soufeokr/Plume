@@ -52,6 +52,8 @@ public partial class MainWindow
         BrowserTab.PageReady += OnPageReadyHistory;
 
         Wheel.Install();
+        Touchpad.Host = WebHost;
+        Touchpad.TabOf = page => _active is { } tab && tab.Browser == page ? tab : null;
         Wheel.Zoomed = page => { if (_tabs.FirstOrDefault(t => t.Browser == page) is { } tab) _ = SyncWheelZoomAsync(tab); };
 
         // Sons de l'interface : tous les boutons de Plume (fenêtres flottantes comprises)

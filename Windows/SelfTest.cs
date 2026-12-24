@@ -696,6 +696,7 @@ public static partial class SelfTest
         if (pages.Count == 0 && ext.Scripts.Count > 0) pages.Add(CandidatePages.FirstOrDefault(u => ExpectsIsolated(ext, u)) ?? Example);
         var checkResults = new JsonArray();
         foreach (var c in windowChecks) checkResults.Add(c);
+        if (spec.Key == "showdown-fr") { Step("menus déroulants de Showdown"); Set("menusShowdown", await ShowdownMenuAsync(main)); }
         if (spec.Key == "premid") { Step("connexion à Discord"); checkResults.Add(await PremidLoginTestAsync(main, ext)); }
         if (spec.Key == "proton-pass")
         {

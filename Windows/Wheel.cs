@@ -74,6 +74,10 @@ static class Wheel
         try
         {
             var modifiers = e.GetModifiers();
+            // Pincement du pavé tactile : zoom continu, comme dans Chrome
+            if (modifiers.HasFlag(CefEventFlags.ControlDown) && Touchpad.Pinch(b, e.GetPosition(b), e.Delta)) { e.Handled = true; return; }
+            if (Touchpad.IsRest(b, e.Delta)) { e.Handled = true; return; }
+            Touchpad.Vertical(e.Delta);
             // Maj + molette : Chromium fait lui-même défiler de côté, et la page reçoit le même évènement que dans Chrome
             Send(b, e.GetPosition(b), e.Delta, false, modifiers);
             e.Handled = true;
@@ -88,6 +92,8 @@ static class Wheel
         if (Mouse.DirectlyOver is not DependencyObject d) return false;
         while (d != null && d is not ChromiumWebBrowser) d = d is System.Windows.Media.Visual ? System.Windows.Media.VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
         if (d is not ChromiumWebBrowser { IsBrowserInitialized: true, IsDisposed: false } b) return false;
+        if (Touchpad.IsRest(b, delta)) return true;
+        if (Touchpad.Swipe(b, Mouse.GetPosition(b), delta)) return true;
         try { Send(b, Mouse.GetPosition(b), -delta, true, WpfExtensions.GetModifierKeys()); return true; } // Windows : + à droite ; Chromium : + à gauche
         catch { return false; }
     }

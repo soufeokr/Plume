@@ -79,6 +79,9 @@ public class Settings
     public bool LiveWallpaper { get; set; } = true;
     /// <summary>Raccourcis de la page de démarrage (Speed Dial).</summary>
     public List<SpeedDialTile> SpeedDial { get; set; } = SpeedDialTile.Defaults();
+    /// <summary>Balayer de côté sur le pavé tactile : page précédente ou suivante.</summary>
+    public bool SwipeNavigation { get; set; } = true;
+
     /// <summary>Panic Button : F12 cache tout et affiche un site sage ; F12 à nouveau pour revenir.</summary>
     public bool PanicButton { get; set; } = true;
     public string PanicUrl { get; set; } = "https://fr.wikipedia.org/wiki/Wikip%C3%A9dia:Accueil_principal";

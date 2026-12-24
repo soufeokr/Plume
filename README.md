@@ -56,6 +56,8 @@ Le dossier `publish` contient `Plume.exe` et le moteur Chromium (environ 500 Mo,
 | Ctrl+Maj+Suppr | Effacer les données de navigation |
 | Ctrl+F | Rechercher dans la page |
 | Ctrl+ + / Ctrl+ − / Ctrl+0 | Zoomer / dézoomer / revenir à 100 % |
+| Pincer sur le pavé tactile | Agrandir la page en continu, sans la remettre en page |
+| Balayer à deux doigts de côté sur le pavé tactile | Page précédente / suivante (Paramètres → Accessibilité pour couper) |
 | Ctrl+Tab / Ctrl+Maj+Tab (ou Ctrl+PgSuiv / Ctrl+PgPréc) | Onglet suivant / précédent |
 | Ctrl+1 … Ctrl+8, Ctrl+9 | Aller à l'onglet n°1 … 8, au dernier |
 | Ctrl+Maj+PgPréc / PgSuiv | Monter / descendre l'onglet dans la liste |
